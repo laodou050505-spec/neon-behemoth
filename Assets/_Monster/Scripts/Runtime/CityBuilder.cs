@@ -35,6 +35,7 @@ namespace Monster
             b.BuildStreets();   // 楼盖完再摆路边的东西（要避开楼的实际轮廓）
             b.Shrink(scale);    // 整体缩小（城区按设计尺寸生成，再以桌面角点为支点缩放）
             foreach (var z in city.zones) b.BuildFurniture(z);   // 虚拟桌柜按真实尺寸，最后生成
+            b.BuildRocks();   // 12-08 现实入侵：城区底下的岩石（真实尺寸）
             b.BuildEdges();     // 城市边界：路沿 / 海堤 + 步行道 + 路灯串灯（真实尺寸）
             if (!AuditMode) b.BatchCity();      // 静态合批（性能）：楼按 1.1 米格子 × 材质合网格，拆楼前调 Detach
             return b;
@@ -79,7 +80,7 @@ namespace Monster
                 }
             }
             var st = Run(b.BuildStreetsSteps(), "街道"); while (st.MoveNext()) yield return null;
-            ps.Restart(); b.Shrink(scale); foreach (var z in city.zones) b.BuildFurniture(z); phase.Append($"缩放+家具 {ps.ElapsedMilliseconds}ms ");
+            ps.Restart(); b.Shrink(scale); foreach (var z in city.zones) b.BuildFurniture(z); b.BuildRocks(); phase.Append($"缩放+家具+岩石 {ps.ElapsedMilliseconds}ms ");
             yield return null;
             ps.Restart(); b.BuildEdges(); phase.Append($"边界 {ps.ElapsedMilliseconds}ms ");
             yield return null;

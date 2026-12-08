@@ -171,7 +171,9 @@ namespace Monster.Game
                 var zones = new List<Zone>(game.city.zones);
                 zones.RemoveAll(z => z.kind == ZoneKind.Cabinet && type != "sam" && type != "repair");   // 柜顶太小，只放防空导弹 / 维修车
                 // 11-13 用户：水里怎么会有坦克 —— 地板上的河道城区几乎全是水，路网的节点落在水里：除了船，地面单位一律不进有水的城区；船只进有水的城区
-                if (type != "boat") { zones.RemoveAll(z => z.harbor); if (zone != null && zone.harbor) zone = null; }
+                // 12-08：现实入侵的左翼是“陆地 + 一小片海湾”，陆地够大（≥ 3 行）就让地面单位进去，只有几乎全是水的城区才只放船
+                bool Wet(Zone z) => z.harbor && z.LandRows < 3;
+                if (type != "boat") { zones.RemoveAll(Wet); if (zone != null && Wet(zone)) zone = null; }
                 if (zone != null && (T.onlyZone == null || ZoneIs(zone, T.onlyZone))) zones = new List<Zone> { zone };   // 指定城区也要守“船只在港口”这类限制
                 else if (T.onlyZone != null) zones = zones.FindAll(z => ZoneIs(z, T.onlyZone)) is var f && f.Count > 0 ? f : game.city.zones.FindAll(z => ZoneIs(z, T.onlyZone));
                 else if (zones.Count > 1 && rng.Chance(0.55f)) zones = zones.FindAll(z => z.kind == ZoneKind.Table) is var t2 && t2.Count > 0 ? t2 : zones;

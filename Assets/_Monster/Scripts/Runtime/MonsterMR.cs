@@ -25,6 +25,8 @@ namespace Monster
         public static float CityTopY = -1;   // 城市最高楼顶（世界 y），没有城市时 -1
         public static float TableY = -1;      // 主城区所在桌面的高度（世界 y）；重开关卡时沿用上一次的（同一个房间），界面纸不能摆到桌面以下
         public static bool CityShown;          // 城市已经长出来（简报 / 漫画时城市还藏着，界面不用避让）
+        /// <summary>编辑器验收用：> 0 时按“原地模式、半径这么大”的安全区摆城市（编辑器里读不到真安全区）</summary>
+        public static float DebugSafeRadius = 0;
         Monster.Game.MonsterInput inp; CityBuilder builderRef; int curLevel; bool resultShown;
         [Tooltip("开局先放漫画（讲剧情 + 教操作）")] public bool intro = true;
         bool aligned, floorSet, built; float retry, waitAlign;
@@ -79,6 +81,8 @@ namespace Monster
         {
             var head = cam ? cam.transform.position : new Vector3(0, 1.6f, 0);
             var player = new Vector2(head.x, head.z);
+            if (Application.isEditor && DebugSafeRadius <= 0) DebugSafeRadius = PlayerPrefs.GetFloat("monster.debugSafeR", 0);   // 编辑器验收：用偏好设置跨过进播放模式时的域重载
+            if (DebugSafeRadius > 0) { Debug.Log($"[怪兽] 安全区：编辑器模拟原地模式，半径 {DebugSafeRadius:0.00}m"); return (CityLayout.Circle(player, DebugSafeRadius), player, true); }
             if (XRSettings.isDeviceActive)
                 try
                 {
@@ -158,27 +162,11 @@ namespace Monster
             Align();
             yield return null;
             var (inside, player, stationary) = SafeArea();
-            // 真桌子优先（11-09 用户：面前有桌子却识别不了）：系统空间扫描里正前方有桌子 → 城市直接摆在真桌面上；没有 → 虚拟桌
-            for (float w8 = 0; roomTable && !roomTable.Done && w8 < 3f; w8 += Time.unscaledDeltaTime) yield return null;
-            System.Collections.Generic.List<Zone> zones;
+            // 12-08 改版「现实入侵」（PICO 反馈 + 用户定）：不再找真实桌子、不再摆虚拟桌柜 / 地板河 ——
+            // 一座连成一片的城悬在玩家面前，底下是岩石：主城 + 左翼（小海湾）总有，sides ≥ 2 再加右翼；全部在安全区内、伸手够得到
             var headNow = cam ? cam.transform.position : new Vector3(0, 1.6f, 0);
-            if (roomTable && roomTable.Found && roomTable.TryFront(transform, headNow, cam ? cam.transform.forward : Vector3.forward, out var realTable))
-            {
-                zones = new System.Collections.Generic.List<Zone> { RoomTable.ToZone(realTable, headNow) };
-                Debug.Log($"[怪兽] 布局：用真实桌子 {zones[0].w:0.00}×{zones[0].h:0.00}m 高 {zones[0].origin.y:0.00}m（{roomTable.Status}）");
-            }
-            else
-            {
-                if (roomTable) Debug.Log("[怪兽] 没用真实桌子：" + roomTable.Status);
-                zones = CityLayout.FitRoom(inside, player, cam ? cam.transform.position.y : 1.6f, stationary, Monster.Game.GameSettings.CityHeightOffset);
-                if (DebugRealTable) foreach (var dz in zones) if (dz.kind == ZoneKind.Table) { dz.furniture = false; dz.origin += Vector3.up * 0.004f; }   // 编辑器验收：模拟“真实桌面 + 城市地垫”
-            }
-            // 关卡越往后场地越大：玩家左右两边加虚拟柜子 / 小桌（真桌子、虚拟桌都适用；放不下就不加）
-            if (lv != null)
-            {
-                if (lv.sides <= 0) zones.RemoveAll(z => z.kind == ZoneKind.Cabinet && z.furniture);   // 第一夜只有面前这一张桌（和地板河）
-                else { string sideLog = CityLayout.AddSides(zones, inside, new Vector3(player.x, 0, player.y), lv.sides); if (sideLog.Length > 0) Debug.Log("[怪兽] 布局：" + sideLog); }
-            }
+            CityBuilder.PlayerXZ = player;
+            var zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset);
             // 暂停钮的位置：玩家正前方落在主城区近边上的哪一段（城市边界生成时在那一段留出位置，不挂串灯、不立牌子）
             CityBuilder.PauseA = lv != null && zones.Count > 0 ? Vector3.Dot(headNow - zones[0].origin, zones[0].u) : -1;
             TableY = zones.Count > 0 ? zones[0].origin.y : -1;
@@ -188,7 +176,7 @@ namespace Monster
             // 按设计尺寸（真实尺寸 ÷ 比例）生成，生成完整体缩回真实尺寸：楼更小、街区更多
             float k = Mathf.Clamp(cityScale, 0.4f, 1f);
             var design = new System.Collections.Generic.List<Zone>();
-            foreach (var z in zones) design.Add(new Zone(z.id, z.kind, z.origin, z.u, z.v, z.w / k, z.h / k, z.harbor) { furniture = z.furniture });
+            foreach (var z in zones) design.Add(z.Resized(k));
             // 11-11 用户：每一关城市都一样 —— 每关用不同的随机种子（楼型、塔和电站的位置都不同；同一关每次进去一样，方便背板）
             var city = CityLayout.Build(design, lv != null ? lv.Spec : new LevelSpec { towers = 3, power = 1 }, 7 + Mathf.Max(0, lvi) * 17);
             yield return null;

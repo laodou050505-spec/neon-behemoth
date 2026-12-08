@@ -150,7 +150,7 @@ namespace Monster.Game
                 foreach (var z in city.zones)
                 {
                     float h = 0; foreach (var b in city.buildings) if (b.zone == z) h = Mathf.Max(h, b.TopH(b.maxH));
-                    obstacles.Add((z, z.origin.y + h, z.furniture ? 0.09f : 0.045f));   // 虚拟家具比城区每边多出 8cm 的底座和木框
+                    obstacles.Add((z, z.origin.y + h, z.furniture ? 0.09f : z.rock ? 0.07f : 0.045f));   // 虚拟家具比城区每边多出 8cm 的底座和木框
                 }
             }
             return obstacles;

@@ -134,6 +134,7 @@ namespace Monster
 
         void BuildFurniture(Zone z)
         {
+            if (z.rock) return;   // 12-08 现实入侵：底下是岩石（CityRock），没有桌柜也没有地垫
             if (!z.furniture) { BuildCityMat(z); return; }
             var root = FurnitureRoot(z);
             root.SetPositionAndRotation(z.Center, z.Rotation);   // 本地：+z = v（朝玩家），x 沿 u

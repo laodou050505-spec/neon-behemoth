@@ -808,6 +808,8 @@ namespace Monster
             var t = ZoneRoot(z, "Harbor");
             float wb = z.WaterB, wid = z.h - wb + 0.12f;          // 河面伸出城区 12cm（再渐隐）
             float a0 = -0.25f, a1 = z.w + 0.25f;                   // 两头各伸出 25cm
+            // 12-08 现实入侵：海湾在岩石上，水不伸出岩石外沿（设计尺寸下多 3cm，缩放后约 2cm，落在岩石草地边以内）
+            if (z.rock) { wid = z.h - wb + 0.1f; a0 = -0.03f; a1 = z.w + 0.03f; }   // 海湾往外 10cm 渐隐进薄雾（概念图：港口的水也淡出去）
             // 河面
             var mat = new Material(Shader.Find("Monster/CityWater")) { name = "river" };
             mat.SetFloat("_Night", night ? 1 : 0); mat.SetFloat("_Len", a1 - a0); mat.SetFloat("_Wid", wid);

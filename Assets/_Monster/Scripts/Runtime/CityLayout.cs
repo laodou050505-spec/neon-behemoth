@@ -28,6 +28,8 @@ namespace Monster
         public float w, h;
         public bool harbor;   // 靠 v 正方向（玩家一侧）的几行是水面
         public bool furniture;   // 这块家具是游戏生成的（房间里没扫到真家具）：要搭沙盘底座 + 虚拟桌 / 柜
+        public bool rock;        // 12-08「现实入侵」：城区悬在房间里，底下是一整块天然岩石（CityRock），不再有桌柜 / 地垫
+        public int waterRows = CityConst.WaterRows;   // 港口水面占几行（两翼的小海湾只要 2 行）
         public float cell = CityConst.Cell;   // 每格边长（城市整体缩小后跟着缩）
 
         public Zone(string id, ZoneKind kind, Vector3 origin, Vector3 u, Vector3 v, float w, float h, bool harbor = false)
@@ -37,10 +39,12 @@ namespace Monster
         public Vector3 Center => Point(w / 2, h / 2);
         public int Cols => Mathf.Max(1, Mathf.FloorToInt(w / cell + 1e-4f));
         public int Rows => Mathf.Max(1, Mathf.FloorToInt(h / cell + 1e-4f));
-        public int LandRows => harbor ? Rows - CityConst.WaterRows : Rows;
+        public int LandRows => harbor ? Rows - waterRows : Rows;
         public bool IsWater(int gy) => harbor && gy >= LandRows;
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
+        /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows };
     }
 
     public struct StyleInfo
@@ -229,9 +233,14 @@ namespace Monster
             int per = 1 + level.power + (level.backup ? 1 : 0);
             int towers = Mathf.Clamp(Mathf.Min(level.towers, Mathf.FloorToInt(blocks * 0.4f / per)), 1, level.towers);
             if (towers < level.towers) Debug.Log($"[怪兽] 空间较小（{blocks} 个街区）：封印塔 {level.towers} → {towers}");
+            var rockOrder = zones.FindAll(z0 => z0.rock);
+            { var east = rockOrder.Find(z0 => z0.id == "east"); if (east != null && rockOrder.Count > 2) { rockOrder.Remove(east); rockOrder.Insert(1, east); } }
             for (int i = 0; i < towers; i++)
             {
-                var z = PickZone(TowerOrder[i % TowerOrder.Length]);
+                Zone z = null;
+                // 12-08：现实入侵的几块城区轮着放塔（主城 → 右翼 → 左翼），放满了就顺延到下一块
+                for (int kk = 0; kk < rockOrder.Count && z == null; kk++) { var cz = rockOrder[(i + kk) % rockOrder.Count]; if (HasFree(cz)) z = cz; }
+                if (rockOrder.Count == 0) z = PickZone(TowerOrder[i % TowerOrder.Length]);
                 var blk = z != null ? Take(z, z.kind == ZoneKind.Table ? b => !IsFront(z, b) : null) : null;
                 if (blk == null) break;
                 // 11-11 用户：塔 / 电站的地基范围太大、周围太空 —— 原来各占一整个街区（20×20cm，塔才 8.5cm 宽，四周全是空广场）。
@@ -342,6 +351,121 @@ namespace Monster
                 }
             }
             return c;
+        }
+
+        /// <summary>
+        /// 12-08「现实入侵」布局。PICO 反馈：游玩区生成在身上、要退到守护区后缘才看得清；三块区有两块够不着。
+        /// 用户定：不要桌子 / 沙盘，城市连成一片，底下是岩石（不是平整的板）。
+        ///   · 主城在正前方，近边离人 0.42m（站着不走）/ 0.48m（能走动）/ 0.36m（坐着）；
+        ///   · 左翼总有（小海湾：靠玩家一侧两行是水）；sides ≥ 2 再加右翼。两翼斜放在前方左右、正面朝着玩家，转头就看到；
+        ///   · 三块之间隔一道峡谷（各自的岩体分开），由大桥连起来（CityBridges）；
+        ///   · 硬规则：连岩石外沿在内全部在安全区里、最远一排伸手够得到。放不下就缩小，再放不下就不放 —— 不再有“不看安全区”那一档。
+        /// 返回：[0] 主城，其后是左翼（id "west"）、右翼（id "east"）。
+        /// </summary>
+        public static List<Zone> Invasion(System.Func<Vector2, bool> inside, Vector2 player, float headY, bool stationary, int sides, float heightOffset = 0)
+        {
+            bool seated = headY < 1.32f;
+            float topY = (seated ? Mathf.Clamp(headY - 0.5f, 0.6f, 0.78f) : Mathf.Clamp(headY - 0.62f, 0.85f, 1.05f)) + heightOffset;
+            float near = seated ? 0.36f : stationary ? 0.42f : 0.48f;
+            float reach = seated ? 0.86f : stationary ? 0.92f : 1.25f;
+            const float RockM = 0.06f;    // 岩石（盖住路沿和步行道）比城区每边多出来的
+            // 安全区只管手会伸到的地方：城区本身 + 路沿（2cm）。岩石外沿是装饰、手不会去够，可以略出安全区一点
+            // （原地模式内切半径只有 0.88m，把岩石外沿也算进去连最小的主城都放不下，两翼更没地方）
+            float SafeM = stationary || seated ? 0 : 0.02f;   // 原地 / 坐着：安全区本身已经留了 4cm，城区可以贴到线上
+            // 两块城区之间至少隔 Sep（各自一圈路沿 + 步行道 3.4cm，不能压在一起，不然重合面会闪）；岩石可以连在一起：
+            // 挨得近的地方是高低错开的台地，离得远的地方才是峡谷 + 大桥。（第一版要求两圈岩石 + 峡谷共 17cm，坐着 / 原地模式两翼一个都放不下）
+            const float Sep = 0.08f;
+            var P0 = new Vector3(player.x, 0, player.y);
+            Vector2 F(Vector3 p) => new(p.x, p.z);
+            Vector2[] Quad(Vector3 o, Vector3 u, Vector3 v, float w, float h, float m) =>
+                new[] { F(o - u * m - v * m), F(o + u * (w + m) - v * m), F(o + u * (w + m) + v * (h + m)), F(o - u * m + v * (h + m)) };
+            bool AllIn(Vector2[] q) { foreach (var p in q) if (!inside(p)) return false; return true; }
+            bool Reach(Vector2[] q, float r) { foreach (var p in q) if ((p - player).magnitude > r) return false; return true; }
+            static bool Overlap(Vector2[] a, Vector2[] b)   // 两个凸四边形相交（分离轴）
+            {
+                foreach (var poly in new[] { a, b })
+                    for (int i = 0; i < poly.Length; i++)
+                    {
+                        var e = poly[(i + 1) % poly.Length] - poly[i]; var n = new Vector2(-e.y, e.x);
+                        float a0 = 1e9f, a1 = -1e9f, b0 = 1e9f, b1 = -1e9f;
+                        foreach (var p in a) { float d = Vector2.Dot(p, n); a0 = Mathf.Min(a0, d); a1 = Mathf.Max(a1, d); }
+                        foreach (var p in b) { float d = Vector2.Dot(p, n); b0 = Mathf.Min(b0, d); b1 = Mathf.Max(b1, d); }
+                        if (a1 < b0 || b1 < a0) return false;
+                    }
+                return true;
+            }
+            static float Snap(float v) => Mathf.Floor(v / 0.05f + 1e-4f) * 0.05f;
+            static float SegDist(Vector2 p, Vector2 a, Vector2 b) { var ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude)); return (p - (a + ab * t)).magnitude; }
+            static float Gap(Vector2[] a, Vector2[] b)   // 两个（不相交的）凸四边形之间的最近距离
+            {
+                float d = 1e9f;
+                for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { d = Mathf.Min(d, SegDist(a[i], b[j], b[(j + 1) % 4])); d = Mathf.Min(d, SegDist(b[j], a[i], a[(i + 1) % 4])); }
+                return d;
+            }
+            // 翼：中心方向偏离正前方 ang 度，内沿离人 r0；u 沿弧线切向，v 指向玩家（和主城一样：v 正方向那排是“前排”）。
+            // 第一版只比面积：主城占满 1.4m 宽，两翼被挤到玩家正侧面，三块之间空出一大截，像三个分开的岛。
+            // 现在翼要贴着主城（两块岩石之间只隔一道窄峡谷，桥才搭得过去）：离主城每远 1cm 扣分，比少 1 dm² 面积还重
+            (Zone z, Vector2[] q, float score)? Wing(bool left, Vector2[] mainQ, Vector2[] mainC, float y, Vector2[] other)
+            {
+                (Zone, Vector2[], float)? best = null;
+                // 角度最多 72°：再往外就到了玩家身体两侧（PICO 反馈“生成在身体位置”）
+                foreach (float ang in new[] { 40f, 46f, 52f, 58f, 64f, 70f, 72f })
+                    for (float r0 = near; r0 <= near + 0.35f + 1e-4f; r0 += 0.05f)   // 内沿可以比主城近边远：主城宽的时候，翼绕到它两侧
+                        for (float w = 0.8f; w >= 0.3f - 1e-4f; w -= 0.05f)
+                            for (float h = 0.5f; h >= 0.25f - 1e-4f; h -= 0.05f)
+                            {
+                                if (r0 + h > reach || w > h * 1.6f + 1e-4f) continue;   // 12-08 用户：城市不要拉伸 —— 翼不做成细长条，长宽比最多 1.6
+                                float score0 = w * h - Mathf.Abs(ang - 58f) * 0.002f;
+                                if (best.HasValue && score0 <= best.Value.Item3) continue;
+                                float rad = ang * Mathf.Deg2Rad;
+                                var c = new Vector3((left ? -1 : 1) * Mathf.Sin(rad), 0, Mathf.Cos(rad));
+                                var v = -c; var u = Vector3.Cross(v, Vector3.up).normalized;
+                                var origin = P0 + c * (r0 + h) - u * (w / 2); origin.y = y;
+                                var qm = Quad(origin, u, v, w, h, RockM);
+                                if (!Reach(Quad(origin, u, v, w, h, 0), reach + 0.06f) || !AllIn(Quad(origin, u, v, w, h, SafeM))) continue;
+                                var q0 = Quad(origin, u, v, w, h, 0);
+                                bool front = true; foreach (var p in q0) if (p.y - player.y < 0.12f) { front = false; break; }   // 每个角都要在身体前方 12cm 以外，不能伸到身边 / 身后
+                                if (!front) continue;
+                                var qc = Quad(origin, u, v, w, h, Sep * 0.5f);
+                                if (Overlap(qc, mainQ) || (other != null && Overlap(qc, other))) continue;
+                                float score = score0 - Mathf.Max(0, Gap(q0, mainC) - 0.15f) * 1.5f;
+                                if (best.HasValue && score <= best.Value.Item3) continue;
+                                best = (new Zone(left ? "west" : "east", ZoneKind.Table, origin, u, v, Snap(w), Snap(h)) { rock = true }, qc, score);
+                            }
+                return best;
+            }
+            (List<Zone> zs, float score) best = (null, -1);
+            int wantWings = sides >= 2 ? 2 : 1;
+            for (float w = 1.2f; w >= 0.4f - 1e-4f; w -= 0.1f)
+                for (float d = seated ? 0.5f : 0.6f; d >= 0.25f - 1e-4f; d -= 0.05f)
+                {
+                    if (near + d > reach || w > d * 2.2f + 1e-4f) continue;   // 主城长宽比最多 2.2
+                    if (w * d + wantWings * 0.4f * 0.9f <= best.score) continue;   // 上界剪枝
+                    var o = new Vector3(player.x - w / 2, topY, player.y + near + d);
+                    var mqs = Quad(o, Vector3.right, Vector3.back, w, d, Sep * 0.5f); var mq0 = Quad(o, Vector3.right, Vector3.back, w, d, 0);
+                    if (!AllIn(Quad(o, Vector3.right, Vector3.back, w, d, SafeM)) || !Reach(Quad(o, Vector3.right, Vector3.back, w, d, 0), reach + 0.12f)) continue;
+                    var zs = new List<Zone> { new("table", ZoneKind.Table, o, Vector3.right, Vector3.back, Snap(w), Snap(d)) { rock = true } };
+                    float s = w * d;
+                    var west = Wing(true, mqs, mq0, topY - 0.03f, null);
+                    Vector2[] wq = null;
+                    if (west.HasValue) { zs.Add(west.Value.z); s += west.Value.score * 0.9f; wq = west.Value.q; }
+                    if (sides >= 2) { var east = Wing(false, mqs, mq0, topY - 0.05f, wq); if (east.HasValue) { zs.Add(east.Value.z); s += east.Value.score * 0.9f; } }
+                    if (s > best.score) best = (zs, s);
+                }
+            var zones = best.zs;
+            if (zones == null)
+            {
+                Debug.LogWarning("[怪兽] 安全区太小，主城按最小尺寸摆放");
+                zones = new List<Zone> { new("table", ZoneKind.Table, new Vector3(player.x - 0.3f, topY, player.y + near + 0.3f), Vector3.right, Vector3.back, 0.6f, 0.3f) { rock = true } };
+            }
+            // 左翼做小海湾：设计尺寸（÷0.7）下至少 5 行才做（2 行水 + 3 行陆地），太浅就全是陆地
+            var wz = zones.Find(z => z.id == "west");
+            if (wz != null && Mathf.FloorToInt(wz.h / 0.7f / CityConst.Cell + 1e-4f) >= 5) { wz.harbor = true; wz.waterRows = 2; }
+            var log = new System.Text.StringBuilder($"[怪兽] 布局（现实入侵）：主城 {zones[0].w:0.00}×{zones[0].h:0.00}m 高 {topY:0.00}m，近边离人 {near:0.00}m");
+            foreach (var z in zones) if (z != zones[0]) log.Append($"，{(z.id == "west" ? "左翼" : "右翼")} {z.w:0.00}×{z.h:0.00}m{(z.harbor ? "（海湾）" : "")}");
+            if (zones.Count < 1 + wantWings) log.Append($"；安全区放不下全部两翼（要 {wantWings} 个，放下 {zones.Count - 1} 个）");
+            Debug.Log(log.ToString());
+            return zones;
         }
 
         /// <summary>
