@@ -81,7 +81,7 @@ namespace Monster.Game
             if (openT > 0.35f) menu.Tick(dt, ptr);
         }
 
-        void Close()
+        public void Close()
         {
             open = false; needReset = true; view.paused = false;
             MonsterAudio.Ambience(true);

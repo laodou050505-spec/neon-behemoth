@@ -18,7 +18,7 @@ namespace Monster
 
         void BuildEdges()
         {
-            foreach (var z in city.zones) BuildEdge(z);
+            foreach (var z in city.zones) if (!z.rock) BuildEdge(z);   // 12-08 现实入侵：不要路沿 / 步行道 / 串灯那一圈方框（沙盘味的来源），城区外沿就是地块的岩石边
         }
 
         void BuildEdge(Zone z)

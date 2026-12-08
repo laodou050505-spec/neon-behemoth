@@ -165,14 +165,14 @@ namespace Monster
             // 12-08 改版「现实入侵」（PICO 反馈 + 用户定）：不再找真实桌子、不再摆虚拟桌柜 / 地板河 ——
             // 一座连成一片的城悬在玩家面前，底下是岩石：主城 + 左翼（小海湾）总有，sides ≥ 2 再加右翼；全部在安全区内、伸手够得到
             var headNow = cam ? cam.transform.position : new Vector3(0, 1.6f, 0);
-            CityBuilder.PlayerXZ = player;
-            var zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset);
+            var zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset, out float layoutK);
+            cityScale = layoutK;   // 布局按这个比例对齐格子（马路、桥），生成也必须用同一个比例
             // 暂停钮的位置：玩家正前方落在主城区近边上的哪一段（城市边界生成时在那一段留出位置，不挂串灯、不立牌子）
             CityBuilder.PauseA = lv != null && zones.Count > 0 ? Vector3.Dot(headNow - zones[0].origin, zones[0].u) : -1;
             TableY = zones.Count > 0 ? zones[0].origin.y : -1;
             // 小场地楼再缩小一点（同样面积放更多楼）
             float area = 0; foreach (var z in zones) area += z.w * z.h;
-            if (area < 0.6f) cityScale = Mathf.Min(cityScale, 0.5f);
+            // （12-08：小场地缩小一档改在 CityLayout.Invasion 里做 —— 布局按格对齐马路和桥，比例必须在摆之前定，不能摆完再改）
             // 按设计尺寸（真实尺寸 ÷ 比例）生成，生成完整体缩回真实尺寸：楼更小、街区更多
             float k = Mathf.Clamp(cityScale, 0.4f, 1f);
             var design = new System.Collections.Generic.List<Zone>();
