@@ -21,6 +21,25 @@ namespace Monster.Game
             bool fur = zone.furniture;
             float D = fur ? 0.052f : 0.035f, WX = fur ? 0.078f : 0.07f, H0 = CityBuilder.PadTop;
             if (pad.HasValue) root.position = pad.Value;
+            else if (view && view.builder != null && view.builder.IsRock(zone))
+            {
+                // 12-08 现实入侵（岩石城区，没有路沿预留位）：用户说暂停钮别悬空 —— 放在玩家正前方、主城近边草地上的一块空地上
+                // （整块在草地里、离草地边 ≥ 2.2cm、离马路 / 街区 ≥ 6mm、不碰树和灯），找不到再往两边、往里找
+                var hd = Camera.main ? Camera.main.transform.position : zone.Center;
+                float a0 = Mathf.Clamp(Vector3.Dot(hd - zone.origin, zone.u), 0.06f, zone.w - 0.06f);
+                var rot = Quaternion.LookRotation(-zone.v, Vector3.up);
+                var near0 = zone.Point(a0, zone.h);
+                // 从近边往里，第一块能放下的空草地
+                Vector3? spot = null;
+                for (float b = 0.08f; b > -0.25f && spot == null; b -= 0.01f)
+                {
+                    var c = near0 + zone.v * b; c.y = view.builder.GrassY(zone);
+                    if (view.builder.GrassFree(zone, c, new Vector2(WX / 2, D / 2), rot, 0.022f, 0.006f)) spot = c;
+                }
+                spot ??= view.builder.GrassSpot(zone, near0 - zone.v * 0.04f, 0.3f, new Vector2(WX / 2, D / 2), rot, 0.022f, 0.006f);
+                var cpos = spot ?? zone.Point(a0, zone.h - 0.04f, view.builder.GrassY(zone) - zone.origin.y);
+                root.position = cpos - rot * new Vector3(0, 0, -(0.0005f + D * 0.5f));   // 底座中心落在找到的空地上
+            }
             else
             {
                 // 兜底（近边是水面等没留位置的情况）：城区近边外、正对玩家

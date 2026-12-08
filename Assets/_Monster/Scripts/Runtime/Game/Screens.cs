@@ -104,6 +104,8 @@ namespace Monster.Game
             wanted.position = z.Point(ca, CityEdge.Back(view.builder, z) - 0.03f, lift);
             if (game.tut != null) wanted.gameObject.SetActive(false);
             var flat = wanted.position - cam.transform.position; flat.y = 0;
+            // 朝向只定一次：牌面朝开局时玩家站的方向，之后不再跟着转
+            if (flat.sqrMagnitude > 1e-4f) wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
             float sc = Mathf.Clamp(flat.magnitude / 0.8f, 1f, 1.5f);
             wanted.localScale = Vector3.one * sc;
             // 11-12 用户：通缉牌的质感要做好，像真的广告牌（原来是一块发光的平板）→ Billboard.Build：
@@ -147,9 +149,7 @@ namespace Monster.Game
             bool show = !view.paused && game.result == null && game.tut == null;
             wanted.gameObject.SetActive(show);
             if (!show) return;
-            // 警灯牌转向玩家
-            var to = cam.transform.position - wanted.position; to.y = 0;
-            if (to.sqrMagnitude > 1e-4f) wanted.rotation = Quaternion.LookRotation(-to.normalized, Vector3.up);
+            // 12-08 用户：通缉牌别跟着玩家视角转，固定立在那里（朝向在 Start 定一次）
             hpBar?.Set(game.hp / Cfg.HpMax, Mathf.Max(view.hurtFlash, view.HeartBeat * 0.8f));   // 濒死：生命条跟着心跳一亮一亮
             if (game.stars != lastStars) { flash = lastStars >= 0 && game.stars > lastStars ? 1.2f : 0; lastStars = game.stars; }
             flash = Mathf.Max(0, flash - Time.deltaTime);

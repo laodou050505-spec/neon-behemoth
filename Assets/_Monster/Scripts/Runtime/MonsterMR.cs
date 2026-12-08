@@ -168,6 +168,7 @@ namespace Monster
             var zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset, out float layoutK);
             cityScale = layoutK;   // 布局按这个比例对齐格子（马路、桥），生成也必须用同一个比例
             // 暂停钮的位置：玩家正前方落在主城区近边上的哪一段（城市边界生成时在那一段留出位置，不挂串灯、不立牌子）
+            CityBuilder.Player = player;   // 山脚往外放宽时躲开玩家
             CityBuilder.PauseA = lv != null && zones.Count > 0 ? Vector3.Dot(headNow - zones[0].origin, zones[0].u) : -1;
             TableY = zones.Count > 0 ? zones[0].origin.y : -1;
             // 小场地楼再缩小一点（同样面积放更多楼）

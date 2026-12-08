@@ -44,7 +44,17 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
+        public bool[,] lots;
+        public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
+        /// <summary>(a, b) 落在某个郊区小地块上（地块 = 街区那 2×2 格，四周各外扩半格）</summary>
+        public bool LotLand(float a, float b)
+        {
+            if (lots == null) return false;
+            float fx = a / cell - 0.5f, fy = b / cell - 0.5f; if (fx < 0 || fy < 0) return false;
+            return HasLot(Mathf.FloorToInt(fx / 3), Mathf.FloorToInt(fy / 3));
+        }
 
         // ───── 12-08 街区开关（现实入侵）：城区不再是整块长方形 ─────
         // mask[bx, by] = 第 (bx, by) 个街区在不在（街区格子 gx = 1 + 3bx、gy = 1 + 3by）；null = 全在。
@@ -410,6 +420,31 @@ namespace Monster
                     }
                 }
             }
+            // 12-08 郊区小地块：草地上 1～4 栋矮楼（独栋、车库、小仓库、小商铺），偶尔一角是小树林 / 小停车场
+            foreach (var z in zones)
+            {
+                if (z.lots == null) continue;
+                for (int bx = 0; bx < z.lots.GetLength(0); bx++)
+                    for (int by = 0; by < z.lots.GetLength(1); by++)
+                    {
+                        if (!z.HasLot(bx, by)) continue;
+                        int gx = 1 + 3 * bx, gy = 1 + 3 * by, wc = Mathf.Min(2, z.Cols - gx), hc = Mathf.Min(2, z.LandRows - gy);
+                        if (wc <= 0 || hc <= 0) continue;
+                        var blk = new Block { zone = z, gx = gx, gy = gy, wc = wc, hc = hc, a = (gx + wc / 2f) * CityConst.Cell, b = (gy + hc / 2f) * CityConst.Cell };
+                        string plan = rng.Chance(0.55f) ? "four" : rng.Chance(0.6f) ? "twoU" : "twoV";
+                        var pool = new[] { Style.Villa, Style.Villa, Style.Villa, Style.Shop, Style.Warehouse, Style.Garage, Style.Brick };
+                        foreach (var lot in Lots(blk, plan))
+                        {
+                            float la = blk.a + lot.da, lb = blk.b + lot.db;
+                            if (rng.Chance(0.16f)) { c.opens.Add(new OpenLot { zone = z, a = la, b = lb, w = lot.w - 0.004f, d = lot.d - 0.004f, kind = rng.Chance(0.6f) ? "park" : "parking", seed = rng.Int(0, 99999) }); continue; }
+                            var st = pool[rng.Int(0, pool.Length - 1)]; var S = Styles[st];
+                            int h = st == Style.Garage ? 2 : st == Style.Brick ? rng.Int(2, 3) : rng.Int(S.hMin, S.hMax);
+                            float f = S.fill * rng.Range(0.72f, 0.86f);   // 院子大一点：郊区的楼不顶满地块
+                            var hb = c.Make(z, la, lb, BuildingKind.House, st, h, S.modH, lot.w * f, lot.d * f, rng);
+                            hb.lotW = lot.w; hb.lotD = lot.d;
+                        }
+                    }
+            }
             return c;
         }
 
@@ -583,6 +618,15 @@ namespace Monster
             }
             foreach (var z in zones) z.mask = new bool[z.BX, z.BY];
             for (int i = 0; i < N; i++) if (alive[i]) nodes[i].z.mask[nodes[i].bx, nodes[i].by] = true;
+            // 12-08 用户：城市边缘别留太空 —— 缺掉的街区（随机缺的、连不上主城的；都在安全区里、够得着）只要挨着留下的街区，
+            // 就做成“郊区小地块”：草地上盖几栋独栋 / 车库 / 小仓库 / 小商铺（和别的楼一样能拆），不铺马路
+            foreach (var z in zones) z.lots = new bool[z.BX, z.BY];
+            for (int i = 0; i < N; i++)
+            {
+                if (alive[i]) continue; var (lz, lbx, lby, _) = nodes[i];
+                foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    if (lz.HasBlock(lbx + dx, lby + dy)) { lz.lots[lbx, lby] = true; break; }
+            }
 
             // 外框收到刚好包住留下的街区（整列 / 整排都缺了就把框缩进去，格子对齐不变）
             foreach (var z in zones) Trim(z, P3);
@@ -650,12 +694,18 @@ namespace Monster
             {
                 var m = new bool[nbx, nby];
                 for (int bx = 0; bx < nbx; bx++) for (int by = 0; by < nby; by++) { int sx = bx + dx, sy = by + dy; m[bx, by] = sx < z.mask.GetLength(0) && sy < z.mask.GetLength(1) && z.mask[sx, sy]; }
+                if (z.lots != null)
+                {
+                    var l = new bool[nbx, nby];
+                    for (int bx = 0; bx < nbx; bx++) for (int by = 0; by < nby; by++) { int sx = bx + dx, sy = by + dy; l[bx, by] = sx < z.lots.GetLength(0) && sy < z.lots.GetLength(1) && z.lots[sx, sy]; }
+                    z.lots = l;
+                }
                 z.mask = m;
             }
-            while (z.BX > 1 && !Col(0)) { var old = z.mask; z.origin += z.u * P3; z.w -= P3; z.mask = old; Remap(1, 0, z.BX, z.BY); }
-            while (z.BX > 1 && !Col(z.BX - 1)) { var old = z.mask; z.w -= P3; z.mask = old; Remap(0, 0, z.BX, z.BY); }
-            while (z.BY > 1 && !Row(0)) { var old = z.mask; z.origin += z.v * P3; z.h -= P3; z.mask = old; Remap(0, 1, z.BX, z.BY); }
-            while (z.BY > 1 && !Row(z.BY - 1)) { var old = z.mask; z.h -= P3; z.mask = old; Remap(0, 0, z.BX, z.BY); }
+            while (z.BX > 1 && !Col(0)) { z.origin += z.u * P3; z.w -= P3; Remap(1, 0, z.BX, z.BY); }
+            while (z.BX > 1 && !Col(z.BX - 1)) { z.w -= P3; Remap(0, 0, z.BX, z.BY); }
+            while (z.BY > 1 && !Row(0)) { z.origin += z.v * P3; z.h -= P3; Remap(0, 1, z.BX, z.BY); }
+            while (z.BY > 1 && !Row(z.BY - 1)) { z.h -= P3; Remap(0, 0, z.BX, z.BY); }
         }
 
 
