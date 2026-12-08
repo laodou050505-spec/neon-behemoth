@@ -17,7 +17,9 @@ namespace Monster
         // 12-08 用户：断崖别太陡、别像一刀切下去 —— 立面改成一道往下收的斜坡：上沿先圆圆地往下弯（草皮包过边），
         // 往下越来越陡、一路往里收（总共收进 SlabIn），最后一截才渐隐进雾里。自由边还带不规则的进出
         const float SlabT = 0.06f;    // 立面高（顶面往下）
-        const float SlabIn = 0.04f;   // 立面从上沿到底一共往里收多少
+        const float SlabIn = 0.04f;   // 立面从上沿到底一共往里收多少（瀑布口还在用）
+        // 12-08 晚 用户：山太厚、没了城市感 —— 底座改回薄的，做成“城市地基剖面”：近乎垂直的混凝土挡土墙 + 管线层 + 地基桩，下沿渐隐进淡雾
+        const float WallIn = 0.007f;  // 挡土墙从上沿到底只往里收 7mm
         const float SkirtH = 0.04f;   // 立面下面再往下渐隐的那一截
         const float PadY = -0.0028f;  // 顶面（草地）高度：比城区地面低，马路透明处露出草地
         static Texture2D rockTex, skirtTex, streakTex, puffTex;
@@ -38,7 +40,7 @@ namespace Monster
             canyon = CanyonSpan();
             // 12-08 第六版：所有城区脚下是一整座山。山顶 = 最低那块城区的草地往下 3.5cm；每块城区的岩壁只做到山顶稍下
             feet.Clear(); footUV.Clear(); mtTop = 1e9f;
-            foreach (var z in city.zones) if (z.rock) mtTop = Mathf.Min(mtTop, z.origin.y + PadY - 0.035f);
+            foreach (var z in city.zones) if (z.rock) mtTop = Mathf.Min(mtTop, z.origin.y + PadY - 0.03f);
             foreach (var z in city.zones) if (z.rock) BuildSlab(z);
             if (canyon != null) BuildCanyon(canyon);
             BuildMountain();
@@ -47,104 +49,320 @@ namespace Monster
             foreach (var z in city.zones) if (z.rock) BuildFringe(z);
         }
 
-        // 12-08 用户：城市边缘别留太空，多加点建筑和小构筑物 —— 草地外沿（离崖边 2～5cm）每隔 6～11cm 找一块空地，
-        // 摆水塔 / 信号塔 / 小棚屋 / 路边霓虹小广告牌 / 配电箱 / 一堆石头（树要能捏起来，走的是街道那套，这里不种树）。
-        // 每个都过 GrassFree（整块在草地上、不压马路街区、不碰楼树灯和已摆的东西），离玩家近的地方不放高的
+        // 12-08 晚 用户：新加的东西要精细、和之前的模型一样，摆放要规整，之前的模型都可以用 ——
+        // 城边改成“按街区网格对齐”的一圈城市设施，全部用城里已有的模型 / 做法：
+        //   · 每条直的外边：对着每个街区放一组设施（设备小院：Tripo 水箱 + 空调外机 + 围栏；通讯站：卫星锅 + 设备间 + 通风口；
+        //     路边停车带：画线 + 两辆停着的车；公交站），按顺序轮换，正面朝路、退线一致；
+        //   · 外边是一条顺边的路：每个路口对着的地方一盏路灯（和街上的路灯同一个样子）；
+        //   · 崖边一圈栏杆（立柱 + 两道横杆），接缝、瀑布口、马路尽头不做
+        // 每组都过 GrassFree（整块在草地上、离崖边 ≥ 8mm、不压马路街区、不碰楼和已摆的东西），放不下就整组不放（宁缺不乱）
+        /// <summary>现实入侵：建城时给暂停钮预留的空草地（底座中心，世界坐标）；PauseButton 优先用它</summary>
+        public Vector3? pauseRock;
         void BuildFringe(Zone z)
         {
             if (!groundLoop.TryGetValue(z, out var L) || L.Count < 8) return;
-            float c = z.cell; var rng = new Rng((uint)(Mathf.Abs(z.id.GetHashCode()) % 9973) + 401u);
-            var mats = new List<Material> { CityMaterials.Solid("#3a3644"), CityMaterials.Solid("#c9b8a6"), CityMaterials.Solid("#8f9bb0"), CityMaterials.Solid("#b98a6a"), CityMaterials.Solid("#7d4e44"),
-                CityMaterials.Glow("#ff3355", 1.8f), CityMaterials.Glow("#ff4fb8", 1.5f), CityMaterials.Glow("#3ec5ff", 1.5f), CityMaterials.Solid("#6f7d6a"), CityMaterials.Solid("#e0c34a") };
-            var boulder = new Material(CityMaterials.Toon) { name = "boulder" }; boulder.SetTexture("_BaseMap", MountTex()); boulder.SetFloat("_OutlineWidth", 0.0008f); mats.Add(boulder);
-            const int Dark = 0, Tank = 1, Steel = 2, Wood = 3, Roof = 4, Red = 5, Pink = 6, Cyan = 7, Box = 8, Yel = 9, Rock = 10;
-            var parts = new List<CombineInstance>[mats.Count]; for (int i = 0; i < parts.Length; i++) parts[i] = new List<CombineInstance>();
-            var box = CityMeshes.Box(); var cyl = CityMeshes.Cylinder(12); var roofM = CityMeshes.Pyramid(); var cone = CityMeshes.Cylinder(12, 0.08f);
-            int n = L.Count; var cum = new float[n + 1];
-            for (int i = 0; i < n; i++) cum[i + 1] = cum[i] + (L[(i + 1) % n] - L[i]).magnitude;
-            float per = cum[n]; var stuff = SmallStuff();
+            float c = z.cell; int nx = z.Cols, ny = z.LandRows; float gy0 = GrassY(z);
+            float Mt(float meters) => meters * K * scale;                                   // 真实米 → 世界
+            var parts = new Dictionary<Material, List<CombineInstance>>();
+            void AddM(Material m, Mesh mesh, Matrix4x4 M) { if (!mesh) return; if (!parts.TryGetValue(m, out var l)) parts[m] = l = new List<CombineInstance>(); l.Add(new CombineInstance { mesh = mesh, transform = M }); }
+            var box = CityMeshes.Box(); var cyl = CityMeshes.Cylinder(8); var cyl12 = CityMeshes.Cylinder(12);
+            var steel = PM("#3d3f48", 0.0008f); var pad = PM("#b8b0a8", 0.0006f); var padD = PM("#8d8693", 0.0006f); var asph = PM("#34323c", 0.0004f);
+            var paint = PM("#f1eeea", 0.0002f); var curb = PM("#cfc8bf", 0.0006f); var chain = PM("#9aa0aa", 0.0005f); var yel = PM("#e0c34a", 0.0005f);
+            var bulb = GlowM("#f3ead2", "#ffd28a", 1.0f, 2.4f); var propM = PropMaterial();
+            var stuff = SmallStuff();
             Vector3? outlet = canyon != null ? new Vector3((canyon.xa + canyon.xb) * 0.5f, 0, canyon.zNear) : null;
-            int placed = 0;
-            // 两排：靠崖边一排（2.4～5cm）+ 再往里一排（6～11cm，草地宽的地方才放得下）
-            for (int row = 0; row < 2; row++)
-            for (float s0 = rng.Range(0, 0.05f); s0 < per; s0 += row == 0 ? rng.Range(0.05f, 0.09f) : rng.Range(0.07f, 0.12f))
+            bool NearOutlet(Vector3 p) => outlet.HasValue && new Vector2(p.x - outlet.Value.x, p.z - outlet.Value.z).magnitude < 0.1f;
+            // 道具（Tripo 模型，真实米）按“占地最长边”缩放到目标尺寸
+            void Prop(string n, Vector3 p, Quaternion r, float meters)
             {
-                int i = 0; while (i < n - 1 && cum[i + 1] < s0) i++;
-                var A = L[i]; var B = L[(i + 1) % n]; float f = (s0 - cum[i]) / Mathf.Max(1e-6f, cum[i + 1] - cum[i]);
-                var p2 = Vector2.Lerp(A, B, f); var t2 = (B - A).normalized; var n2 = new Vector2(t2.y, -t2.x);
-                var p3 = new Vector3(p2.x, GrassY(z), p2.y); var nn = new Vector3(n2.x, 0, n2.y);
-                var inward = GroundDist(z, p3 + nn * 0.01f) > GroundDist(z, p3 - nn * 0.01f) ? nn : -nn;
-                if (OtherLand(z, p3 - inward * 0.02f, 0.004f)) continue;                                  // 贴着别的城区 / 峡谷对岸
-                if (outlet.HasValue && new Vector2(p3.x - outlet.Value.x, p3.z - outlet.Value.z).magnitude < 0.1f) continue;   // 瀑布口
-                float dP = float.IsNaN(Player.x) ? 9 : (new Vector2(p3.x, p3.z) - Player).magnitude;
-                // 类型：0 水塔 1 信号塔 2 小棚屋 3 霓虹小广告牌 4 配电箱 5 石头堆（离玩家 55cm 内只放矮的）
-                int type = dP < 0.55f ? new[] { 2, 4, 5, 2, 5 }[rng.Int(0, 4)] : new[] { 0, 1, 2, 2, 3, 3, 4, 5, 5 }[rng.Int(0, 8)];
-                Vector2 half = type switch { 0 => new(0.24f * c, 0.24f * c), 1 => new(0.14f * c, 0.14f * c), 2 => new(0.3f * c, 0.24f * c), 3 => new(0.36f * c, 0.08f * c), 4 => new(0.2f * c, 0.12f * c), _ => new(0.22f * c, 0.22f * c) };
-                Quaternion rot;
-                if (type == 3 && !float.IsNaN(Player.x)) { var to = new Vector3(Player.x - p3.x, 0, Player.y - p3.z); rot = Quaternion.LookRotation(-to.normalized, Vector3.up); }   // 广告牌牌面朝玩家
-                else rot = Quaternion.LookRotation(-inward, Vector3.up) * Quaternion.Euler(0, rng.Range(-25f, 25f), 0);
-                var spot = GrassSpot(z, p3 + inward * (row == 0 ? rng.Range(0.024f, 0.05f) : rng.Range(0.06f, 0.11f)), 0.025f, half, rot, 0.01f, 0.006f);
-                if (!spot.HasValue) continue;
-                var o = spot.Value;
-                void Add(int m, Mesh mesh, Vector3 lp, Vector3 sz, Quaternion? lr = null) => parts[m].Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.TRS(o + rot * lp, rot * (lr ?? Quaternion.identity), sz) });
-                float top = 0;
-                switch (type)
+                var mesh = PropMesh(n); if (!mesh) return;
+                float s = Mt(meters) / (Mathf.Max(mesh.bounds.size.x, mesh.bounds.size.z));
+                var ctr = new Vector3(mesh.bounds.center.x, mesh.bounds.min.y, mesh.bounds.center.z) * s;
+                AddM(propM, mesh, Matrix4x4.TRS(p - r * ctr, r, Vector3.one * s));
+            }
+            void Bx(Material m, Vector3 o, Quaternion r, Vector3 lp, Vector3 sz) => AddM(m, box, Matrix4x4.TRS(o + r * lp, r, sz));
+            void Cy(Material m, Vector3 o, Quaternion r, Vector3 lp, Vector3 sz) => AddM(m, cyl, Matrix4x4.TRS(o + r * lp, r, sz));
+            // 围栏：矩形四边，立柱等距 + 上下两道横杆（朝路那边留门）
+            void Fence(Vector3 o, Quaternion r, float w, float d, float h)
+            {
+                float pt = Mt(0.12f), rt = Mt(0.08f);
+                var cs = new[] { new Vector2(-w / 2, -d / 2), new Vector2(w / 2, -d / 2), new Vector2(w / 2, d / 2), new Vector2(-w / 2, d / 2) };
+                for (int e = 0; e < 4; e++)
                 {
-                    case 0:   // 水塔：四条腿 + 斜撑 + 圆罐 + 尖顶
-                        foreach (var (lx, lz) in new[] { (-1, -1), (1, -1), (1, 1), (-1, 1) }) Add(Dark, box, new Vector3(lx * 0.15f * c, 0, lz * 0.15f * c), new Vector3(0.03f * c, 0.9f * c, 0.03f * c));
-                        Add(Dark, box, new Vector3(0, 0.45f * c, 0), new Vector3(0.32f * c, 0.025f * c, 0.32f * c));
-                        Add(Tank, cyl, new Vector3(0, 0.9f * c, 0), new Vector3(0.46f * c, 0.34f * c, 0.46f * c));
-                        Add(Roof, cone, new Vector3(0, 1.24f * c, 0), new Vector3(0.5f * c, 0.14f * c, 0.5f * c));
-                        top = 1.38f * c; break;
-                    case 1:   // 信号塔：细塔身 + 三道横杆 + 顶上红灯
-                        Add(Dark, box, Vector3.zero, new Vector3(0.18f * c, 0.04f * c, 0.18f * c));
-                        Add(Steel, box, Vector3.zero, new Vector3(0.06f * c, 1.7f * c, 0.06f * c));
-                        for (int k = 1; k <= 3; k++) Add(Steel, box, new Vector3(0, (0.45f + k * 0.3f) * c, 0), new Vector3(0.22f * c, 0.02f * c, 0.02f * c));
-                        Add(Red, cyl, new Vector3(0, 1.7f * c, 0), new Vector3(0.07f * c, 0.06f * c, 0.07f * c));
-                        top = 1.76f * c; break;
-                    case 2:   // 小棚屋：墙 + 坡顶 + 门
-                        { float w = 0.56f * c, d = 0.42f * c, h = 0.28f * c;
-                          Add(rng.Chance(0.5f) ? Wood : Steel, box, Vector3.zero, new Vector3(w, h, d));
-                          Add(Roof, roofM, new Vector3(0, h, 0), new Vector3(w * 1.12f, 0.14f * c, d * 1.15f));
-                          Add(Dark, box, new Vector3(-w * 0.2f, 0, -d * 0.5f - 0.0004f), new Vector3(w * 0.26f, h * 0.7f, 0.002f));
-                          top = h + 0.14f * c; }
+                    var A = cs[e]; var B = cs[(e + 1) % 4]; float len = (B - A).magnitude; int np = Mathf.Max(1, Mathf.RoundToInt(len / Mt(2.5f)));
+                    bool gate = e == 2;   // +z 边朝路：中间留门
+                    for (int k = 0; k <= np; k++) { var q = Vector2.Lerp(A, B, k / (float)np); Cy(steel, o, r, new Vector3(q.x, 0, q.y), new Vector3(pt, h, pt)); }
+                    var dirE = (B - A).normalized; float yaw = Mathf.Atan2(dirE.x, dirE.y) * Mathf.Rad2Deg;
+                    foreach (float hy in new[] { h * 0.95f, h * 0.45f })
+                    {
+                        if (gate) { float gw = Mt(3f); foreach (var (a0, a1) in new[] { (0f, len / 2 - gw / 2), (len / 2 + gw / 2, len) }) { var m0 = A + dirE * ((a0 + a1) / 2); AddM(chain, box, Matrix4x4.TRS(o + r * new Vector3(m0.x, hy, m0.y), r * Quaternion.Euler(0, yaw, 0), new Vector3(rt, rt, a1 - a0))); } }
+                        else { var m0 = (A + B) / 2; AddM(chain, box, Matrix4x4.TRS(o + r * new Vector3(m0.x, hy, m0.y), r * Quaternion.Euler(0, yaw, 0), new Vector3(rt, rt, len))); }
+                    }
+                }
+            }
+            Bounds RectBounds(Vector3 o, Quaternion r, float w, float d)
+            {
+                var ax = r * Vector3.right; var az = r * Vector3.forward;
+                return new Bounds(o + Vector3.up * 0.008f, new Vector3(Mathf.Abs(ax.x) * w + Mathf.Abs(az.x) * d, 0.016f, Mathf.Abs(ax.z) * w + Mathf.Abs(az.z) * d));
+            }
+            bool OnLand(Vector3 p, float m) { foreach (var o in new[] { Vector3.zero, z.u * m, -z.u * m, z.v * m, -z.v * m }) { var l = p + o - z.origin; if (z.Land(Vector3.Dot(l, z.u), Vector3.Dot(l, z.v))) return true; } return false; }
+            // 一组城边设施（本地 +z 朝路 / 朝城里；w 沿边宽、d 进深）
+            void Lamp(Vector3 lp, Quaternion lr)
+            {
+                Cy(steel, lp, lr, Vector3.zero, new Vector3(0.0022f, 0.0045f, 0.0022f) * scale);
+                Cy(steel, lp, lr, Vector3.zero, new Vector3(0.0013f, 0.056f, 0.0013f) * scale);
+                Bx(steel, lp, lr, new Vector3(0, 0.0545f, 0.007f) * scale, new Vector3(0.0012f, 0.0012f, 0.014f) * scale);
+                Bx(steel, lp, lr, new Vector3(0, 0.0532f, 0.0135f) * scale, new Vector3(0.0034f, 0.0018f, 0.0055f) * scale);
+                Bx(bulb, lp, lr, new Vector3(0, 0.0526f, 0.0135f) * scale, new Vector3(0.0028f, 0.0007f, 0.0046f) * scale);
+            }
+            void Unit(int kind, Vector3 o, Quaternion r, float w, float d, uint seed)
+            {
+                switch (kind)
+                {
+                    case 0:   // 设备小院：水泥地坪 + 围栏 + 两个水箱 + 一排空调外机
+                        Bx(pad, o, r, new Vector3(0, 0, 0), new Vector3(w, Mt(0.25f), d));
+                        Fence(o, r, w - Mt(0.6f), d - Mt(0.6f), Mt(1.8f));
+                        Prop("water_tank", o + r * new Vector3(-w * 0.3f, Mt(0.25f), -d * 0.12f), r, 4.2f);
+                        Prop("water_tank", o + r * new Vector3(-w * 0.08f, Mt(0.25f), -d * 0.12f), r * Quaternion.Euler(0, 90, 0), 4.2f);
+                        for (int k = 0; k < 3; k++) Prop("ac_unit", o + r * new Vector3(w * (0.14f + k * 0.12f), Mt(0.25f), d * 0.05f), r, 2.2f);
+                        Bx(yel, o, r, new Vector3(0, Mt(0.25f), d / 2 - Mt(0.3f)), new Vector3(Mt(3f), Mt(0.02f), Mt(0.25f)));   // 门口黄线
                         break;
-                    case 3:   // 路边霓虹小广告牌：两根柱 + 深色背板 + 发光牌面
-                        { float w = 0.66f * c, h = 0.3f * c, y = 0.48f * c;
-                          foreach (float sx in new[] { -0.32f, 0.32f }) Add(Dark, box, new Vector3(sx * w, 0, 0), new Vector3(0.035f * c, y, 0.035f * c));
-                          Add(Dark, box, new Vector3(0, y, 0.006f), new Vector3(w + 0.03f * c, h + 0.03f * c, 0.02f * c));
-                          Add(rng.Chance(0.5f) ? Pink : Cyan, box, new Vector3(0, y + 0.015f * c, -0.004f), new Vector3(w, h, 0.004f));
-                          top = y + h; }
-                        break;
-                    case 4:   // 配电箱：两三个箱子 + 黄色警示条
-                        for (int k = 0, nk = rng.Int(2, 3); k < nk; k++)
+                    case 1:   // 路边停车带：沥青 + 路缘 + 车位线 + 两辆停着的车（顺着外边停）
                         {
-                            var lp = new Vector3((k - (nk - 1) * 0.5f) * 0.13f * c, 0, 0); float h = rng.Range(0.14f, 0.2f) * c;
-                            Add(Box, box, lp, new Vector3(0.11f * c, h, 0.09f * c));
-                            Add(Yel, box, lp + new Vector3(0, h * 0.6f, -0.046f * c), new Vector3(0.1f * c, 0.02f * c, 0.002f));
-                            top = Mathf.Max(top, h);
+                            Bx(asph, o, r, Vector3.zero, new Vector3(w, Mt(0.12f), d));
+                            foreach (float sz in new[] { -1f, 1f }) Bx(curb, o, r, new Vector3(0, 0, sz * (d / 2 - Mt(0.15f))), new Vector3(w, Mt(0.3f), Mt(0.3f)));
+                            int ns = Mathf.Max(1, Mathf.FloorToInt(w / Mt(10.5f)));   // 车本身是放大 1.6 倍的，车位按车长留够余量
+                            var crng = new Rng(seed);
+                            float iw = w - Mt(1.2f);   // 车位线往里收，不压路缘外沿
+                            for (int k = 0; k <= ns; k++) Bx(paint, o, r, new Vector3(-iw / 2 + iw * k / ns, Mt(0.12f), 0), new Vector3(Mt(0.22f), Mt(0.02f), d - Mt(1.4f)));
+                            Bx(paint, o, r, new Vector3(0, Mt(0.12f), -d / 2 + Mt(0.75f)), new Vector3(iw, Mt(0.02f), Mt(0.22f)));   // 车位底线
+                            int first = crng.Int(0, ns - 1);   // 至少停一辆，不留整块空沥青
+                            for (int k = 0; k < ns; k++)
+                            {
+                                if (k != first && !crng.Chance(0.75f)) continue;
+                                var ck = PickCar(crng, false); var cm = CarMesh(ck, PickColor(ck, crng), true); if (!cm) continue;
+                                var cp = o + r * new Vector3(-iw / 2 + iw * (k + 0.5f) / ns, Mt(0.12f), 0);
+                                AddM(CarMat(), cm, Matrix4x4.TRS(cp, r * Quaternion.Euler(0, crng.Chance(0.5f) ? 90 : -90, 0), Vector3.one * scale));
+                            }
+                            // 一端立一块蓝色 P 牌（立杆 + 蓝底 + 白字条）
+                            var sp = new Vector3(w / 2 - Mt(0.5f), 0, d / 2 - Mt(0.5f));
+                            Cy(steel, o, r, sp, new Vector3(Mt(0.12f), Mt(2.4f), Mt(0.12f)));
+                            Bx(PM("#2f5fb8", 0.0004f), o, r, sp + new Vector3(0, Mt(2.0f), Mt(0.08f)), new Vector3(Mt(0.9f), Mt(0.9f), Mt(0.08f)));
+                            Bx(paint, o, r, sp + new Vector3(-Mt(0.12f), Mt(2.15f), Mt(0.13f)), new Vector3(Mt(0.14f), Mt(0.55f), Mt(0.02f)));
+                            Bx(paint, o, r, sp + new Vector3(Mt(0.05f), Mt(2.48f), Mt(0.13f)), new Vector3(Mt(0.36f), Mt(0.14f), Mt(0.02f)));
+                            Bx(paint, o, r, sp + new Vector3(Mt(0.05f), Mt(2.28f), Mt(0.13f)), new Vector3(Mt(0.36f), Mt(0.12f), Mt(0.02f)));
+                            Bx(paint, o, r, sp + new Vector3(Mt(0.2f), Mt(2.34f), Mt(0.13f)), new Vector3(Mt(0.12f), Mt(0.3f), Mt(0.02f)));
                         }
                         break;
-                    default:  // 石头堆
-                        for (int k = 0, nk = rng.Int(2, 4); k < nk; k++)
+                    case 2:   // 通讯站：地坪 + 围栏 + 两口卫星锅 + 设备间 + 通风口
+                        Bx(padD, o, r, Vector3.zero, new Vector3(w, Mt(0.25f), d));
+                        Fence(o, r, w - Mt(0.6f), d - Mt(0.6f), Mt(1.8f));
+                        Prop("stair_hut", o + r * new Vector3(-w * 0.27f, Mt(0.25f), -d * 0.08f), r, 4.6f);
+                        Prop("dish", o + r * new Vector3(w * 0.05f, Mt(0.25f), 0), r * Quaternion.Euler(0, 200, 0), 3.4f);
+                        Prop("dish", o + r * new Vector3(w * 0.27f, Mt(0.25f), -d * 0.1f), r * Quaternion.Euler(0, 160, 0), 3.0f);
+                        Prop("vent", o + r * new Vector3(w * 0.38f, Mt(0.25f), d * 0.22f), r, 1.4f);
+                        break;
+                    case 4:   // 街角小广场：双色铺装 + 铺装缝 + 收边 + 中心树池 + 两条长椅 + 两个花坛 + 垃圾桶 + 挡车矮柱 + 一盏路灯
                         {
-                            float sz = rng.Range(0.12f, 0.22f) * c;
-                            Add(Rock, RockChunk(rng.Int(0, 3)), new Vector3(rng.Range(-0.12f, 0.12f) * c, sz * 0.3f, rng.Range(-0.12f, 0.12f) * c), new Vector3(sz * 1.2f, sz, sz * 1.1f), Quaternion.Euler(rng.Range(-15, 15), rng.Range(0, 360), rng.Range(-15, 15)));
-                            top = Mathf.Max(top, sz);
+                            var rngP = new Rng(seed);
+                            var tileA = PM("#c9bfb3", 0.0004f); var tileB = PM("#b2a79b", 0.0003f); var joint = PM("#9d9287", 0f);
+                            var wood = PM("#b07a50", 0.0005f); var stone = PM("#8a7f74", 0.0006f);
+                            float th = Mt(0.15f);
+                            Bx(tileA, o, r, Vector3.zero, new Vector3(w, th, d));
+                            Bx(tileB, o, r, new Vector3(0, th, 0), new Vector3(w - Mt(1.6f), Mt(0.02f), d - Mt(1.6f)));            // 里圈换一种砖色
+                            int nj = Mathf.Max(2, Mathf.RoundToInt(w / Mt(2.4f)));
+                            for (int k = 1; k < nj; k++) Bx(joint, o, r, new Vector3(-w / 2 + w * k / nj, th + Mt(0.02f), 0), new Vector3(Mt(0.06f), Mt(0.01f), d - Mt(1.6f)));   // 铺装缝
+                            int nk = Mathf.Max(2, Mathf.RoundToInt(d / Mt(2.4f)));
+                            for (int k = 1; k < nk; k++) Bx(joint, o, r, new Vector3(0, th + Mt(0.02f), -d / 2 + d * k / nk), new Vector3(w - Mt(1.6f), Mt(0.01f), Mt(0.06f)));
+                            foreach (float sz in new[] { -1f, 1f }) Bx(curb, o, r, new Vector3(0, 0, sz * (d / 2 - Mt(0.12f))), new Vector3(w, Mt(0.25f), Mt(0.24f)));
+                            foreach (float sx in new[] { -1f, 1f }) Bx(curb, o, r, new Vector3(sx * (w / 2 - Mt(0.12f)), 0, 0), new Vector3(Mt(0.24f), Mt(0.25f), d));
+                            // 中心树池：方形石沿 + 一棵和街上同样做法的树（树干 + 两团树冠）
+                            var tc = new Vector3(0, th, 0);
+                            foreach (var (ex, ez, lx, lz) in new[] { (0f, 1f, 2.2f, 0.25f), (0f, -1f, 2.2f, 0.25f), (1f, 0f, 0.25f, 2.2f), (-1f, 0f, 0.25f, 2.2f) })
+                                Bx(stone, o, r, tc + new Vector3(ex * Mt(0.98f), 0, ez * Mt(0.98f)), new Vector3(Mt(lx), Mt(0.35f), Mt(lz)));
+                            Bx(PM("#6a5a48", 0.0004f), o, r, tc, new Vector3(Mt(1.75f), Mt(0.2f), Mt(1.75f)));
+                            float trH = rngP.Range(0.024f, 0.03f) * scale, crR = rngP.Range(0.013f, 0.016f) * scale;
+                            var leafM = PM(new[] { "#3f8f4e", "#4f9d55", "#5aa65a", "#3b7f52" }[rngP.Int(0, 3)], 0.0008f);
+                            AddM(PM("#6b4a34", 0.0008f), CityMeshes.Cylinder(6), Matrix4x4.TRS(o + r * tc, r, new Vector3(0.0018f * scale, trH * 0.55f, 0.0018f * scale)));
+                            AddM(leafM, CityMeshes.Sphere(), Matrix4x4.TRS(o + r * (tc + new Vector3(0, trH * 0.4f, 0)), r * Quaternion.Euler(0, rngP.Range(0, 360), 0), new Vector3(crR, crR * 0.85f, crR)));
+                            AddM(leafM, CityMeshes.Sphere(), Matrix4x4.TRS(o + r * (tc + new Vector3(crR * 0.25f, trH * 0.4f + crR * 0.45f, 0)), r, new Vector3(crR * 0.7f, crR * 0.6f, crR * 0.7f)));
+                            // 两条长椅对着树：座板 + 靠背 + 两个铁脚
+                            foreach (float sx in new[] { -1f, 1f })
+                            {
+                                var bp = new Vector3(sx * Mt(3.4f), th, 0); var br = r * Quaternion.Euler(0, sx * 90, 0);
+                                Bx(wood, o + r * bp, br, new Vector3(0, Mt(0.45f), 0), new Vector3(Mt(1.8f), Mt(0.08f), Mt(0.5f)));
+                                Bx(wood, o + r * bp, br, new Vector3(0, Mt(0.5f), -Mt(0.24f)), new Vector3(Mt(1.8f), Mt(0.5f), Mt(0.06f)));
+                                foreach (float lx in new[] { -0.75f, 0.75f }) Bx(steel, o + r * bp, br, new Vector3(Mt(lx), 0, -Mt(0.04f)), new Vector3(Mt(0.08f), Mt(0.45f), Mt(0.5f)));
+                            }
+                            // 两角花坛（石沿 + 灌木）
+                            foreach (float sx in new[] { -1f, 1f })
+                            {
+                                var pp = new Vector3(sx * (w / 2 - Mt(1.6f)), th, -d / 2 + Mt(1.5f));
+                                Bx(stone, o, r, pp, new Vector3(Mt(1.6f), Mt(0.55f), Mt(1.6f)));
+                                AddM(PM("#4f9d55", 0.0006f), CityMeshes.Sphere(), Matrix4x4.TRS(o + r * (pp + new Vector3(0, Mt(0.55f), 0)), r, new Vector3(Mt(1.7f), Mt(1.2f), Mt(1.7f))));
+                            }
+                            // 垃圾桶 + 朝路一侧一排挡车矮柱
+                            Cy(PM("#4a5a52", 0.0004f), o, r, new Vector3(Mt(3.4f), th, Mt(1.5f)), new Vector3(Mt(0.55f), Mt(0.9f), Mt(0.55f)));
+                            for (int k = -2; k <= 2; k++) if (k != 0) Cy(steel, o, r, new Vector3(k * Mt(1.5f), th, d / 2 - Mt(0.6f)), new Vector3(Mt(0.22f), Mt(0.75f), Mt(0.22f)));
+                            Lamp(o + r * new Vector3(w / 2 - Mt(1.2f), th, d / 2 - Mt(1.2f)), r * Quaternion.Euler(0, 180, 0));
+                        }
+                        break;
+                    default:  // 公交站（和街上的同一个样子）+ 两边各一个花坛
+                        {
+                            float s = scale;
+                            Bx(curb, o, r, Vector3.zero, new Vector3(w, Mt(0.15f), d));
+                            Bx(PM("#e9e6df", 0.0008f), o, r, new Vector3(0, 0.018f * s, 0.001f * s), new Vector3(0.03f, 0.0016f, 0.012f) * s);
+                            Bx(PM("#8fc3d6", 0.0006f), o, r, new Vector3(0, 0.002f * s, -0.0045f * s), new Vector3(0.028f, 0.016f, 0.0008f) * s);
+                            foreach (var x in new[] { -0.0145f, 0.0145f }) Bx(steel, o, r, new Vector3(x * s, 0, -0.0045f * s), new Vector3(0.0012f, 0.018f, 0.0012f) * s);
+                            Bx(GlowM("#f2d7e6", "#ff6fb8", 1.0f, 1.8f), o, r, new Vector3(0.0145f * s, 0.003f * s, 0.0005f * s), new Vector3(0.0008f, 0.012f, 0.008f) * s);
+                            Bx(PM("#b07a50", 0.0006f), o, r, new Vector3(-0.002f * s, 0.0035f * s, -0.002f * s), new Vector3(0.02f, 0.0012f, 0.003f) * s);
+                            foreach (float sx in new[] { -1f, 1f })
+                            {
+                                Bx(PM("#8a7f74", 0.0006f), o, r, new Vector3(sx * w * 0.4f, 0, 0), new Vector3(Mt(1.4f), Mt(0.6f), Mt(1.4f)));
+                                AddM(PM("#4f9d55", 0.0006f), CityMeshes.Sphere(), Matrix4x4.TRS(o + r * new Vector3(sx * w * 0.4f, Mt(0.55f), 0), r, new Vector3(Mt(1.5f), Mt(1.1f), Mt(1.5f))));
+                            }
                         }
                         break;
                 }
-                stuff.Add(new Bounds(o + Vector3.up * top * 0.5f, new Vector3(half.x * 2.4f, top, half.x * 2.4f)));
-                placed++;
             }
-            if (placed == 0) return;
-            var root = new GameObject("Fringe_" + z.id).transform; root.SetParent(this.root, false);
-            for (int m = 0; m < mats.Count; m++)
+            // 暂停钮的位置先占住（玩家正前方、主城近边的空草地；和 PauseButton 同一套找法），城边设施和栏杆都让开它
+            if (z == city.zones[0])
             {
-                if (parts[m].Count == 0) continue;
-                var mesh = new Mesh { name = "fringe" + m, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; mesh.CombineMeshes(parts[m].ToArray(), true, true); mesh.RecalculateBounds();
-                var go = new GameObject("F" + m); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterial = mats[m];
+                var hd = Camera.main ? Camera.main.transform.position : z.Center;
+                float a0 = Mathf.Clamp(Vector3.Dot(hd - z.origin, z.u), 0.06f, z.w - 0.06f);
+                var prot = Quaternion.LookRotation(-z.v, Vector3.up); var near0 = z.Point(a0, z.h);
+                pauseRock = null;
+                for (float b = 0.08f; b > -0.25f && pauseRock == null; b -= 0.01f) { var cc = near0 + z.v * b; cc.y = gy0; if (GrassFree(z, cc, new Vector2(0.035f, 0.0175f), prot, 0.022f, 0.006f)) pauseRock = cc; }
+                if (pauseRock.HasValue) stuff.Add(RectBounds(pauseRock.Value, prot, 0.07f + 0.024f, 0.035f + 0.024f));
+            }
+            int placed = 0;
+            var dirs = new[] { (1, 0), (-1, 0), (0, 1), (0, -1) };
+            for (int di = 0; di < 4; di++)
+            {
+                var (dx, dy) = dirs[di]; bool alongY = dx != 0;   // 外边沿 b 方向排（左右两侧）还是沿 a 方向排（前后两侧）
+                var outW = (z.u * dx + z.v * dy).normalized; var face = Quaternion.LookRotation(-outW, Vector3.up);   // 本地 +z 朝路
+                int nAlong = alongY ? ny : nx, nAcross = alongY ? nx : ny;
+                for (int t = 0; t < nAlong; t++)
+                {
+                    // 这一排最外面的陆地格
+                    int edge = -1;
+                    for (int s = 0; s < nAcross; s++) { int gx = alongY ? (dx > 0 ? nx - 1 - s : s) : t, gyy = alongY ? t : (dy > 0 ? ny - 1 - s : s); if (z.CellLand(gx, gyy)) { edge = s; break; } }
+                    if (edge < 0) continue;
+                    int ex = alongY ? (dx > 0 ? nx - 1 - edge : edge) : t, ey = alongY ? t : (dy > 0 ? ny - 1 - edge : edge);
+                    var faceC = z.Point((ex + 0.5f + dx * 0.5f) * c, (ey + 0.5f + dy * 0.5f) * c); faceC.y = gy0;
+                    if (OtherLand(z, faceC + outW * c * 0.5f, 0.004f) || NearOutlet(faceC)) continue;
+                    // 顺边的路（这一格是平行于外边的路）：路口对着的格子立路灯
+                    bool parallelRoad = alongY ? ex % 3 == 0 : ey % 3 == 0;
+                    if (parallelRoad && t % 3 == 0)
+                    {
+                        var lp = faceC + outW * Mt(1.2f); var lr = face;
+                        if (GrassFree(z, lp, new Vector2(Mt(0.4f), Mt(0.4f)), lr, 0.006f, 0.001f))
+                        {
+                            Lamp(lp, lr);
+                            stuff.Add(new Bounds(lp + Vector3.up * 0.014f, new Vector3(Mt(1f), 0.028f, Mt(1f)))); placed++;
+                        }
+                    }
+                    // 每个街区对着的地方（t = 3m + 1, 3m + 2 两格都在外边上）一组设施
+                    if (t % 3 != 1 || t + 1 >= nAlong) continue;
+                    {
+                        int edge2 = -1;
+                        for (int s = 0; s < nAcross; s++) { int gx = alongY ? (dx > 0 ? nx - 1 - s : s) : t + 1, gyy = alongY ? t + 1 : (dy > 0 ? ny - 1 - s : s); if (z.CellLand(gx, gyy)) { edge2 = s; break; } }
+                        if (edge2 != edge) continue;   // 两格外沿不齐（凹口）不放
+                    }
+                    var mid = faceC + (alongY ? z.v : z.u) * (c * 0.5f);
+                    // 这里草地有多深（顺着往外量到离崖边 8mm）
+                    float avail = 0; for (float q = 0.004f; q < 0.08f; q += 0.002f) { if (GroundDist(z, mid + outW * q) < 0.008f) break; avail = q; }
+                    int kind = (t / 3 + di * 2 + (Mathf.Abs(z.id.GetHashCode()) & 3)) % 4;   // 0 设备小院 1 停车带 2 通讯站 3 公交站
+                    float fw = c * 1.55f;
+                    for (int tries = 0; tries < 4; tries++, kind = (kind + 1) % 4)
+                    {
+                        float d = kind == 3 ? Mt(3.6f) : kind == 1 ? Mt(6.2f) : Mt(7.5f);
+                        float set = Mt(1.0f);
+                        if (avail < set + d) continue;
+                        var o = mid + outW * (set + d / 2); var r = face;
+                        if (!GrassFree(z, o, new Vector2(fw / 2, d / 2), r, 0.008f, 0.001f)) continue;
+                        float w = kind == 3 ? Mt(8.5f) : fw;
+                        Unit(kind, o, r, w, d, (uint)(t * 31 + di * 7 + 5));
+                        stuff.Add(RectBounds(o, r, w, d));
+                        placed++;
+                        break;
+                    }
+                }
+            }
+            // 大块空草地（拐角的大弧、郊区外面）：按城区方向排成整齐的网格，一格一组设施，朝向最近的城里
+            {
+                float fw = c * 1.55f, dd = Mt(7.5f), px = fw + 0.014f, py = dd + 0.016f;
+                int ia = 0;
+                for (float a = -0.4f; a < z.w + 0.4f; a += px, ia++)
+                {
+                    int ib = 0;
+                    for (float b = -0.4f; b < z.h + 0.4f; b += py, ib++)
+                    {
+                        // 格子卡在弧边上放不下时，按 1/3 格对齐微移再试（仍然顺着城区轴线成行成列）；先试大的正常朝向，再试窄的
+                        bool done = false;
+                        foreach (var (sa, sb) in new[] { (0f, 0f), (1f, 0f), (-1f, 0f), (0f, 1f), (0f, -1f), (1f, 1f), (-1f, 1f), (1f, -1f), (-1f, -1f) })
+                        {
+                            var o = z.Point(a + sa * px / 3, b + sb * py / 3); o.y = gy0;
+                            if (GroundDist(z, o) < 0.016f || OnLand(o, 0.01f) || NearOutlet(o) || OtherLand(z, o, 0.01f)) continue;
+                            // 朝向：往 ±u / ±v 四个方向找最近的陆地（城里），本地 +z 朝它
+                            Vector3 best = -z.v; float bd = 9;
+                            foreach (var dv in new[] { z.u, -z.u, z.v, -z.v })
+                                for (float q = 0.01f; q < Mathf.Min(bd, 0.4f); q += 0.01f) if (OnLand(o + dv * q, 0)) { if (q < bd) { bd = q; best = dv; } break; }
+                            var r = Quaternion.LookRotation(best, Vector3.up);
+                            bool rotated = Mathf.Abs(Vector3.Dot(best, z.u)) > 0.5f;   // 朝 ±u 时设施的宽边顺着 v 排，格子是 px × py，这时候换成窄的
+                            foreach (bool small in new[] { false, true })
+                            {
+                                float w = rotated ? Mathf.Min(fw, py - 0.012f) : fw, d = rotated ? Mathf.Min(dd, px - 0.012f) : dd;
+                                int kind = new[] { 0, 1, 4, 2, 1, 4 }[(ia * 2 + ib * 3 + (Mathf.Abs(z.id.GetHashCode()) & 7)) % 6];
+                                if (rotated) kind = new[] { 4, 1 }[(ia + ib) & 1];   // 窄格放得下的
+                                if (small) { w = Mathf.Min(w, Mt(13f)); d = Mathf.Min(d, Mt(6.2f)); kind = new[] { 4, 1 }[(ia + ib + 1) & 1]; }   // 小一号：街角小广场 / 短停车带
+                                if (!GrassFree(z, o, new Vector2(w / 2, d / 2), r, 0.009f, 0.003f)) continue;
+                                Unit(kind, o, r, w, d, (uint)(ia * 131 + ib * 17 + 3));
+                                stuff.Add(RectBounds(o, r, w, d));
+                                placed++; done = true; break;
+                            }
+                            if (done) break;
+                        }
+                    }
+                }
+            }
+            // 崖边栏杆：顺着草地轮廓往里 5mm，立柱每 1.2cm，两道横杆；接缝 / 瀑布口 / 挨着马路的地方断开
+            {
+                int n = L.Count; float h = Mt(1.1f), inset = 0.005f;
+                var cum = new float[n + 1]; for (int i = 0; i < n; i++) cum[i + 1] = cum[i] + (L[(i + 1) % n] - L[i]).magnitude;
+                Vector3? prev = null;
+                for (float s0 = 0; s0 < cum[n]; s0 += 0.012f)
+                {
+                    int i = 0; while (i < n - 1 && cum[i + 1] < s0) i++;
+                    var A = L[i]; var B = L[(i + 1) % n]; float f = (s0 - cum[i]) / Mathf.Max(1e-6f, cum[i + 1] - cum[i]);
+                    var p2 = Vector2.Lerp(A, B, f); var t2 = (B - A).normalized; var n2 = new Vector2(t2.y, -t2.x);
+                    var p3 = new Vector3(p2.x, gy0, p2.y); var nn = new Vector3(n2.x, 0, n2.y);
+                    var inward = GroundDist(z, p3 + nn * 0.004f) > GroundDist(z, p3 - nn * 0.004f) ? nn : -nn;
+                    var q = p3 + inward * inset;
+                    bool ok = !OtherLand(z, p3 - inward * 0.02f, 0.004f) && !NearOutlet(q) && !OnLand(q, 0.004f) && GroundDist(z, q) > 0.003f;
+                    if (ok) foreach (var b in stuff) { var dd = new Vector2(Mathf.Max(0, Mathf.Abs(q.x - b.center.x) - b.extents.x), Mathf.Max(0, Mathf.Abs(q.z - b.center.z) - b.extents.z)); if (dd.magnitude < 0.002f && b.max.y > gy0 - 0.005f && b.min.y < gy0 + 0.05f) { ok = false; break; } }
+                    if (!ok) { prev = null; continue; }
+                    AddM(steel, cyl, Matrix4x4.TRS(q, Quaternion.identity, new Vector3(Mt(0.14f), h, Mt(0.14f))));
+                    if (prev.HasValue)
+                    {
+                        var seg = q - prev.Value; float len = seg.magnitude;
+                        if (len < 0.02f)
+                        {
+                            var rr = Quaternion.LookRotation(seg / len, Vector3.up);
+                            foreach (float hy in new[] { h, h * 0.5f }) AddM(steel, box, Matrix4x4.TRS((q + prev.Value) * 0.5f + Vector3.up * (hy - Mt(0.05f)), rr, new Vector3(Mt(0.1f), Mt(0.1f), len)));
+                        }
+                    }
+                    prev = q;
+                }
+            }
+            if (parts.Count == 0) return;
+            var root = new GameObject("Fringe_" + z.id).transform; root.SetParent(this.root, false);
+            int mi = 0;
+            foreach (var kv in parts)
+            {
+                var mesh = new Mesh { name = "fringe" + mi, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; mesh.CombineMeshes(kv.Value.ToArray(), true, true); mesh.RecalculateBounds();
+                var go = new GameObject("F" + mi++); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = kv.Key; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
         }
 
@@ -153,9 +371,10 @@ namespace Monster
         void BuildRoadblocks(Zone z)
         {
             float c = z.cell; int nx = z.Cols, ny = z.LandRows;
-            var mats = new[] { CityMaterials.Solid("#2b2833"), CityMaterials.Solid("#e8433a"), CityMaterials.Solid("#f1eeea"), CityMaterials.Solid("#ff8a1f"), CityMaterials.Glow("#ffb020", 1.6f) };
+            var mats = new[] { CityMaterials.Solid("#2b2833"), CityMaterials.Solid("#e8433a"), CityMaterials.Solid("#f1eeea"), CityMaterials.Solid("#ff8a1f"), CityMaterials.Glow("#ffb020", 1.6f), CityMaterials.Solid("#6f6a74"), CityMaterials.Solid("#1d1a22") };
             var parts = new List<CombineInstance>[mats.Length]; for (int i = 0; i < parts.Length; i++) parts[i] = new List<CombineInstance>();
-            var box = CityMeshes.Box(); var cone = CityMeshes.Cylinder(10, 0.12f); var cyl = CityMeshes.Cylinder(8);
+            var box = CityMeshes.Box(); var cone = CityMeshes.Cylinder(10, 0.12f); var cyl = CityMeshes.Cylinder(8); var jersey = JerseyMesh();
+            float Mt(float meters) => meters * K * scale;
             float? bz = null;
             if (canyon != null && canyon.gyBridge >= 0) bz = canyon.east.Point(0, (canyon.gyBridge + 0.5f) * canyon.east.cell).z;
             int count = 0;
@@ -173,27 +392,46 @@ namespace Monster
                         var endW = z.Point((gx + 0.5f + dx * 0.5f) * c, (gy + 0.5f + dy * 0.5f) * c);
                         if (OtherLand(z, endW + dirW * c * 0.6f, 0.003f)) continue;            // 接缝：路接到别的城区
                         if (bz.HasValue && Mathf.Abs(endW.z - bz.Value) < c && endW.x > canyon.xa - 2 * c && endW.x < canyon.xb + 2 * c) continue;   // 桥头
-                        var rot = Quaternion.LookRotation(dirW, Vector3.up);                    // 本地 x = 横跨路面
-                        var o = endW - dirW * c * 0.2f; o.y = z.origin.y;
-                        void Add(int m, Mesh mesh, Vector3 lp, Vector3 sz, float yaw = 0) => parts[m].Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.TRS(o + rot * lp, rot * Quaternion.Euler(0, yaw, 0), sz) });
-                        float L = c * 0.78f, legH = c * 0.24f;
-                        foreach (float sx in new[] { -1f, 1f })
+                        var rot = Quaternion.LookRotation(dirW, Vector3.up);                    // 本地 x = 横跨路面，本地 +z = 往外（崖边）
+                        var o = endW - dirW * c * 0.16f; o.y = z.origin.y;
+                        void Add(int m, Mesh mesh, Vector3 lp, Vector3 sz, float yaw = 0, float roll = 0) => parts[m].Add(new CombineInstance { mesh = mesh, transform = Matrix4x4.TRS(o + rot * lp, rot * Quaternion.Euler(0, yaw, roll), sz) });
+                        float road = c * 0.92f;
+                        // 1. 最外面一排水马（橙白相间，首尾相接横跨整条路）
                         {
-                            Add(0, box, new Vector3(sx * L * 0.44f, 0, 0), new Vector3(c * 0.05f, legH, c * 0.05f));
-                            Add(0, box, new Vector3(sx * L * 0.44f, 0, 0), new Vector3(c * 0.07f, c * 0.025f, c * 0.2f));   // 底脚
-                            Add(4, cyl, new Vector3(sx * L * 0.44f, legH, 0), new Vector3(c * 0.06f, c * 0.05f, c * 0.06f));   // 黄灯
+                            int nj = Mathf.Max(3, Mathf.RoundToInt(road / Mt(2.0f))); float jl = road / nj;
+                            for (int k = 0; k < nj; k++) Add((k & 1) == 0 ? 3 : 2, jersey, new Vector3(-road / 2 + jl * (k + 0.5f), 0, c * 0.08f), new Vector3(jl * 0.97f, Mt(0.95f), Mt(0.65f)));
                         }
-                        // 横板：红白相间 6 段，上下两道
-                        for (int band = 0; band < 2; band++)
-                            for (int k = 0; k < 6; k++)
-                                Add(((k + band) & 1) == 0 ? 1 : 2, box, new Vector3(-L / 2 + L * (k + 0.5f) / 6, legH * (band == 0 ? 0.72f : 0.36f), 0), new Vector3(L / 6 + 0.0002f, c * 0.06f, c * 0.03f));
-                        // 两个锥桶：路障前面（靠城里那侧）左右各一个
-                        foreach (float sx in new[] { -0.3f, 0.3f })
+                        // 2. 中间一道 A 字架栏杆：两副 A 字腿 + 三道红白横板 + 腿顶黄灯 + 正中“道路封闭”牌
                         {
-                            var cp = new Vector3(sx * L, 0, -c * 0.16f);
-                            Add(3, cone, cp, new Vector3(c * 0.09f, c * 0.15f, c * 0.09f));
-                            Add(2, cyl, cp + new Vector3(0, c * 0.06f, 0), new Vector3(c * 0.07f, c * 0.025f, c * 0.07f));   // 反光白圈
-                            Add(0, box, cp, new Vector3(c * 0.12f, c * 0.012f, c * 0.12f));   // 底座
+                            float W = road * 0.62f, H = Mt(1.6f);
+                            foreach (float sx in new[] { -1f, 1f })
+                            {
+                                foreach (float lz in new[] { -1f, 1f }) Add(0, box, new Vector3(sx * W * 0.46f, 0, lz * Mt(0.35f)), new Vector3(Mt(0.12f), H, Mt(0.12f)), 0, 0);
+                                Add(0, box, new Vector3(sx * W * 0.46f, H * 0.18f, 0), new Vector3(Mt(0.1f), Mt(0.1f), Mt(0.75f)));   // 腿间横撑
+                                Add(0, box, new Vector3(sx * W * 0.46f, 0, 0), new Vector3(Mt(0.3f), Mt(0.08f), Mt(0.9f)));        // 底脚
+                                Add(4, cyl, new Vector3(sx * W * 0.46f, H, 0), new Vector3(Mt(0.28f), Mt(0.22f), Mt(0.28f)));     // 黄灯
+                                Add(0, cyl, new Vector3(sx * W * 0.46f, H - Mt(0.05f), 0), new Vector3(Mt(0.32f), Mt(0.06f), Mt(0.32f)));
+                            }
+                            int seg = 8;
+                            for (int band = 0; band < 3; band++)
+                                for (int k = 0; k < seg; k++)
+                                    Add(((k + band) & 1) == 0 ? 1 : 2, box, new Vector3(-W / 2 + W * (k + 0.5f) / seg, H * (0.38f + band * 0.2f), -Mt(0.4f)), new Vector3(W / seg + 0.0001f, Mt(0.22f), Mt(0.06f)));
+                            // 封闭牌：白底红边，中间一道黑色字条
+                            float sw = Mt(2.2f), sh = Mt(0.9f); var sp = new Vector3(0, H + Mt(0.1f), -Mt(0.42f));
+                            Add(0, box, new Vector3(0, H * 0.96f, -Mt(0.4f)), new Vector3(Mt(0.08f), Mt(0.5f), Mt(0.06f)));
+                            Add(1, box, sp, new Vector3(sw, sh, Mt(0.05f)));
+                            Add(2, box, sp + new Vector3(0, Mt(0.08f), -Mt(0.02f)), new Vector3(sw - Mt(0.22f), sh - Mt(0.22f), Mt(0.03f)));
+                            Add(6, box, sp + new Vector3(0, sh * 0.5f, -Mt(0.04f)), new Vector3(sw * 0.62f, Mt(0.16f), Mt(0.02f)));
+                            Add(6, box, sp + new Vector3(0, sh * 0.28f, -Mt(0.04f)), new Vector3(sw * 0.42f, Mt(0.1f), Mt(0.02f)));
+                        }
+                        // 3. 城里那侧三个锥桶（橙色锥身 + 两道反光白圈 + 黑色方底）
+                        foreach (float sx in new[] { -0.34f, 0f, 0.34f })
+                        {
+                            var cp = new Vector3(sx * road, 0, -c * 0.12f);
+                            Add(0, box, cp, new Vector3(Mt(0.55f), Mt(0.06f), Mt(0.55f)));
+                            Add(3, cone, cp + new Vector3(0, Mt(0.06f), 0), new Vector3(Mt(0.42f), Mt(0.85f), Mt(0.42f)));
+                            Add(2, cyl, cp + new Vector3(0, Mt(0.38f), 0), new Vector3(Mt(0.3f), Mt(0.1f), Mt(0.3f)));
+                            Add(2, cyl, cp + new Vector3(0, Mt(0.6f), 0), new Vector3(Mt(0.21f), Mt(0.08f), Mt(0.21f)));
                         }
                         count++;
                     }
@@ -207,6 +445,32 @@ namespace Monster
                 var go = new GameObject("RB" + m); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mats[m]; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
+        }
+
+        // 水马截面（长 1 沿 x，底宽 1 沿 z，高 1）：底部宽、往上收窄，上沿一道圆棱 —— 和真实的塑料防撞水马一样的轮廓
+        static Mesh jerseyMesh;
+        static Mesh JerseyMesh()
+        {
+            if (jerseyMesh) return jerseyMesh;
+            var prof = new[] { new Vector2(-0.5f, 0), new Vector2(-0.5f, 0.12f), new Vector2(-0.34f, 0.3f), new Vector2(-0.2f, 0.88f), new Vector2(-0.12f, 1f), new Vector2(0.12f, 1f), new Vector2(0.2f, 0.88f), new Vector2(0.34f, 0.3f), new Vector2(0.5f, 0.12f), new Vector2(0.5f, 0) };
+            var v = new List<Vector3>(); var t = new List<int>(); int n = prof.Length;
+            // 侧面（每条边单独两个点，保持硬边）
+            for (int i = 0; i < n - 1; i++)
+            {
+                var a = prof[i]; var b = prof[i + 1]; int b0 = v.Count;
+                v.Add(new Vector3(-0.5f, a.y, a.x)); v.Add(new Vector3(0.5f, a.y, a.x)); v.Add(new Vector3(-0.5f, b.y, b.x)); v.Add(new Vector3(0.5f, b.y, b.x));
+                t.AddRange(new[] { b0, b0 + 1, b0 + 2, b0 + 1, b0 + 3, b0 + 2 });
+            }
+            // 两头封口（扇形）
+            foreach (float ex in new[] { -0.5f, 0.5f })
+            {
+                int b0 = v.Count; foreach (var p in prof) v.Add(new Vector3(ex, p.y, p.x));
+                for (int i = 1; i < n - 1; i++) { if (ex < 0) t.AddRange(new[] { b0, b0 + i, b0 + i + 1 }); else t.AddRange(new[] { b0, b0 + i + 1, b0 + i }); }
+            }
+            var m = new Mesh { name = "jersey" }; m.SetVertices(v); m.SetTriangles(t, 0); m.RecalculateNormals(); m.RecalculateBounds();
+            // 法线朝外检查：侧面第一片要朝 -z
+            if (Vector3.Dot(m.normals[0], Vector3.back) < 0) { var tt = m.triangles; for (int i = 0; i < tt.Length; i += 3) (tt[i + 1], tt[i + 2]) = (tt[i + 2], tt[i + 1]); m.triangles = tt; m.RecalculateNormals(); }
+            return jerseyMesh = m;
         }
 
         bool OtherLand(Zone z, Vector3 p, float pad = 0)
@@ -361,8 +625,8 @@ namespace Monster
             var sv = new List<Vector3>(); var su = new List<Vector2>(); var st = new List<int>();
             const int Rings = 6;
             static float Ty(float t) => Mathf.Pow(t, 1.35f);
-            static float Tin(float t) => SlabIn * (1 - Mathf.Pow(1 - t, 1.8f)) * 0.55f + SlabIn * t * 0.45f;
-            float In(int i, float t, float per) => Mathf.Min(rad[i] * 0.85f, Mathf.Lerp(t * 0.004f, Tin(t), fk[i]) + fk[i] * (Mathf.PerlinNoise(ox + per * 11f, t * 14f) - 0.5f) * 0.008f * t);
+            static float Tin(float t) => WallIn * (1 - Mathf.Pow(1 - t, 1.8f)) * 0.55f + WallIn * t * 0.45f;
+            float In(int i, float t, float per) => Mathf.Min(rad[i] * 0.85f, Mathf.Lerp(t * 0.004f, Tin(t), fk[i]) + fk[i] * (Mathf.PerlinNoise(ox + per * 11f, t * 14f) - 0.5f) * 0.0015f * t);
             // 先把每一圈（6 圈立面 + 底沿 + 裙边下沿）每个点往里收好的位置算出来，再消掉交叉：
             // 急转角上相邻两点沿各自法线收进去以后可能前后颠倒（= 翻面的灰白细片），颠倒的两点并到中点
             float yb = PadY - SlabT;
@@ -429,7 +693,7 @@ namespace Monster
             {
                 var o0 = O3(nrm[seg0]);
                 var rockMat = new Material(CityMaterials.Toon) { name = "rockwall", enableInstancing = true };
-                rockMat.SetTexture("_BaseMap", RockTex()); rockMat.SetFloat("_OutlineWidth", 0.0012f);
+                rockMat.SetTexture("_BaseMap", UrbanTex()); rockMat.SetFloat("_OutlineWidth", 0.0012f);
                 FaceOut(MeshPart(root, "Wall", wv, wu, wt, rockMat, false), o0);
             }
             // 岩壁底沿（世界 xz）：拼成整座山的山顶轮廓
@@ -439,22 +703,7 @@ namespace Monster
                 float vOff = (z.origin.y + PadY - mtTop) / 0.24f;
                 for (int i = 0; i < N; i++) footUV.Add((f[i], cum[i] / 0.24f, vOff));
             }
-            // 自由边外沿：零星几颗小光点
-            var dots = new List<CombineInstance>(); var cube = CityMeshes.Box();
-            for (int i = 0; i < N; i++)
-            {
-                if (fk[i] < 0.99f || !rng.Chance(0.12f)) continue;
-                float sz = rng.Range(0.0012f, 0.0024f);
-                var wp = P(pts[i] + nrm[i] * rng.Range(0.004f, 0.04f), PadY - rng.Range(0.0f, 0.07f));
-                dots.Add(new CombineInstance { mesh = cube, transform = Matrix4x4.TRS(wp, Quaternion.Euler(rng.Range(0, 90), rng.Range(0, 90), 0), Vector3.one * sz) });
-            }
-            if (dots.Count > 0)
-            {
-                var m = new Mesh { name = "dots_" + z.id }; m.CombineMeshes(dots.ToArray(), true, true); m.RecalculateBounds();
-                var go = new GameObject("EdgeDots"); go.transform.SetParent(root, false);
-                go.AddComponent<MeshFilter>().sharedMesh = m;
-                var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = CityMaterials.Glow("#a9f6ff", 1.5f); r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
+            // （12-08 去掉了自由边外沿的小光点：底座改成城市地基后，它们成了飘在崖外半空的白方块）
         }
 
         // 立面网格朝外：第一段立面的第一个三角形法线要和那一段的朝外方向一致；反了就整体翻面
@@ -797,9 +1046,23 @@ namespace Monster
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (r is ParticleSystemRenderer || r.GetComponentInParent<Monster.Game.PauseButton>()) continue;
-                var b = r.bounds; if (b.extents.x > 0.25f || b.extents.z > 0.25f) continue;   // 地面、岩壁、山体、整片马路
-                var n = r.gameObject.name; if (n == "Ground" || n == "Wall" || n == "Cap" || n == "Mist") continue;
+                var b = r.bounds; if (b.extents.x > 0.06f || b.extents.z > 0.06f) continue;   // 地面、岩壁、整片马路，还有合并过的整片小件（包围盒很大，不能当占地）
+                var n = r.gameObject.name; if (n == "Ground" || n == "Wall" || n == "Cap" || n == "Mist" || n == "Skirt" || n == "Pool" || n == "Pit" || n.StartsWith("Chunk_") || n.StartsWith("Merged_")) continue;
                 smallStuff.Add(b);
+            }
+            // 楼（含郊区小地块）按整块地块登记（楼的网格多半合并进了 Batched，单看渲染器找不到）
+            foreach (var bd in city.buildings)
+            {
+                var z = bd.zone; if (z == null) continue;
+                var ctr = z.Point(bd.a, bd.b); float hw = Mathf.Max(bd.lotW, bd.fw) * 0.5f, hd = Mathf.Max(bd.lotD, bd.fd) * 0.5f;
+                var ext = new Vector3(Mathf.Abs(z.u.x) * hw + Mathf.Abs(z.v.x) * hd, 0.05f, Mathf.Abs(z.u.z) * hw + Mathf.Abs(z.v.z) * hd);
+                smallStuff.Add(new Bounds(ctr + Vector3.up * 0.05f, ext * 2));
+            }
+            foreach (var o in city.opens)
+            {
+                var z = o.zone; if (z == null) continue;
+                var ctr = z.Point(o.a, o.b); float hw = o.w * 0.5f, hd = o.d * 0.5f;
+                smallStuff.Add(new Bounds(ctr + Vector3.up * 0.03f, new Vector3(Mathf.Abs(z.u.x) * hw + Mathf.Abs(z.v.x) * hd, 0.03f, Mathf.Abs(z.u.z) * hw + Mathf.Abs(z.v.z) * hd) * 2));
             }
             return smallStuff;
         }
@@ -815,11 +1078,17 @@ namespace Monster
                     var q = c + ax * ((half.x + clear) * i / 2f) + az * ((half.y + clear) * j / 2f);
                     var l = q - z.origin; if (z.Land(Vector3.Dot(l, z.u), Vector3.Dot(l, z.v))) return false;
                 }
-            float R = new Vector2(half.x, half.y).magnitude + clear * 0.5f;
+            // 有朝向的矩形 vs 小物件的包围盒（xz 平面分离轴：世界 x、z 和矩形自己的两条轴）
+            var ax2 = new Vector2(ax.x, ax.z); var az2 = new Vector2(az.x, az.z); float hx = half.x + clear * 0.5f, hz = half.y + clear * 0.5f;
             foreach (var b in SmallStuff())
             {
-                var d = new Vector2(Mathf.Max(0, Mathf.Abs(c.x - b.center.x) - b.extents.x), Mathf.Max(0, Mathf.Abs(c.z - b.center.z) - b.extents.z));
-                if (d.magnitude < R && b.max.y > GrassY(z) - 0.01f && b.min.y < GrassY(z) + 0.3f) return false;
+                if (!(b.max.y > GrassY(z) - 0.01f && b.min.y < GrassY(z) + 0.3f)) continue;
+                var dc = new Vector2(b.center.x - c.x, b.center.z - c.z);
+                float rx = Mathf.Abs(ax2.x) * hx + Mathf.Abs(az2.x) * hz, rz = Mathf.Abs(ax2.y) * hx + Mathf.Abs(az2.y) * hz;
+                if (Mathf.Abs(dc.x) > rx + b.extents.x || Mathf.Abs(dc.y) > rz + b.extents.z) continue;
+                if (Mathf.Abs(Vector2.Dot(dc, ax2)) > hx + Mathf.Abs(ax2.x) * b.extents.x + Mathf.Abs(ax2.y) * b.extents.z) continue;
+                if (Mathf.Abs(Vector2.Dot(dc, az2)) > hz + Mathf.Abs(az2.x) * b.extents.x + Mathf.Abs(az2.y) * b.extents.z) continue;
+                return false;
             }
             return true;
         }
@@ -840,7 +1109,7 @@ namespace Monster
         }
 
         // 12-08 用户：城市底座像山石、底部是雾（别像沙盘）；之前否过“往下收窄的浮岛” —— 所以是一座从云海里升起来的山：往下越来越宽，山脚没进雾里
-        const float MtH = 0.30f, MtOut = 0.18f;
+        const float MtH = 0.022f, MtSkirt = 0.03f;   // 整体地基：最低城区挡土墙下面再 2.2cm，然后 3cm 渐隐
         /// <summary>玩家站的位置（世界 xz）：山脚往外放宽时离玩家至少留 36cm，别伸到身上。NaN = 不限</summary>
         public static Vector2 Player = new(float.NaN, float.NaN);
         float mtTop;
@@ -934,7 +1203,7 @@ namespace Monster
                 for (int i = 0; i < N; i++)
                 {
                     float jit = r > 0 && r < K - 1 ? (Mathf.PerlinNoise(ox + cum[i] * 7f, r * 3.3f) - 0.5f) : 0;
-                    float d = Mathf.Min(capS[i], MtOut * Mathf.Max(0.2f, sc[i]) * Mathf.Max(0, PO[r] + jit * 0.12f));
+                    float d = 0;   // 薄地基：竖直往下，不再往外放成山
                     if (r > 0) d = Mathf.Max(d, dd[r - 1][i]);
                     dd[r][i] = d;
                     Qp[r][i] = r == 0 ? pts[i] : March(pts[i], d);
@@ -978,7 +1247,7 @@ namespace Monster
                 }
             }
             var mtMat = new Material(CityMaterials.Toon) { name = "mountain", enableInstancing = true };
-            mtMat.SetTexture("_BaseMap", MountTex()); mtMat.SetFloat("_OutlineWidth", 0.0012f);
+            mtMat.SetTexture("_BaseMap", UrbanTex()); mtMat.SetFloat("_OutlineWidth", 0.0012f);
             var rockR = MeshPart(root, "Rock", rv, ru, rt, mtMat, false); FaceOutAt(rockR, 0, new Vector3(nrm[0].x, 0, nrm[0].y));
             rockR.receiveShadows = false; rockR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // 城块草地边投在山崖上的阴影边像一道道半透明的带子
             // 山顶盖（只在城区岩壁之间的缝、峡谷底下露出来）
@@ -998,23 +1267,23 @@ namespace Monster
                     if (Vector3.Cross(bv[bt[k + 1]] - bv[bt[k]], bv[bt[k + 2]] - bv[bt[k]]).y > 0) (bt[k + 1], bt[k + 2]) = (bt[k + 2], bt[k + 1]);
                 var br = MeshPart(root, "Bottom", bv, bu, bt, mtMat, false); br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            // 碎石：嵌在岩台上、陡崖脚下
-            var parts = new List<CombineInstance>();
-            for (float s0 = rng.Range(0, 0.04f); s0 < perim; s0 += rng.Range(0.022f, 0.05f))
+            // 渐隐下沿：地基桩那一层接着往下 3cm，透明度渐到 0（不再是实心山）
             {
-                int i = 0; while (i < N - 1 && cum[i + 1] < s0) i++;
-                int r = new[] { 1, 3, 5, 2, 4, 6 }[rng.Int(0, 5)];
-                float f = rng.Range(0.2f, 0.9f);
-                var q = Vector2.Lerp(Qp[r][i], Qp[r + 1][i], f); float y = Mathf.Lerp(Y[r][i], Y[r + 1][i], f);
-                var o = new Vector3(nrm[i].x, 0, nrm[i].y);
-                float sz = rng.Range(0.014f, 0.036f);
-                parts.Add(new CombineInstance { mesh = RockChunk(rng.Int(0, 3)), transform = Matrix4x4.TRS(new Vector3(q.x, y, q.y) - o * sz * 0.2f, Quaternion.Euler(rng.Range(-25, 25), rng.Range(0, 360), rng.Range(-25, 25)), new Vector3(sz * rng.Range(0.9f, 1.4f), sz * rng.Range(0.6f, 1.0f), sz * rng.Range(0.9f, 1.4f))) });
-            }
-            if (parts.Count > 0)
-            {
-                var m = new Mesh { name = "mtchunks", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; m.CombineMeshes(parts.ToArray(), true, true); m.RecalculateBounds();
-                var go = new GameObject("Chunks"); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = m;
-                var cr = go.AddComponent<MeshRenderer>(); cr.sharedMaterial = mtMat; cr.receiveShadows = false; cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var sv = new List<Vector3>(); var su = new List<Vector2>(); var st = new List<int>();
+                for (int i = 0; i < N; i++)
+                {
+                    int j = (i + 1) % N; float ua = mu0[i], ub = mu0[j];
+                    float step = ((j == 0 ? perim : cum[j]) - cum[i]) / 0.24f;
+                    if (Mathf.Abs(ub - ua) > step * 3 + 0.02f) ub = ua + step * Mathf.Sign(ub - ua == 0 ? 1 : ub - ua);
+                    int b0 = sv.Count; var qa = Qp[K - 1][i]; var qb = Qp[K - 1][j];
+                    sv.Add(new Vector3(qa.x, Y[K - 1][i] + 0.0005f, qa.y)); su.Add(new Vector2(ua, 0));
+                    sv.Add(new Vector3(qb.x, Y[K - 1][j] + 0.0005f, qb.y)); su.Add(new Vector2(ub, 0));
+                    sv.Add(new Vector3(qa.x, Y[K - 1][i] - MtSkirt, qa.y)); su.Add(new Vector2(ua, 1));
+                    sv.Add(new Vector3(qb.x, Y[K - 1][j] - MtSkirt, qb.y)); su.Add(new Vector2(ub, 1));
+                    st.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
+                }
+                var skMat = new Material(CityMaterials.FadeShader) { name = "baseskirt" }; skMat.SetTexture("_BaseMap", UrbanSkirtTex());
+                var sk = MeshPart(root, "Skirt", sv, su, st, skMat, false); FaceOutAt(sk, 0, new Vector3(nrm[0].x, 0, nrm[0].y));
             }
             // 山脚的云雾：两层软雾片（朝外、往上斜，从上往下看也看得到）—— 一层贴着山脚，一层更低更大，连成云海
             var mv = new List<Vector3>(); var mu = new List<Vector2>(); var mt = new List<int>();
@@ -1027,22 +1296,14 @@ namespace Monster
                 mu.Add(new Vector2(0, 0)); mu.Add(new Vector2(1, 0)); mu.Add(new Vector2(0, 1)); mu.Add(new Vector2(1, 1));
                 mt.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
             }
-            for (float s0 = rng.Range(0, 0.05f); s0 < perim; s0 += rng.Range(0.035f, 0.06f))
-            {
-                int i = 0; while (i < N - 1 && cum[i + 1] < s0) i++;
-                var o = new Vector3(nrm[i].x, 0, nrm[i].y); float f = rng.Range(0.2f, 1f);
-                var q = Vector2.Lerp(Qp[K - 2][i], Qp[K - 1][i], f);
-                var c = new Vector3(q.x, Mathf.Lerp(Y[K - 2][i], Y[K - 1][i], f) + rng.Range(-0.005f, 0.02f), q.y) + o * Mathf.Min(capS[i], rng.Range(0.0f, 0.04f));
-                float w = rng.Range(0.14f, 0.26f); Puff(c, o, w, w * rng.Range(0.4f, 0.6f), 0.55f);
-            }
-            for (float s0 = rng.Range(0, 0.08f); s0 < perim; s0 += rng.Range(0.06f, 0.1f))
+            for (float s0 = rng.Range(0, 0.05f); s0 < perim; s0 += rng.Range(0.05f, 0.09f))
             {
                 int i = 0; while (i < N - 1 && cum[i + 1] < s0) i++;
                 var o = new Vector3(nrm[i].x, 0, nrm[i].y); var q = Qp[K - 1][i];
-                var c = new Vector3(q.x, Y[K - 1][i] + rng.Range(-0.03f, 0.005f), q.y) + o * Mathf.Min(capS[i], rng.Range(0.02f, 0.09f));
-                float w = rng.Range(0.26f, 0.42f); Puff(c, o, w, w * rng.Range(0.45f, 0.6f), 0.25f);
+                var c = new Vector3(q.x, Y[K - 1][i] - MtSkirt * rng.Range(0.3f, 0.9f), q.y) + o * Mathf.Min(capS[i], rng.Range(0.005f, 0.03f));
+                float w = rng.Range(0.10f, 0.18f); Puff(c, o, w, w * rng.Range(0.35f, 0.5f), 0.45f);
             }
-            var mistMat = new Material(CityMaterials.FadeShader) { name = "mountainmist" }; mistMat.SetTexture("_BaseMap", MistTex()); mistMat.SetColor("_BaseColor", new Color(0.86f, 0.84f, 1f, 0.75f));
+            var mistMat = new Material(CityMaterials.FadeShader) { name = "mountainmist" }; mistMat.SetTexture("_BaseMap", MistTex()); mistMat.SetColor("_BaseColor", new Color(0.86f, 0.84f, 1f, 0.5f));
             var mr = MeshPart(root, "Mist", mv, mu, mt, mistMat, false);
             // 雾片要朝上外侧：逐片检查
             {
@@ -1179,6 +1440,104 @@ namespace Monster
             rockTex.wrapModeV = TextureWrapMode.Clamp;
             rockTex.SetPixels32(px); rockTex.Apply(true);
             return rockTex;
+        }
+
+        // 12-08 晚：城市地基剖面贴图（u 沿周长可平铺，1 张 = 0.24m；v = 从本城区草地往下的深度 / 0.24m，0 = 顶）：
+        //   草皮垂边 → 一道土 → 浅色压顶 → 混凝土挡土墙（3.4cm 一块墙板：接缝、泄水孔、水渍）→ 电缆托架 →
+        //   管线层（锈色大管、蓝色水管、成束的电缆套管截面）→ 地基板（钢筋头）→ 一根根地基桩
+        static Texture2D urbanTex, urbanSkirtTex;
+        static Color32 PileAt(int x, int y, float dark)
+        {
+            // 地基桩层：深色土，每 32px 一根浅色桩（左亮右暗），桩之间零星石子
+            int px = (x + 16) & 31; var bg = Color32.Lerp(C("#4a4154"), C("#352e40"), dark);
+            float n = Mathf.Lerp(Mathf.PerlinNoise(x * 0.11f, y * 0.11f), Mathf.PerlinNoise((x - 256) * 0.11f, y * 0.11f), x / 256f);
+            if (px >= 12 && px < 21) { var c = Color32.Lerp(C("#7b7287"), C("#5e5669"), dark); if (px == 12) c = C("#958ca0"); else if (px == 20) c = C("#3e3649"); return c; }
+            if (n > 0.72f) return Color32.Lerp(bg, C("#6a5f72"), 0.5f);
+            return bg;
+        }
+        static Texture2D UrbanTex()
+        {
+            if (urbanTex) return urbanTex;
+            const int W = 256, H = 256; var px = new Color32[W * H];
+            var grass = C("#5f8f4c"); var grassD = C("#4b7640"); var soil = C("#5a3a32");
+            var cope = C("#cfc5bb"); var copeL = C("#efe6dc"); var wallA = C("#8f8797"); var wallB = C("#978e9e"); var seam = C("#463d52"); var seamL = C("#b3aabb");
+            var util = C("#51475c"); var tray = C("#a59cae"); var dark = C("#241d2d");
+            float Tile(float x, float y, float f) => Mathf.Lerp(Mathf.PerlinNoise(x * f, y * f), Mathf.PerlinNoise((x - W) * f, y * f), x / W);
+            var rng = new Rng(7311);
+            var drains = new int[8]; for (int i = 0; i < 8; i++) drains[i] = rng.Chance(0.6f) ? rng.Int(8, 24) : -1;   // 每块墙板的泄水孔位置（没有 = -1）
+            var stains = new float[8]; for (int i = 0; i < 8; i++) stains[i] = rng.Range(0, 1);
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    float n = Tile(x, y, 0.07f), n2 = Tile(x + 31, y + 7, 0.16f);
+                    float g = 7 + Tile(x, 3, 0.09f) * 3 + (n2 > 0.66f ? 2 : 0);
+                    Color32 c;
+                    if (y < g) c = n2 > 0.55f ? grassD : grass;                          // 草皮垂边
+                    else if (y < g + 2) c = soil;                                         // 一道土
+                    else if (y < 13) c = y < 11 ? (y == 10 ? copeL : cope) : seam;        // 压顶（上面一道亮边）+ 下面的阴影缝
+                    else if (y < 40)                                                      // 挡土墙板
+                    {
+                        int panel = x >> 5, lx = x & 31;
+                        c = (panel & 1) == 0 ? wallA : wallB;
+                        c = Color32.Lerp(c, C("#7c7486"), Mathf.Clamp01((n - 0.5f) * 1.4f));
+                        // 水渍：从上往下几道竖向暗痕
+                        float st = Mathf.Abs(lx - 6 - stains[panel] * 20) < 2 + n2 * 2 ? Mathf.Clamp01((y - 13) / 20f) * 0.35f : 0;
+                        int d = drains[panel];
+                        if (d >= 0 && Mathf.Abs(lx - d) <= 1 && y >= 30 && y <= 32) c = dark;                 // 泄水孔
+                        else if (d >= 0 && Mathf.Abs(lx - d) <= 1 && y > 32) c = Color32.Lerp(c, C("#5d5367"), 0.55f);   // 孔下的水痕
+                        else if (st > 0) c = Color32.Lerp(c, C("#6a6175"), st);
+                        if (lx == 0) c = seam; else if (lx == 1) c = seamL;                                     // 竖缝
+                        if (y == 26) c = seam; else if (y == 27) c = Color32.Lerp(c, seamL, 0.6f);              // 横缝
+                    }
+                    else if (y < 42) c = dark;                                            // 墙脚阴影
+                    else if (y < 44) c = y == 42 ? tray : C("#7d7488");                   // 电缆托架
+                    else if (y < 66)                                                      // 管线层
+                    {
+                        c = Color32.Lerp(util, C("#463c50"), Mathf.Clamp01((n - 0.4f) * 1.5f));
+                        Pipe(ref c, x, y, 20, 55, 7.5f, C("#c27b4c"), C("#e5a47a"));     // 锈色大管
+                        Pipe(ref c, x, y, 148, 54, 7.5f, C("#c27b4c"), C("#e5a47a"));
+                        Pipe(ref c, x, y, 70, 57, 5f, C("#5d8fc6"), C("#9cc3ea"));       // 蓝色水管
+                        Pipe(ref c, x, y, 196, 56, 5f, C("#5d8fc6"), C("#9cc3ea"));
+                        foreach (int bx in new[] { 104, 232 })                            // 成束的电缆套管
+                            for (int k = 0; k < 3; k++) Pipe(ref c, x, y, bx + k * 6, 52 + (k & 1) * 5, 2.6f, C("#a69db3"), C("#d8d0e2"));
+                        Pipe(ref c, x, y, 120, 59, 3.4f, C("#e0c34a"), C("#f6e59a"));    // 黄色燃气管
+                    }
+                    else if (y < 70) c = y == 66 ? C("#8a8195") : C("#6c6377");         // 地基板上沿
+                    else if (y < 82) { c = C("#625a6d"); if (((x + (y / 6) * 8) % 16) == 0 && (y % 6) == 3) c = C("#b07a5a"); }   // 地基板（钢筋头）
+                    else c = PileAt(x, y, Mathf.Clamp01((y - 82) / 120f));               // 地基桩
+                    px[y * W + x] = c;
+                }
+            urbanTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "urbanbase", wrapMode = TextureWrapMode.Repeat, anisoLevel = 4 };
+            urbanTex.wrapModeV = TextureWrapMode.Clamp;
+            urbanTex.SetPixels32(px); urbanTex.Apply(true);
+            return urbanTex;
+        }
+        // 管道截面：外圈管壁（左上一道高光）+ 黑色管口
+        static void Pipe(ref Color32 c, int x, int y, int cx, int cy, float r, Color32 wall, Color32 hi)
+        {
+            float dx = Mathf.DeltaAngle(0, (x - cx) * 360f / 256f) * 256f / 360f, dy = y - cy;   // 横向按 256 环绕
+            float d = Mathf.Sqrt(dx * dx + dy * dy);
+            if (d > r + 0.8f) return;
+            if (d > r) { c = C("#241d2d"); return; }                        // 描边
+            if (d < r * 0.58f) { c = C("#1d1725"); return; }                // 管口
+            c = (dx + dy) < -r * 0.35f ? hi : wall;
+        }
+        // 地基桩往下渐隐（v 0 → 1：不透明 → 透明，边带噪声）
+        static Texture2D UrbanSkirtTex()
+        {
+            if (urbanSkirtTex) return urbanSkirtTex;
+            const int W = 256, H = 64; var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    float v = y / (float)(H - 1);
+                    float nz = Mathf.Lerp(Mathf.PerlinNoise(x * 0.06f, y * 0.12f), Mathf.PerlinNoise((x - W) * 0.06f, y * 0.12f), x / (float)W);
+                    float al = Mathf.Clamp01(1 - v * 1.15f + (nz - 0.5f) * 0.4f); al *= al;
+                    var c = PileAt(x, 120 + y / 2, 0.55f + v * 0.3f); c.a = (byte)(al * 255); px[y * W + x] = c;
+                }
+            urbanSkirtTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "urbanskirt", wrapMode = TextureWrapMode.Repeat }; urbanSkirtTex.wrapModeV = TextureWrapMode.Clamp;
+            urbanSkirtTex.SetPixels32(px); urbanSkirtTex.Apply(true);
+            return urbanSkirtTex;
         }
 
         // 渐隐下沿：深紫岩色，v = 0 不透明 → 1 透明（边界带噪声）

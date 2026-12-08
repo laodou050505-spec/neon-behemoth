@@ -30,7 +30,7 @@ namespace Monster.Game
                 var rot = Quaternion.LookRotation(-zone.v, Vector3.up);
                 var near0 = zone.Point(a0, zone.h);
                 // 从近边往里，第一块能放下的空草地
-                Vector3? spot = null;
+                Vector3? spot = view.builder.pauseRock;   // 建城时已经预留好（城边设施让开了这块）
                 for (float b = 0.08f; b > -0.25f && spot == null; b -= 0.01f)
                 {
                     var c = near0 + zone.v * b; c.y = view.builder.GrassY(zone);
