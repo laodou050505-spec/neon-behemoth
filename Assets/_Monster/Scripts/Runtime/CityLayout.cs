@@ -185,6 +185,14 @@ namespace Monster
                 opts = new[] { (3, "twoU", new[] { B, Q }), (2, "four", new[] { B, A, Q, S }), (2, "one", new[] { Q }), (1, "twoU", new[] { V, B }), (1, "one", new[] { D }) };
             else if (z.harbor && front)
                 opts = new[] { (4, "twoU", new[] { W, W }), (2, "one", new[] { W }), (1, "twoU", new[] { W, P }) };
+            else if (z.id == "larm" || z.id == "rarm")
+            {
+                // 两侧城市臂紧挨着玩家：靠玩家那一半只盖矮楼（不挡视线、不贴脸），远端最高到中层写字楼，摩天楼留给前排
+                float t = blk.a / z.w; bool near = z.id == "larm" ? t < 0.5f : t > 0.5f;
+                opts = near
+                    ? new[] { (3, "four", new[] { B, Q, S, A }), (3, "twoU", new[] { Q, B }), (2, "twoU", new[] { A, S }), (1, "one", new[] { P }) }
+                    : new[] { (3, "one", new[] { O }), (3, "twoU", new[] { Q, B }), (2, "twoU", new[] { C, A }), (2, "twoV", new[] { O, Q }), (2, "four", new[] { B, Q, A, B }) };
+            }
             else if (front && z.kind == ZoneKind.Table)
                 opts = new[] { (3, "twoU", new[] { D, C }), (2, "one", new[] { C }), (2, "twoU", new[] { Q, D }), (1, "twoU", new[] { B, Q }) };
             else if (rad < 0.45f)
@@ -370,7 +378,7 @@ namespace Monster
         {
             // 先按正常比例摆；两翼放不全（原地模式 / 坐着，安全区内切半径只有 0.88m）就把城市整体再缩小一档，同样的地方放得下三块
             var z7 = InvasionK(inside, player, headY, stationary, sides, heightOffset, 0.7f);
-            int want = 1 + (sides >= 2 ? 2 : 1);
+            int want = 2 + Mathf.Min(sides, 3);   // 主城 + 港口区，再加 sides 块（右翼 / 左臂 / 右臂）
             if (z7.Count >= want) { k = 0.7f; Log(z7, 0.7f, want); return z7; }
             var z5 = InvasionK(inside, player, headY, stationary, sides, heightOffset, 0.5f);
             if (z5.Count > z7.Count) { k = 0.5f; Log(z5, 0.5f, want); return z5; }
@@ -379,10 +387,18 @@ namespace Monster
         static void Log(List<Zone> zones, float k, int want)
         {
             var log = new System.Text.StringBuilder($"[怪兽] 布局（现实入侵，比例 {k}）：主城 {zones[0].w:0.00}×{zones[0].h:0.00}m 高 {zones[0].origin.y:0.00}m");
-            foreach (var z in zones) if (z != zones[0]) log.Append($"，{(z.id == "west" ? "左翼" : "右翼")} {z.w:0.00}×{z.h:0.00}m{(z.harbor ? "（港口）" : "")}");
+            foreach (var z in zones) if (z != zones[0]) log.Append($"，{(z.id == "west" ? "前排左（港口区）" : z.id == "east" ? "前排右" : z.id == "larm" ? "左臂" : "右臂")} {z.w:0.00}×{z.h:0.00}m{(z.harbor ? "（港口）" : "")}");
             if (zones.Count < want) log.Append($"；安全区放不下全部两翼（要 {want - 1} 个，放下 {zones.Count - 1} 个）");
             Debug.Log(log.ToString());
         }
+        // 12-08 第三版（用户：左右两边还是可以有城市 —— 以前是因为城市是分开的，玩家才不知道有；在安全范围内把场景做丰富；
+        // 现在不识别真实空间，每关在不同玩家房间里都一样；还是要像以前一样关卡越往后越难、城市越多）。
+        // 一座连成一片的“U 形”城：
+        //   · 前排：主城（中间、最高）+ 左边港口区（贴着主城、低一层）+ 右翼（隔一道笔直峡谷、和主城一样高，桥连起来）；
+        //   · 两条“臂”：从前排靠玩家的那条边往玩家这边伸，贴在玩家左右两侧（离身体至少 32cm，不生成在身上），再低一层台地；
+        //     左臂够宽时做成水岸（靠玩家那侧一条运河，船从这里走），这时前排左边就不做港口（不然水挡在两块之间）；
+        //   · 关卡越往后城市越多：sides 0 = 主城 + 港口区；1 = 再加右翼（峡谷、桥、瀑布）；2 = 再加左臂；3 = 再加右臂。
+        // 全部在安全区里（城区本身 + 余量）、伸手够得到；放不下的部分就不放（日志里写明）
         static List<Zone> InvasionK(System.Func<Vector2, bool> inside, Vector2 player, float headY, bool stationary, int sides, float heightOffset, float K)
         {
             bool seated = headY < 1.32f;
@@ -390,68 +406,100 @@ namespace Monster
             float near = seated ? 0.36f : stationary ? 0.42f : 0.48f;
             float reach = seated ? 0.86f : stationary ? 0.92f : 1.25f;
             float SafeM = stationary || seated ? 0 : 0.02f;
-            float Cl = CityConst.Cell * K;   // 一格的真实尺寸
+            const float Body = 0.32f;   // 两条臂离玩家身体中线至少这么远
+            float Cl = CityConst.Cell * K;
             Vector2 F(float x, float z) => new(x, z);
-            bool Rect(float x0, float z0, float x1, float z1, out float far)
+            // 一块轴对齐矩形（世界 xz）：四角（加余量）在安全区里、最远角伸手够得到
+            bool Box(float x0, float z0, float x1, float z1)
             {
-                var q = new[] { F(x0 - SafeM, z0 - SafeM), F(x1 + SafeM, z0 - SafeM), F(x1 + SafeM, z1 + SafeM), F(x0 - SafeM, z1 + SafeM) };
-                far = 0; foreach (var p in q) { if (!inside(p)) return false; }
-                foreach (var p in new[] { F(x0, z0), F(x1, z0), F(x1, z1), F(x0, z1) }) far = Mathf.Max(far, (p - player).magnitude);
-                return far <= reach + 0.12f && z0 - player.y >= 0.12f;
+                foreach (var p in new[] { F(x0 - SafeM, z0 - SafeM), F(x1 + SafeM, z0 - SafeM), F(x1 + SafeM, z1 + SafeM), F(x0 - SafeM, z1 + SafeM) }) if (!inside(p)) return false;
+                foreach (var p in new[] { F(x0, z0), F(x1, z0), F(x1, z1), F(x0, z1) }) if ((p - player).magnitude > reach + 0.12f) return false;
+                return true;
             }
-            float best = -1; float bw = 0, bd = 0, lw = 0, ld = 0, rw = 0, rd = 0;
-            int wantWings = sides >= 2 ? 2 : 1;
-            foreach (int ma in new[] { 6, 5, 4, 3, 2 })             // 主城宽 3a+1 格
-                foreach (int mb in new[] { 4, 3, 2, 1 })         // 主城深 3b+1 格
+            float best = -1; (float w, float d, float lw, float ld, float rw, float rd, float aw, float al, float bw, float bl) B = default;
+            int want = 1 + Mathf.Min(sides, 3);
+            foreach (int ma in new[] { 6, 5, 4, 3, 2 })
+                foreach (int mb in new[] { 4, 3, 2, 1 })
                 {
                     float w = (3 * ma + 1) * Cl, d = (3 * mb + 1) * Cl;
-                    if (w > d * 2.4f) continue;                      // 不拉伸
-                    float x0 = player.x - w / 2, z1 = player.y + near + d;
-                    if (!Rect(x0, player.y + near, x0 + w, z1, out _)) continue;
-                    float s = w * d;
-                    // 左翼（港口区）：贴着主城左边，远边和主城齐平，深度可以比主城浅（近边离人更远）
-                    float bl = 0, blw = 0, bld = 0;
+                    if (w > d * 2.4f) continue;
+                    float x0 = player.x - w / 2, x1 = x0 + w, zN = player.y + near, z1 = zN + d;
+                    if (!Box(x0, zN, x1, z1)) continue;
+                    // 前排左：贴着主城左边，远边齐平
+                    float bl = 0, lw = 0, ld = 0;
                     foreach (int la in new[] { 4, 3, 2, 1 }) foreach (int lb in new[] { 4, 3, 2, 1 })
                     {
                         float ww = (3 * la + 1) * Cl, dd = (3 * lb + 1) * Cl;
-                        if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f || ww * dd > w * d * 0.8f) continue;   // 翼比主城小：主城是中心
-                        if (!Rect(x0 - ww, z1 - dd, x0, z1, out _)) continue;
-                        if (ww * dd > bl) { bl = ww * dd; blw = ww; bld = dd; }
+                        if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f) continue;
+                        if (!Box(x0 - ww, z1 - dd, x0, z1) || ww * dd <= bl) continue;
+                        bl = ww * dd; lw = ww; ld = dd;
                     }
-                    float br = 0, brw = 0, brd = 0;
-                    if (sides >= 2)
+                    // 前排右：隔峡谷
+                    float br = 0, rw = 0, rd = 0;
+                    if (sides >= 1)
                         foreach (int ra in new[] { 4, 3, 2, 1 }) foreach (int rb in new[] { 4, 3, 2, 1 })
                         {
                             float ww = (3 * ra + 1) * Cl, dd = (3 * rb + 1) * Cl;
-                            if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f || ww * dd > w * d * 0.8f) continue;
-                            float rx = x0 + w + CanyonW;
-                            if (!Rect(rx, z1 - dd, rx + ww, z1, out _)) continue;
-                            if (ww * dd > br) { br = ww * dd; brw = ww; brd = dd; }
+                            if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f) continue;
+                            float rx = x1 + CanyonW;
+                            if (!Box(rx, z1 - dd, rx + ww, z1) || ww * dd <= br) continue;
+                            br = ww * dd; rw = ww; rd = dd;
                         }
-                    // 两翼都要有：缺一个就大幅扣分（宁可主城小一点，也要被城市包住）
-                    // 两翼加权比主城重：宁可主城窄一点，也要两边被城市包住（主城太宽会把两翼挤到够不着的地方）
-                    float total = s + bl * 1.1f + br * 1.1f - (bl <= 0 ? 1 : 0) - (sides >= 2 && br <= 0 ? 1 : 0);
-                    if (total > best) { best = total; bw = w; bd = d; lw = blw; ld = bld; rw = brw; rd = brd; }
+                    // 臂：挂在前排最外那块靠玩家的边下面，往玩家这边伸。宽 aw（x 方向）、长 al（z 方向）
+                    (float aw, float al) Arm(bool left)
+                    {
+                        float pieceOuter = left ? x0 - lw : x1 + CanyonW + rw;   // 前排最外沿
+                        float pieceW = left ? lw : rw, pieceNearZ = z1 - (left ? ld : rd);
+                        if (pieceW <= 0) return (0, 0);
+                        (float, float) bestA = (0, 0); float sa = 0;
+                        foreach (int aa in new[] { 2, 1 }) foreach (int ab in new[] { 3, 2, 1 })
+                        {
+                            float W = (3 * aa + 1) * Cl, L = (3 * ab + 1) * Cl;
+                            if (W > pieceW + 1e-4f || L > W * 2.6f || W > L * 1.6f) continue;
+                            float ax0 = left ? pieceOuter : pieceOuter - W, ax1 = ax0 + W;
+                            float inner = left ? player.x - ax1 : ax0 - player.x;     // 臂内沿离身体中线
+                            if (inner < Body) continue;
+                            float az0 = pieceNearZ - L;
+                            if (az0 < player.y - 0.15f) continue;                       // 最多伸到身体侧面略靠后一点
+                            if (!Box(ax0, az0, ax1, pieceNearZ) || W * L <= sa) continue;
+                            sa = W * L; bestA = (W, L);
+                        }
+                        return bestA;
+                    }
+                    var (aw, al) = sides >= 2 ? Arm(true) : (0f, 0f);
+                    var (bw, bln) = sides >= 3 ? Arm(false) : (0f, 0f);
+                    int got = 1 + (sides >= 1 && br > 0 ? 1 : 0) + (sides >= 2 && aw > 0 ? 1 : 0) + (sides >= 3 && bw > 0 ? 1 : 0);
+                    // 该有的块缺了大幅扣分（宁可主城小一点，也要被城市包住）；面积越大越好
+                    float total = w * d + bl * 1.1f + br * 1.1f + aw * al * 1.2f + bw * bln * 1.2f - (want - got) * 1f - (bl <= 0 ? 0.5f : 0);
+                    if (total > best) { best = total; B = (w, d, lw, ld, rw, rd, aw, al, bw, bln); }
                 }
             var zones = new List<Zone>();
-            if (bw <= 0)
+            if (best < 0) { B.w = 7 * Cl; B.d = 4 * Cl; if (K < 0.6f) Debug.LogWarning("[怪兽] 安全区太小，主城按最小尺寸摆放"); }
+            float mx0 = player.x - B.w / 2, mx1 = mx0 + B.w, mz1 = player.y + near + B.d;
+            zones.Add(new Zone("table", ZoneKind.Table, new Vector3(mx0, topY, mz1), Vector3.right, Vector3.back, B.w, B.d) { rock = true });
+            Zone west = null, east = null;
+            if (B.lw > 0) zones.Add(west = new Zone("west", ZoneKind.Table, new Vector3(mx0 - B.lw, topY - TerraceH, mz1), Vector3.right, Vector3.back, B.lw, B.ld) { rock = true });
+            if (B.rw > 0) zones.Add(east = new Zone("east", ZoneKind.Table, new Vector3(mx1 + CanyonW, topY, mz1), Vector3.right, Vector3.back, B.rw, B.rd) { rock = true });
+            Zone larm = null;
+            if (B.aw > 0 && west != null)
             {
-                if (K < 0.6f) Debug.LogWarning("[怪兽] 安全区太小，主城按最小尺寸摆放");
-                bw = 7 * Cl; bd = 4 * Cl;
+                // 左臂：v 指向玩家（+x），u = v × 上 = +z。原点 = 外沿（x 最小）、靠玩家那头（z 最小）
+                float zTop = mz1 - B.ld, ax0 = mx0 - B.lw;
+                zones.Add(larm = new Zone("larm", ZoneKind.Table, new Vector3(ax0, west.origin.y - TerraceH, zTop - B.al), Vector3.forward, Vector3.right, B.al, B.aw) { rock = true });
             }
-            float mx0 = player.x - bw / 2, mz1 = player.y + near + bd;
-            zones.Add(new Zone("table", ZoneKind.Table, new Vector3(mx0, topY, mz1), Vector3.right, Vector3.back, bw, bd) { rock = true });
-            if (lw > 0)
+            if (B.bw > 0 && east != null)
             {
-                var wz = new Zone("west", ZoneKind.Table, new Vector3(mx0 - lw, topY - TerraceH, mz1), Vector3.right, Vector3.back, lw, ld) { rock = true };
-                if (Mathf.RoundToInt(ld / Cl) >= 7) { wz.harbor = true; wz.waterRows = 2; }   // 够深才做港口（2 行水 + 至少 5 行陆地）
-                zones.Add(wz);
+                // 右臂：v 指向玩家（−x），u = v × 上 = −z。原点 = 外沿（x 最大）、远头（z 最大 = 右翼近边）
+                float zTop = mz1 - B.rd, ax1 = mx1 + CanyonW + B.rw;
+                zones.Add(new Zone("rarm", ZoneKind.Table, new Vector3(ax1, east.origin.y - TerraceH, zTop), Vector3.back, Vector3.left, B.bl, B.bw) { rock = true });
             }
-            if (rw > 0) zones.Add(new Zone("east", ZoneKind.Table, new Vector3(mx0 + bw + CanyonW, topY, mz1), Vector3.right, Vector3.back, rw, rd) { rock = true });
-            // 设计尺寸（÷0.7）要正好是整数格：上面按真实格算的，这里把浮点误差抹掉
+            // 港口：有左臂、而且左臂够宽（≥ 7 格），左臂靠玩家那侧做一条运河；没有左臂时，前排左边那块靠玩家的两行做港口水面
+            if (larm != null) { if (Mathf.RoundToInt(larm.h / Cl) >= 7) { larm.harbor = true; larm.waterRows = 2; } }
+            else if (west != null && Mathf.RoundToInt(west.h / Cl) >= 7) { west.harbor = true; west.waterRows = 2; }
             foreach (var z in zones) { z.w = Mathf.Round(z.w / Cl) * Cl; z.h = Mathf.Round(z.h / Cl) * Cl; }
             return zones;
         }
+
 
 
         /// <summary>

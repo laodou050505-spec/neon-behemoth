@@ -1,11 +1,13 @@
 // 现实入侵布局体检（非播放模式）：几种安全区下调 CityLayout.Invasion，把每块城区的四个角（含岩石外沿）写到 /tmp/monster_game/layout.txt
 var sb = new System.Text.StringBuilder(); var log = new System.Text.StringBuilder();
 var cases = new (string name, System.Func<Vector2, bool> inside, bool stat, float head, int sides, float r)[] {
-    ("走动 2.6m 见方", p => Mathf.Abs(p.x) < 1.3f && p.y > -1.3f && p.y < 1.3f, false, 1.6f, 2, 0),
-    ("原地 半径0.88", Monster.CityLayout.Circle(Vector2.zero, 0.88f), true, 1.6f, 2, 0.88f),
-    ("原地 半径1.0", Monster.CityLayout.Circle(Vector2.zero, 1.0f), true, 1.6f, 2, 1.0f),
-    ("坐着 半径0.88", Monster.CityLayout.Circle(Vector2.zero, 0.88f), true, 1.2f, 2, 0.88f),
+    ("走动 2.6m 第6区", p => Mathf.Abs(p.x) < 1.3f && p.y > -1.3f && p.y < 1.3f, false, 1.6f, 3, 0),
+    ("原地 r0.88 第6区", Monster.CityLayout.Circle(Vector2.zero, 0.88f), true, 1.6f, 3, 0.88f),
+    ("原地 r1.0 第6区", Monster.CityLayout.Circle(Vector2.zero, 1.0f), true, 1.6f, 3, 1.0f),
+    ("坐着 r0.88 第6区", Monster.CityLayout.Circle(Vector2.zero, 0.88f), true, 1.2f, 3, 0.88f),
     ("原地 半径0.88 第1区", Monster.CityLayout.Circle(Vector2.zero, 0.88f), true, 1.6f, 0, 0.88f),
+    ("走动 2.6m 第1区", p => Mathf.Abs(p.x) < 1.3f && p.y > -1.3f && p.y < 1.3f, false, 1.6f, 0, 0),
+    ("走动 2.6m 第4区", p => Mathf.Abs(p.x) < 1.3f && p.y > -1.3f && p.y < 1.3f, false, 1.6f, 2, 0),
 };
 foreach (var c in cases)
 {

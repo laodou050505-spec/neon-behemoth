@@ -52,7 +52,7 @@ namespace Monster.Game
         //   伤害系数 0.55 → 0.22～0.27（越往后敌人越多，单发伤害要压下来）；重启 30～36 秒（太紧的话慢的玩家会陷入“刚拆完电站又重启”的死循环）；
         //   封印时限 150 → 240 秒（原来没有一局是超时输的，血的问题解决后慢的玩家开始超时）；第 4 区每塔两座电站，护甲降回 2。
         public float dmg = 1;
-        /// <summary>有真桌子 / 空间够时，在玩家左右再加几件虚拟家具（0 = 只有正面一张桌；1 = 左边加柜子；2 = 左柜 + 右边小桌）</summary>
+        /// <summary>城市有几块（12-08 现实入侵，关卡越往后城市越多）：0 = 主城 + 港口区；1 = 再加右边（隔峡谷、桥）；2 = 再加左臂（玩家左侧）；3 = 再加右臂。安全区放不下的块不放</summary>
         public int sides = 0;
         /// <summary>机甲：通缉到 mechStars 星时空降第一台；mechs = 一共几台（第二台再高一星、至少隔 12 秒）</summary>
         public int mechStars = 5, mechs = 1;
@@ -60,17 +60,17 @@ namespace Monster.Game
         {
             new Level { id = 0, name = "巨兽觉醒", tutorial = true, maxStars = 2, towers = 2, power = 1, seal = 9999, stars = 0, time = "dusk", near = true, armor = 2, restart = 45, tip = "跟着提示一步一步来" },   // 玩法关也有护盾和重启（教这两条规则），重启给得很宽
             new Level { id = 1, name = "黄昏港湾", maxStars = 3, towers = 2, power = 1, seal = 65, stars = 1, time = "dusk", armor = 2, restart = 30, dmg = 0.8f, sides = 0, tip = "电站要拍两下才碎；30 秒后会重启，趁护盾没回来拆塔" },
-            new Level { id = 2, name = "霓虹市区", maxStars = 3, towers = 3, power = 1, seal = 75, stars = 0, time = "dusk", armor = 2, restart = 32, dmg = 0.5f, sides = 2, tip = "握拳砸、双手砸桌面、合掌拍飞机都行；左右两边各多了一片城区" },
-            new Level { id = 3, name = "入夜大桥", maxStars = 3, towers = 3, power = 1, seal = 80, stars = 1, time = "night", repair = true, armor = 2, restart = 30, dmg = 0.48f, sides = 2, tip = "黄色维修车会去修电站：先拍掉它" },
+            new Level { id = 2, name = "霓虹市区", maxStars = 3, towers = 3, power = 1, seal = 75, stars = 0, time = "dusk", armor = 2, restart = 32, dmg = 0.5f, sides = 1, tip = "握拳砸、双手砸桌面、合掌拍飞机都行；左右两边各多了一片城区" },
+            new Level { id = 3, name = "入夜大桥", maxStars = 3, towers = 3, power = 1, seal = 80, stars = 1, time = "night", repair = true, armor = 2, restart = 30, dmg = 0.48f, sides = 1, tip = "黄色维修车会去修电站：先拍掉它" },
             // 11-14 用户通关后：关卡偏少、后面的关可以更难、核打击的时间卡得更紧 —— 从 6 个区加到 9 个区（6、7、8 是新的，原来的决战挪到第 9 区），
             // 第 4 区起核打击时限收紧（原来 170 / 170 / 195）。新区各有一条新规则：6 加固电站（四格护甲、重启更快）、7 开局就是三星（坦克和导弹车已经在街上）、
             // 8 机甲四星就空降、9 两台机甲。数值先按 editor_checks/sim.cs 的模拟定（结果见项目记忆），最后看真机
             new Level { id = 4, name = "码头暴雨", maxStars = 4, towers = 4, power = 2, seal = 95, stars = 1, time = "rain", repair = true, armor = 2, restart = 36, dmg = 0.36f, sides = 2, tip = "一座塔两座电站，要一起断电；扔车砸电站更快" },
             new Level { id = 5, name = "空袭警报", maxStars = 4, towers = 4, power = 1, seal = 92, stars = 2, time = "night", repair = true, backup = true, armor = 3, restart = 34, dmg = 0.4f, sides = 2, tip = "虚线连着备用电站：主站停 10 秒它就顶上" },
-            new Level { id = 6, name = "熔炉工业区", maxStars = 4, towers = 4, power = 1, seal = 88, stars = 2, time = "dusk", repair = true, armor = 4, restart = 26, dmg = 0.46f, sides = 2, tip = "电站加厚到四格，26 秒就重启：扔车扔楼去砸" },
-            new Level { id = 7, name = "铁幕防线", maxStars = 4, towers = 4, power = 2, seal = 95, stars = 3, time = "rain", repair = true, armor = 2, restart = 32, dmg = 0.42f, sides = 2, tip = "坦克和导弹车开局就在街上，通缉不会低于三星" },
-            new Level { id = 8, name = "总部前庭", maxStars = 5, towers = 4, power = 1, seal = 100, stars = 2, time = "night", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 2, mechStars = 4, tip = "四星时机甲空降：把它推到楼上，撞出破绽" },
-            new Level { id = 9, name = "决战之夜", maxStars = 5, towers = 5, power = 1, seal = 115, stars = 2, time = "rain", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 2, mechStars = 4, mechs = 2, tip = "两台机甲守着最后五座塔，拆完力量就都回来了" },
+            new Level { id = 6, name = "熔炉工业区", maxStars = 4, towers = 4, power = 1, seal = 88, stars = 2, time = "dusk", repair = true, armor = 4, restart = 26, dmg = 0.46f, sides = 3, tip = "电站加厚到四格，26 秒就重启：扔车扔楼去砸" },
+            new Level { id = 7, name = "铁幕防线", maxStars = 4, towers = 4, power = 2, seal = 95, stars = 3, time = "rain", repair = true, armor = 2, restart = 32, dmg = 0.42f, sides = 3, tip = "坦克和导弹车开局就在街上，通缉不会低于三星" },
+            new Level { id = 8, name = "总部前庭", maxStars = 5, towers = 4, power = 1, seal = 100, stars = 2, time = "night", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 3, mechStars = 4, tip = "四星时机甲空降：把它推到楼上，撞出破绽" },
+            new Level { id = 9, name = "决战之夜", maxStars = 5, towers = 5, power = 1, seal = 115, stars = 2, time = "rain", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 3, mechStars = 4, mechs = 2, tip = "两台机甲守着最后五座塔，拆完力量就都回来了" },
         };
         public LevelSpec Spec => new LevelSpec { towers = towers, power = power, backup = backup, near = near };
     }

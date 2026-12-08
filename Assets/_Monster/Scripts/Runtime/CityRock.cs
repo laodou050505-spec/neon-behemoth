@@ -37,21 +37,27 @@ namespace Monster
             var k = new SideKind[4]; lowerAttached = new bool[4];
             for (int s = 0; s < 4; s++)
             {
-                // 这条边的中点和朝外方向（世界）
-                Vector3 mid = s switch { 0 => z.Point(z.w / 2, 0), 1 => z.Point(z.w, z.h / 2), 2 => z.Point(z.w / 2, z.h), _ => z.Point(0, z.h / 2) };
+                // 沿这条边取 9 个点（12-08：臂只挂在前排那块靠玩家的边的一段上，只看中点会漏），任何一个点挨着别的城区就算
                 Vector3 o = s switch { 0 => -z.v, 1 => z.u, 2 => z.v, _ => -z.u };
-                foreach (var other in city.zones)
+                for (int si = 1; si <= 9 && k[s] == SideKind.Free; si++)
                 {
-                    if (other == z || !other.rock) continue;
-                    // 沿朝外方向走 d 米，落进另一块城区就算挨着（d 很小 = 贴着；在峡谷宽度附近 = 隔着峡谷）
-                    foreach (float d in new[] { 0.01f, CityLayout.CanyonW + 0.01f })
+                    float f = si / 10f;
+                    Vector3 mid = s switch { 0 => z.Point(z.w * f, 0), 1 => z.Point(z.w, z.h * f), 2 => z.Point(z.w * f, z.h), _ => z.Point(0, z.h * f) };
+                    foreach (var other in city.zones)
                     {
-                        var p = mid + o * d; var q = p - other.origin;
-                        float a = Vector3.Dot(q, other.u), b = Vector3.Dot(q, other.v);
-                        if (a < -0.002f || a > other.w + 0.002f || b < -0.002f || b > other.h + 0.002f) continue;
-                        k[s] = d < 0.02f ? SideKind.Attached : SideKind.Canyon;
-                        if (k[s] == SideKind.Attached && other.origin.y > z.origin.y + 0.005f) lowerAttached[s] = true;
-                        break;
+                        if (other == z || !other.rock) continue;
+                        // 沿朝外方向走 d 米，落进另一块城区就算挨着（d 很小 = 贴着；在峡谷宽度附近 = 隔着峡谷）
+                        foreach (float d in new[] { 0.01f, CityLayout.CanyonW + 0.01f })
+                        {
+                            var p = mid + o * d; var q = p - other.origin;
+                            float a = Vector3.Dot(q, other.u), b = Vector3.Dot(q, other.v);
+                            if (a < -0.002f || a > other.w + 0.002f || b < -0.002f || b > other.h + 0.002f) continue;
+                            if (d > 0.02f && other.id != "east" && z.id != "east") continue;   // 只有主城和右边之间是峡谷；其它隔着一段的不算
+                            k[s] = d < 0.02f ? SideKind.Attached : SideKind.Canyon;
+                            if (k[s] == SideKind.Attached && other.origin.y > z.origin.y + 0.005f) lowerAttached[s] = true;
+                            break;
+                        }
+                        if (k[s] != SideKind.Free) break;
                     }
                 }
             }
@@ -93,6 +99,28 @@ namespace Monster
             Edge(new(a1, b0 + r1), new(a1, b1 - r2), 1, Vector2.right); Corner(new(a1 - rc, b1 - rc), 0, 1, 2, new(a1, b1));
             Edge(new(a1 - r2, b1), new(a0 + r3, b1), 2, Vector2.up); Corner(new(a0 + rc, b1 - rc), 90, 2, 3, new(a0, b1));
             Edge(new(a0, b1 - r3), new(a0, b0 + r0), 3, Vector2.left); Corner(new(a0 + rc, b0 + rc), 180, 3, 0, new(a0, b0));
+            // 峡谷出口（主城和东城之间的瀑布）附近：别的城块的自由边不许往外铺土坡伸到瀑布底下（12-08 右臂草地接住了瀑布），
+            // 离出口 4cm 内收回到边线以内 5mm，12cm 外不动，中间平滑过渡
+            var mainZ = city.zones.Find(q => q.rock && q.id == "table"); var eastZ = city.zones.Find(q => q.rock && q.id == "east");
+            if (mainZ != null && eastZ != null && z != mainZ && z != eastZ)
+            {
+                var outlet = (mainZ.Point(mainZ.w, mainZ.h) + eastZ.Point(0, eastZ.h)) * 0.5f;
+                // 按“这个点超出城块边线多少”来收，不管它属于哪条边（只收自由边上的点时，挂在别的城块下面那条边的端点没收，折出一道竖褶）
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    var wp = z.origin + z.u * pts[i].x + z.v * pts[i].y; var d = wp - outlet; d.y = 0;
+                    float pull = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.04f, 0.12f, d.magnitude));
+                    if (pull <= 0) continue;
+                    float maxOut = PadM - (PadM + 0.005f) * pull;
+                    for (int s = 0; s < 4; s++)
+                    {
+                        if (sides[s] != SideKind.Free) continue;
+                        var n = s switch { 0 => Vector2.down, 1 => Vector2.right, 2 => Vector2.up, _ => Vector2.left };
+                        float e = s switch { 0 => -pts[i].y, 1 => pts[i].x - z.w, 2 => pts[i].y - z.h, _ => -pts[i].x };
+                        if (e > maxOut) pts[i] -= n * (e - maxOut);
+                    }
+                }
+            }
             // 去掉挨得太近的重复点（< 2mm），避免零长度边
             for (int i = pts.Count - 1; i > 0; i--) if ((pts[i] - pts[i - 1]).magnitude < 0.002f) { pts.RemoveAt(i); side.RemoveAt(i); }
             if (pts.Count > 2 && (pts[0] - pts[^1]).magnitude < 0.002f) { pts.RemoveAt(pts.Count - 1); side.RemoveAt(side.Count - 1); }
