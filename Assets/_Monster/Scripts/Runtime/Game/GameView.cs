@@ -530,7 +530,7 @@ namespace Monster.Game
         {
             if (floor <= 0.001f) return 0;
             var d = p - z.origin; float a = Vector3.Dot(d, z.u), bb = Vector3.Dot(d, z.v);
-            return a >= 0 && a <= z.w && bb >= 0 && bb <= z.h ? floor : 0;
+            return a >= 0 && a <= z.w && bb >= 0 && bb <= z.h && z.LandNear(p, 0.01f) ? floor : 0;
         }
 
         void UpdatePieces(float dt)

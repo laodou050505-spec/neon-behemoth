@@ -44,7 +44,58 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+
+        // ───── 12-08 街区开关（现实入侵）：城区不再是整块长方形 ─────
+        // mask[bx, by] = 第 (bx, by) 个街区在不在（街区格子 gx = 1 + 3bx、gy = 1 + 3by）；null = 全在。
+        // 一格“有地”= 它属于某个在的街区，或者是这个街区四周那圈马路；水面格子看岸边那排街区。
+        public bool[,] mask;
+        // 每条边、每个街区位置：外面紧挨着别的城区的街区（接缝 / 峡谷对岸）——这一段边路要留着，不然两块城区之间是一道缝
+        public bool[] sA0, sA1, sB0, sB1;
+        bool Seam(bool[] s, int i) => s != null && i >= 0 && i < s.Length && s[i];
+        bool Hb(int x, int y)
+        {
+            if (x < 0) return Seam(sA0, y) && HasBlock(0, y);
+            if (x >= BX) return Seam(sA1, y) && HasBlock(BX - 1, y);
+            if (y < 0) return Seam(sB0, x) && HasBlock(x, 0);
+            if (y >= BY) return Seam(sB1, x) && HasBlock(x, BY - 1);
+            return HasBlock(x, y);
+        }
+        public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
+        public int BY => Mathf.Max(0, (LandRows - 1 + 2) / 3);
+        public bool HasBlock(int bx, int by)
+        {
+            if (bx < 0 || by < 0 || 1 + 3 * bx >= Cols || 1 + 3 * by >= LandRows) return false;
+            return mask == null || (bx < mask.GetLength(0) && by < mask.GetLength(1) && mask[bx, by]);
+        }
+        public bool CellLand(int gx, int gy)
+        {
+            if (gx < 0 || gy < 0 || gx >= Cols || gy >= Rows) return false;
+            if (mask == null) return true;
+            int b0 = Mathf.FloorToInt((gx - 3) / 3f), b1 = Mathf.FloorToInt(gx / 3f);
+            if (IsWater(gy))
+            {
+                // 港口水面：岸边那排有街区的那一段才有水
+                for (int bx = b0; bx <= b1; bx++) if (3 * bx <= gx && gx <= 3 * bx + 3 && HasBlock(bx, BY - 1)) return true;
+                return LandRows <= 0;
+            }
+            // 12-08 第五版（用户：边缘还是方方块块）：原来每个街区自带一整圈马路，城市外沿就是一圈沿台阶走的黑色环路。
+            // 现在只有两侧都有街区的路段才是路；外沿的楼直接临着人行道和草坡，横穿城市的路一直通到边上（像概念图 15）。
+            bool rx = gx % 3 == 0, ry = gy % 3 == 0;
+            int qx = gx / 3, qy = gy / 3;
+            if (!rx && !ry) return HasBlock(qx, qy);
+            bool Vseg(int x, int y) => y >= 0 && y < BY && Hb(x - 1, y) && Hb(x, y);   // 竖路段：第 x 条竖路、第 y 排街区旁
+            bool Hseg(int x, int y) => x >= 0 && x < BX && Hb(x, y - 1) && Hb(x, y);   // 横路段
+            if (rx && !ry) return Vseg(qx, qy);
+            if (!rx && ry) return Hseg(qx, qy);
+            return Vseg(qx, qy) || Vseg(qx, qy - 1) || Hseg(qx, qy) || Hseg(qx - 1, qy);
+        }
+        /// <summary>城区坐标 (a, b) 这一点有没有地（马路 / 街区 / 水面），城区外和缺掉的街区都算没有</summary>
+        public bool Land(float a, float b) => a >= 0 && b >= 0 && a < w && b < h && CellLand(Mathf.FloorToInt(a / cell), Mathf.FloorToInt(b / cell));
+        /// <summary>世界坐标点（只看水平位置）落在这块城区的地上</summary>
+        public bool LandAt(Vector3 p) { var d = p - origin; return Land(Vector3.Dot(d, u), Vector3.Dot(d, v)); }
+        /// <summary>m 范围内有地（岩体比城区多出一圈草地，边上落点 / 碰撞要算上）；没有街区开关的城区永远 true</summary>
+        public bool LandNear(Vector3 p, float m) => mask == null || LandAt(p) || LandAt(p + u * m) || LandAt(p - u * m) || LandAt(p + v * m) || LandAt(p - v * m);
     }
 
     public struct StyleInfo
@@ -140,6 +191,7 @@ namespace Monster
                 {
                     int wc = Mathf.Min(2, cols - gx), hc = Mathf.Min(2, land - gy);
                     if (wc <= 0 || hc <= 0) continue;
+                    if (!z.HasBlock((gx - 1) / 3, (gy - 1) / 3)) continue;   // 12-08：缺掉的街区
                     list.Add(new Block { zone = z, gx = gx, gy = gy, wc = wc, hc = hc, a = (gx + wc / 2f) * CityConst.Cell, b = (gy + hc / 2f) * CityConst.Cell });
                 }
             return list;
@@ -329,7 +381,7 @@ namespace Monster
                         // 11-09：边缘不再“渐稀”成空地（用户：边缘一排红绿灯、空着不合理，应该摆楼）——边缘照样盖楼，只是更矮（见下面 ek）
                         // 不是每块地都盖楼：一部分做成停车场 / 街心公园 / 广场 / 球场 / 工地（中心少、往外多；柜顶和码头不做）
                         float rad0 = Mathf.Max(Mathf.Abs(la / z.w - 0.5f), Mathf.Abs(lb / z.h - 0.5f)) * 2;
-                        if (!dock && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f))
+                        if (!dock && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f) * (z.rock ? 0.45f : 1f))   // 12-08 现实入侵：用户要多放楼，空地少一半
                         {
                             bool big = lot.w > 0.12f && lot.d > 0.12f;
                             string[] kinds = big ? new[] { "park", "parking", "construction", "plaza", "park", "parking" } : new[] { "parking", "park", "plaza", "court", "parking" };
@@ -376,130 +428,235 @@ namespace Monster
         /// <summary>k 返回城市比例（0.7 或 0.5）：MonsterMR 生成时用同一个比例，按格对齐的尺寸才是整数格</summary>
         public static List<Zone> Invasion(System.Func<Vector2, bool> inside, Vector2 player, float headY, bool stationary, int sides, float heightOffset, out float k)
         {
-            // 先按正常比例摆；两翼放不全（原地模式 / 坐着，安全区内切半径只有 0.88m）就把城市整体再缩小一档，同样的地方放得下三块
-            var z7 = InvasionK(inside, player, headY, stationary, sides, heightOffset, 0.7f);
-            int want = 2 + Mathf.Min(sides, 3);   // 主城 + 港口区，再加 sides 块（右翼 / 左臂 / 右臂）
-            if (z7.Count >= want) { k = 0.7f; Log(z7, 0.7f, want); return z7; }
-            var z5 = InvasionK(inside, player, headY, stationary, sides, heightOffset, 0.5f);
-            if (z5.Count > z7.Count) { k = 0.5f; Log(z5, 0.5f, want); return z5; }
-            k = 0.7f; Log(z7, 0.7f, want); return z7;
+            // 12-08 第四版：城市比例固定 0.6（用户：在安全范围内尽量多放城市、多放楼 —— 楼比以前小一点，同样的地方放得更多）
+            // 安全区小（原地 / 坐着，内切半径 0.9m 左右）时 0.6 倍只摆得下一两排：再试 0.5 倍，街区明显多（≥ 1.35 倍）就用小一档的
+            k = 0.6f;
+            var zones = InvasionK(inside, player, headY, stationary, sides, heightOffset, k, 7 + sides * 31);
+            var z5 = InvasionK(inside, player, headY, stationary, sides, heightOffset, 0.5f, 7 + sides * 31);
+            if (Count(z5) >= Count(zones) * 1.35f) { zones = z5; k = 0.5f; }
+            Log(zones, k);
+            return zones;
         }
-        static void Log(List<Zone> zones, float k, int want)
+        static string ZoneName(string id) => id switch { "table" => "主城", "west" => "前排左", "east" => "前排右", "larm" => "左臂", "rarm" => "右臂", "river_w" => "左河（前）", "river_l" => "左河（臂）", _ => id };
+        static int Count(List<Zone> zs) { int n = 0; foreach (var z in zs) for (int bx = 0; bx < z.BX; bx++) for (int by = 0; by < z.BY; by++) if (z.HasBlock(bx, by)) n++; return n; }
+        static void Log(List<Zone> zones, float k)
         {
-            var log = new System.Text.StringBuilder($"[怪兽] 布局（现实入侵，比例 {k}）：主城 {zones[0].w:0.00}×{zones[0].h:0.00}m 高 {zones[0].origin.y:0.00}m");
-            foreach (var z in zones) if (z != zones[0]) log.Append($"，{(z.id == "west" ? "前排左（港口区）" : z.id == "east" ? "前排右" : z.id == "larm" ? "左臂" : "右臂")} {z.w:0.00}×{z.h:0.00}m{(z.harbor ? "（港口）" : "")}");
-            if (zones.Count < want) log.Append($"；安全区放不下全部两翼（要 {want - 1} 个，放下 {zones.Count - 1} 个）");
+            var log = new System.Text.StringBuilder($"[怪兽] 布局（现实入侵，比例 {k}）：");
+            foreach (var z in zones)
+            {
+                int n = 0; for (int bx = 0; bx < z.BX; bx++) for (int by = 0; by < z.BY; by++) if (z.HasBlock(bx, by)) n++;
+                log.Append($"{ZoneName(z.id)} {z.w:0.00}×{z.h:0.00}m {(z.LandRows <= 0 ? "水面" : n + " 个街区")}；");
+            }
             Debug.Log(log.ToString());
         }
-        // 12-08 第三版（用户：左右两边还是可以有城市 —— 以前是因为城市是分开的，玩家才不知道有；在安全范围内把场景做丰富；
-        // 现在不识别真实空间，每关在不同玩家房间里都一样；还是要像以前一样关卡越往后越难、城市越多）。
-        // 一座连成一片的“U 形”城：
-        //   · 前排：主城（中间、最高）+ 左边港口区（贴着主城、低一层）+ 右翼（隔一道笔直峡谷、和主城一样高，桥连起来）；
-        //   · 两条“臂”：从前排靠玩家的那条边往玩家这边伸，贴在玩家左右两侧（离身体至少 32cm，不生成在身上），再低一层台地；
-        //     左臂够宽时做成水岸（靠玩家那侧一条运河，船从这里走），这时前排左边就不做港口（不然水挡在两块之间）；
-        //   · 关卡越往后城市越多：sides 0 = 主城 + 港口区；1 = 再加右翼（峡谷、桥、瀑布）；2 = 再加左臂；3 = 再加右臂。
-        // 全部在安全区里（城区本身 + 余量）、伸手够得到；放不下的部分就不放（日志里写明）
-        static List<Zone> InvasionK(System.Func<Vector2, bool> inside, Vector2 player, float headY, bool stationary, int sides, float heightOffset, float K)
+
+        // 12-08 第四版（用户：边缘别全是方方正正的块、城市边缘规划别这么死板；注意河的位置，现在很不舒服；
+        // 在安全范围内尽量多放城市、多放楼）。
+        // 还是一座连片的城（前排主城 + 左边低一层 + 右边隔峡谷，关卡往后再加左臂 / 右臂），但每块城区不再是整块长方形：
+        //   · 先把每块城区的外框放大到够大，再一个街区一个街区地取舍：街区连同四周马路都在安全区里、伸手够得到、
+        //     不贴身（离身体中线 ≥ 32cm）、不在身后的才留下 —— 城市轮廓自然顺着安全区的弧线错落，安全区里能用的地方都铺上；
+        //   · 再在自由边上随机缺掉一些街区（不断开城市、不缺接缝处的），轮廓有进有出，不是一圈整齐的环路；
+        //   · 河不再贴着玩家身边走：只留峡谷里那条（见函数末尾）。
+        // 关卡越往后越多：sides 0 = 主城 + 前排左；1 = 再加前排右（峡谷、桥、瀑布）；2 = 再加左臂；3 = 再加右臂。
+        static List<Zone> InvasionK(System.Func<Vector2, bool> inside, Vector2 player, float headY, bool stationary, int sides, float heightOffset, float K, int seed)
         {
             bool seated = headY < 1.32f;
             float topY = (seated ? Mathf.Clamp(headY - 0.5f, 0.6f, 0.78f) : Mathf.Clamp(headY - 0.62f, 0.85f, 1.05f)) + heightOffset;
             float near = seated ? 0.36f : stationary ? 0.42f : 0.48f;
             float reach = seated ? 0.86f : stationary ? 0.92f : 1.25f;
+            float far = reach + 0.12f;
             float SafeM = stationary || seated ? 0 : 0.02f;
-            const float Body = 0.32f;   // 两条臂离玩家身体中线至少这么远
-            float Cl = CityConst.Cell * K;
-            Vector2 F(float x, float z) => new(x, z);
-            // 一块轴对齐矩形（世界 xz）：四角（加余量）在安全区里、最远角伸手够得到
-            bool Box(float x0, float z0, float x1, float z1)
-            {
-                foreach (var p in new[] { F(x0 - SafeM, z0 - SafeM), F(x1 + SafeM, z0 - SafeM), F(x1 + SafeM, z1 + SafeM), F(x0 - SafeM, z1 + SafeM) }) if (!inside(p)) return false;
-                foreach (var p in new[] { F(x0, z0), F(x1, z0), F(x1, z1), F(x0, z1) }) if ((p - player).magnitude > reach + 0.12f) return false;
-                return true;
-            }
-            float best = -1; (float w, float d, float lw, float ld, float rw, float rd, float aw, float al, float bw, float bl) B = default;
-            int want = 1 + Mathf.Min(sides, 3);
-            foreach (int ma in new[] { 6, 5, 4, 3, 2 })
-                foreach (int mb in new[] { 4, 3, 2, 1 })
-                {
-                    float w = (3 * ma + 1) * Cl, d = (3 * mb + 1) * Cl;
-                    if (w > d * 2.4f) continue;
-                    float x0 = player.x - w / 2, x1 = x0 + w, zN = player.y + near, z1 = zN + d;
-                    if (!Box(x0, zN, x1, z1)) continue;
-                    // 前排左：贴着主城左边，远边齐平
-                    float bl = 0, lw = 0, ld = 0;
-                    foreach (int la in new[] { 4, 3, 2, 1 }) foreach (int lb in new[] { 4, 3, 2, 1 })
-                    {
-                        float ww = (3 * la + 1) * Cl, dd = (3 * lb + 1) * Cl;
-                        if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f) continue;
-                        if (!Box(x0 - ww, z1 - dd, x0, z1) || ww * dd <= bl) continue;
-                        bl = ww * dd; lw = ww; ld = dd;
-                    }
-                    // 前排右：隔峡谷
-                    float br = 0, rw = 0, rd = 0;
-                    if (sides >= 1)
-                        foreach (int ra in new[] { 4, 3, 2, 1 }) foreach (int rb in new[] { 4, 3, 2, 1 })
-                        {
-                            float ww = (3 * ra + 1) * Cl, dd = (3 * rb + 1) * Cl;
-                            if (ww > dd * 1.8f || dd > ww * 1.8f || dd > d + 1e-4f || ww > w + 1e-4f) continue;
-                            float rx = x1 + CanyonW;
-                            if (!Box(rx, z1 - dd, rx + ww, z1) || ww * dd <= br) continue;
-                            br = ww * dd; rw = ww; rd = dd;
-                        }
-                    // 臂：挂在前排最外那块靠玩家的边下面，往玩家这边伸。宽 aw（x 方向）、长 al（z 方向）
-                    (float aw, float al) Arm(bool left)
-                    {
-                        float pieceOuter = left ? x0 - lw : x1 + CanyonW + rw;   // 前排最外沿
-                        float pieceW = left ? lw : rw, pieceNearZ = z1 - (left ? ld : rd);
-                        if (pieceW <= 0) return (0, 0);
-                        (float, float) bestA = (0, 0); float sa = 0;
-                        foreach (int aa in new[] { 2, 1 }) foreach (int ab in new[] { 3, 2, 1 })
-                        {
-                            float W = (3 * aa + 1) * Cl, L = (3 * ab + 1) * Cl;
-                            if (W > pieceW + 1e-4f || L > W * 2.6f || W > L * 1.6f) continue;
-                            float ax0 = left ? pieceOuter : pieceOuter - W, ax1 = ax0 + W;
-                            float inner = left ? player.x - ax1 : ax0 - player.x;     // 臂内沿离身体中线
-                            if (inner < Body) continue;
-                            float az0 = pieceNearZ - L;
-                            if (az0 < player.y - 0.15f) continue;                       // 最多伸到身体侧面略靠后一点
-                            if (!Box(ax0, az0, ax1, pieceNearZ) || W * L <= sa) continue;
-                            sa = W * L; bestA = (W, L);
-                        }
-                        return bestA;
-                    }
-                    var (aw, al) = sides >= 2 ? Arm(true) : (0f, 0f);
-                    var (bw, bln) = sides >= 3 ? Arm(false) : (0f, 0f);
-                    int got = 1 + (sides >= 1 && br > 0 ? 1 : 0) + (sides >= 2 && aw > 0 ? 1 : 0) + (sides >= 3 && bw > 0 ? 1 : 0);
-                    // 该有的块缺了大幅扣分（宁可主城小一点，也要被城市包住）；面积越大越好
-                    float total = w * d + bl * 1.1f + br * 1.1f + aw * al * 1.2f + bw * bln * 1.2f - (want - got) * 1f - (bl <= 0 ? 0.5f : 0);
-                    if (total > best) { best = total; B = (w, d, lw, ld, rw, rd, aw, al, bw, bln); }
-                }
+            const float Body = 0.32f;   // 离玩家身体中线至少这么远
+            float Cl = CityConst.Cell * K, P3 = 3 * Cl;
+            float zN = player.y + near;
+            int mb = Mathf.Clamp(Mathf.FloorToInt((far - near - Cl) / P3), 1, 5);
+            float D = (3 * mb + 1) * Cl, zF = zN + D;
+            // 主城宽 19 格、两侧外框 16 格（放大了，靠街区取舍收回来）。19 = 3×6+1：左臂内沿正好落在主城第二条竖路上（离身体 ≥ 32cm、
+            // 和主城重叠一整个街区，安全区很小、前排左放不下时左臂也连着主城），外沿正好和前排左的外沿齐（河是一条直线）
+            float W = (3 * 6 + 1) * Cl, SW = (3 * 5 + 1) * Cl;
+            float mx0 = player.x - W / 2, mx1 = mx0 + W;
+            Zone Z(string id, Vector3 o, Vector3 u, Vector3 v, float w, float h) => new(id, ZoneKind.Table, o, u, v, w, h) { rock = true, cell = Cl };
             var zones = new List<Zone>();
-            if (best < 0) { B.w = 7 * Cl; B.d = 4 * Cl; if (K < 0.6f) Debug.LogWarning("[怪兽] 安全区太小，主城按最小尺寸摆放"); }
-            float mx0 = player.x - B.w / 2, mx1 = mx0 + B.w, mz1 = player.y + near + B.d;
-            zones.Add(new Zone("table", ZoneKind.Table, new Vector3(mx0, topY, mz1), Vector3.right, Vector3.back, B.w, B.d) { rock = true });
-            Zone west = null, east = null;
-            if (B.lw > 0) zones.Add(west = new Zone("west", ZoneKind.Table, new Vector3(mx0 - B.lw, topY - TerraceH, mz1), Vector3.right, Vector3.back, B.lw, B.ld) { rock = true });
-            if (B.rw > 0) zones.Add(east = new Zone("east", ZoneKind.Table, new Vector3(mx1 + CanyonW, topY, mz1), Vector3.right, Vector3.back, B.rw, B.rd) { rock = true });
-            Zone larm = null;
-            if (B.aw > 0 && west != null)
+            var main = Z("table", new Vector3(mx0, topY, zF), Vector3.right, Vector3.back, W, D); zones.Add(main);
+            var west = Z("west", new Vector3(mx0 - SW, topY - TerraceH, zF), Vector3.right, Vector3.back, SW, D); zones.Add(west);
+            Zone east = null, larm = null, rarm = null;
+            if (sides >= 1) zones.Add(east = Z("east", new Vector3(mx1 + CanyonW, topY, zF), Vector3.right, Vector3.back, SW, D));
+            int na = Mathf.Clamp(Mathf.FloorToInt((zN - (player.y - 0.15f) - Cl) / P3), 1, 4); float L = (3 * na + 1) * Cl;
+            if (sides >= 2)
             {
-                // 左臂：v 指向玩家（+x），u = v × 上 = +z。原点 = 外沿（x 最小）、靠玩家那头（z 最小）
-                float zTop = mz1 - B.ld, ax0 = mx0 - B.lw;
-                zones.Add(larm = new Zone("larm", ZoneKind.Table, new Vector3(ax0, west.origin.y - TerraceH, zTop - B.al), Vector3.forward, Vector3.right, B.al, B.aw) { rock = true });
+                // 左臂：v 指向玩家（+x），u = +z。内沿 = 主城第二条竖路（mx0 + 3 格），宽 19 格 → 外沿和前排左的外沿齐
+                float inner = Mathf.Min(mx0 + P3, player.x - Body), H = SW + P3;
+                zones.Add(larm = Z("larm", new Vector3(inner - H, west.origin.y - TerraceH, zN - L), Vector3.forward, Vector3.right, L, H));
             }
-            if (B.bw > 0 && east != null)
+            if (sides >= 3 && east != null)
             {
-                // 右臂：v 指向玩家（−x），u = v × 上 = −z。原点 = 外沿（x 最大）、远头（z 最大 = 右翼近边）
-                float zTop = mz1 - B.rd, ax1 = mx1 + CanyonW + B.rw;
-                zones.Add(new Zone("rarm", ZoneKind.Table, new Vector3(ax1, east.origin.y - TerraceH, zTop), Vector3.back, Vector3.left, B.bl, B.bw) { rock = true });
+                // 右臂：v 指向玩家（−x），u = −z。内沿 = 主城倒数第二条竖路
+                float inner = Mathf.Max(mx1 - P3, player.x + Body), H = SW + P3;
+                zones.Add(rarm = Z("rarm", new Vector3(inner + H, east.origin.y - TerraceH, zN), Vector3.back, Vector3.left, L, H));
             }
-            // 港口：有左臂、而且左臂够宽（≥ 7 格），左臂靠玩家那侧做一条运河；没有左臂时，前排左边那块靠玩家的两行做港口水面
-            if (larm != null) { if (Mathf.RoundToInt(larm.h / Cl) >= 7) { larm.harbor = true; larm.waterRows = 2; } }
-            else if (west != null && Mathf.RoundToInt(west.h / Cl) >= 7) { west.harbor = true; west.waterRows = 2; }
-            foreach (var z in zones) { z.w = Mathf.Round(z.w / Cl) * Cl; z.h = Mathf.Round(z.h / Cl) * Cl; }
+
+            // ── 逐个街区取舍 ──
+            Vector2 W2(Zone z, float a, float b) { var p = z.Point(a, b); return new Vector2(p.x, p.z); }
+            Rect BlockRect(Zone z, int bx, int by)
+            {
+                var c0 = W2(z, 3 * bx * Cl, 3 * by * Cl); var c1 = W2(z, Mathf.Min(z.w, (3 * bx + 4) * Cl), Mathf.Min(z.h, (3 * by + 4) * Cl));
+                return Rect.MinMaxRect(Mathf.Min(c0.x, c1.x), Mathf.Min(c0.y, c1.y), Mathf.Max(c0.x, c1.x), Mathf.Max(c0.y, c1.y));
+            }
+            bool Valid(Rect r)
+            {
+                // 街区连同四周马路：马路中线以内要在安全区里（最外一圈马路的外侧半格可以压到安全区的余量上）
+                float hc = Cl * 0.5f; var rs = Rect.MinMaxRect(r.xMin + hc, r.yMin + hc, r.xMax - hc, r.yMax - hc);
+                foreach (var c in new[] { new Vector2(rs.xMin, rs.yMin), new Vector2(rs.xMax, rs.yMin), new Vector2(rs.xMax, rs.yMax), new Vector2(rs.xMin, rs.yMax) })
+                {
+                    if ((c - player).magnitude > far || c.y < player.y - 0.15f) return false;
+                    foreach (var d in new[] { new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1) }) if (!inside(c + d * SafeM)) return false;
+                }
+                var q = new Vector2(Mathf.Clamp(player.x, r.xMin, r.xMax), Mathf.Clamp(player.y, r.yMin, r.yMax));
+                return (q - player).magnitude >= Body;
+            }
+            foreach (var z in zones) { z.mask = new bool[z.BX, z.BY]; for (int bx = 0; bx < z.BX; bx++) for (int by = 0; by < z.BY; by++) z.mask[bx, by] = Valid(BlockRect(z, bx, by)); }
+            // 有峡谷时（前排右靠主城那列有街区），右臂正对峡谷出口的那几块不要：瀑布要落得下去
+            if (rarm != null && east != null)
+            {
+                bool canyon = false; for (int by = 0; by < east.BY; by++) canyon |= east.mask[0, by];
+                if (canyon)
+                    for (int bx = 0; bx < rarm.BX; bx++) for (int by = 0; by < rarm.BY; by++)
+                    {
+                        var r = BlockRect(rarm, bx, by);
+                        if (r.xMin < mx1 + CanyonW + 0.03f && r.xMax > mx1 - 0.03f && r.yMax > zN - 0.1f) rarm.mask[bx, by] = false;
+                    }
+            }
+
+            // 街区图：同一块城区里上下左右相邻；不同城区之间外框贴着（或隔着峡谷）也算相邻
+            var nodes = new List<(Zone z, int bx, int by, Rect r)>();
+            foreach (var z in zones) for (int bx = 0; bx < z.BX; bx++) for (int by = 0; by < z.BY; by++) if (z.mask[bx, by]) nodes.Add((z, bx, by, BlockRect(z, bx, by)));
+            int N = nodes.Count;
+            var adj = new List<int>[N]; var cross = new bool[N];
+            for (int i = 0; i < N; i++) adj[i] = new List<int>();
+            for (int i = 0; i < N; i++)
+                for (int j = i + 1; j < N; j++)
+                {
+                    var (zi, bxi, byi, ri) = nodes[i]; var (zj, bxj, byj, rj) = nodes[j];
+                    bool nb;
+                    if (zi == zj) nb = Mathf.Abs(bxi - bxj) + Mathf.Abs(byi - byj) == 1;
+                    else
+                    {
+                        float ox = Mathf.Min(ri.xMax, rj.xMax) - Mathf.Max(ri.xMin, rj.xMin), oz = Mathf.Min(ri.yMax, rj.yMax) - Mathf.Max(ri.yMin, rj.yMin);
+                        nb = (ox > Cl && oz > -0.1f) || (oz > Cl && ox > -0.1f);
+                        if (nb) { cross[i] = true; cross[j] = true; }
+                    }
+                    if (nb) { adj[i].Add(j); adj[j].Add(i); }
+                }
+            var alive = new bool[N]; for (int i = 0; i < N; i++) alive[i] = true;
+            int root = -1; float rd = 1e9f;
+            for (int i = 0; i < N; i++) if (nodes[i].z == main) { float d = (nodes[i].r.center - new Vector2(player.x, zN)).magnitude; if (d < rd) { rd = d; root = i; } }
+            int Reach()
+            {
+                if (root < 0) return 0;
+                var seen = new bool[N]; var st = new Stack<int>(); st.Push(root); seen[root] = true; int c = 0;
+                while (st.Count > 0) { int i = st.Pop(); c++; foreach (int j in adj[i]) if (alive[j] && !seen[j]) { seen[j] = true; st.Push(j); } }
+                for (int i = 0; i < N; i++) if (!seen[i]) alive[i] = false;   // 连不上主城的街区不要
+                return c;
+            }
+            Reach();
+            // 自由边上随机缺几块（有进有出）：只缺城区自己边上的街区，接缝 / 峡谷两边的不缺；缺完城市还得连成一片
+            var rng = new Rng((uint)seed);
+            var cand = new List<int>();
+            for (int i = 0; i < N; i++)
+            {
+                if (!alive[i] || cross[i] || i == root) continue;
+                int inZone = 0; foreach (int j in adj[i]) if (nodes[j].z == nodes[i].z) inZone++;
+                if (inZone <= 3) cand.Add(i);
+            }
+            cand = rng.Shuffle(cand);
+            int alive0 = 0; for (int i = 0; i < N; i++) if (alive[i]) alive0++;
+            int cut = 0, cap = Mathf.RoundToInt(alive0 * 0.16f);
+            foreach (int i in cand)
+            {
+                if (cut >= cap || !rng.Chance(0.4f)) continue;
+                int left = 0; for (int j = 0; j < N; j++) if (alive[j] && j != i && nodes[j].z == nodes[i].z) left++;
+                if (left < 2) continue;
+                alive[i] = false;
+                var keep = (bool[])alive.Clone(); int want = 0; for (int j = 0; j < N; j++) if (alive[j]) want++;
+                if (Reach() != want) { System.Array.Copy(keep, alive, N); alive[i] = true; continue; }
+                cut++;
+            }
+            foreach (var z in zones) z.mask = new bool[z.BX, z.BY];
+            for (int i = 0; i < N; i++) if (alive[i]) nodes[i].z.mask[nodes[i].bx, nodes[i].by] = true;
+
+            // 外框收到刚好包住留下的街区（整列 / 整排都缺了就把框缩进去，格子对齐不变）
+            foreach (var z in zones) Trim(z, P3);
+            zones.RemoveAll(z => z != main && z.BX * z.BY > 0 && !AnyBlock(z));
+            if (!zones.Contains(west)) west = null;
+            if (!zones.Contains(east)) east = null;
+            if (!zones.Contains(larm)) larm = null;
+
+            // 河：只留主城和前排右之间那道峡谷里的河（从城中间穿过，靠玩家那头泻成瀑布）。
+            // 原来左边那条港口水道（前排左靠玩家的两行 / 左臂靠玩家那侧）贴着玩家身边走，用户觉得很不舒服，去掉；
+            // 城市外沿现在是错落的，直的水道也贴不上去。没有港口时巡逻艇自动换成警车（MonsterGame.Spawn）。
+            Seams(zones, Cl);
             return zones;
         }
 
+        // 标出每块城区哪些边外面紧挨着别的城区的街区（含隔着峡谷的对岸）
+        static void Seams(List<Zone> zones, float Cl)
+        {
+            bool Other(Zone z, Vector3 p)
+            {
+                foreach (var o in zones)
+                {
+                    if (o == z) continue;
+                    var d = p - o.origin; float a = Vector3.Dot(d, o.u), b = Vector3.Dot(d, o.v);
+                    if (a < 0 || b < 0 || a > o.w || b > o.h) continue;
+                    if (o.HasBlock(Mathf.FloorToInt(a / (3 * Cl)), Mathf.FloorToInt(b / (3 * Cl)))) return true;
+                    // 落在对方的路上：看两边最近的街区
+                    int bx = Mathf.FloorToInt((a - Cl) / (3 * Cl)), by = Mathf.FloorToInt((b - Cl) / (3 * Cl));
+                    if (o.HasBlock(bx, by) || o.HasBlock(bx + 1, by) || o.HasBlock(bx, by + 1) || o.HasBlock(bx + 1, by + 1)) return true;
+                }
+                return false;
+            }
+            bool Out(Zone z, float a, float b, Vector2 dir)
+            {
+                foreach (float off in new[] { 0.5f * Cl, 1.5f * Cl, CanyonW + 0.5f * Cl, CanyonW + 1.5f * Cl })
+                    if (Other(z, z.Point(a + dir.x * off, b + dir.y * off))) return true;
+                return false;
+            }
+            foreach (var z in zones)
+            {
+                if (z.mask == null) continue;
+                z.sA0 = new bool[z.BY]; z.sA1 = new bool[z.BY]; z.sB0 = new bool[z.BX]; z.sB1 = new bool[z.BX];
+                for (int by = 0; by < z.BY; by++)
+                {
+                    float b = (3 * by + 2) * Cl;
+                    z.sA0[by] = Out(z, 0, b, Vector2.left); z.sA1[by] = Out(z, z.w, b, Vector2.right);
+                }
+                for (int bx = 0; bx < z.BX; bx++)
+                {
+                    float a = (3 * bx + 2) * Cl;
+                    z.sB0[bx] = Out(z, a, 0, Vector2.down); z.sB1[bx] = Out(z, a, z.h, Vector2.up);
+                }
+            }
+        }
+
+        static bool AnyBlock(Zone z) { for (int bx = 0; bx < z.BX; bx++) for (int by = 0; by < z.BY; by++) if (z.HasBlock(bx, by)) return true; return false; }
+
+        // 去掉外框里整列 / 整排都没有街区的那几条（每条 = 一个街区 + 一条路，3 格），原点跟着挪，格子对齐不变
+        static void Trim(Zone z, float P3)
+        {
+            if (z.mask == null || !AnyBlock(z)) return;
+            bool Col(int bx) { for (int by = 0; by < z.BY; by++) if (z.HasBlock(bx, by)) return true; return false; }
+            bool Row(int by) { for (int bx = 0; bx < z.BX; bx++) if (z.HasBlock(bx, by)) return true; return false; }
+            void Remap(int dx, int dy, int nbx, int nby)
+            {
+                var m = new bool[nbx, nby];
+                for (int bx = 0; bx < nbx; bx++) for (int by = 0; by < nby; by++) { int sx = bx + dx, sy = by + dy; m[bx, by] = sx < z.mask.GetLength(0) && sy < z.mask.GetLength(1) && z.mask[sx, sy]; }
+                z.mask = m;
+            }
+            while (z.BX > 1 && !Col(0)) { var old = z.mask; z.origin += z.u * P3; z.w -= P3; z.mask = old; Remap(1, 0, z.BX, z.BY); }
+            while (z.BX > 1 && !Col(z.BX - 1)) { var old = z.mask; z.w -= P3; z.mask = old; Remap(0, 0, z.BX, z.BY); }
+            while (z.BY > 1 && !Row(0)) { var old = z.mask; z.origin += z.v * P3; z.h -= P3; z.mask = old; Remap(0, 1, z.BX, z.BY); }
+            while (z.BY > 1 && !Row(z.BY - 1)) { var old = z.mask; z.h -= P3; z.mask = old; Remap(0, 0, z.BX, z.BY); }
+        }
 
 
         /// <summary>

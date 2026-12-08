@@ -82,6 +82,17 @@ namespace Monster.Game
             return e.type == "boat" ? wet : !wet;
         }
 
+        // 路网节点 / 路段在不在地上（船在水面航道上，不看）：节点 (i, j) 在格子 (3i, 3j)，路段经过中间两格
+        static bool NodeLand(Enemy e, int i, int j) => e.type == "boat" || e.zone.mask == null || e.zone.CellLand(i * CityConst.RoadEvery, j * CityConst.RoadEvery);
+        static bool SegLand(Enemy e, int i0, int j0, int i1, int j1)
+        {
+            if (e.type == "boat" || e.zone.mask == null) return true;
+            if (i1 < 0 || j1 < 0 || i1 >= e.netA.Count || j1 >= e.netB.Count) return false;
+            int R = CityConst.RoadEvery, gx = Mathf.Min(i0, i1) * R, gy = Mathf.Min(j0, j1) * R;
+            if (i0 != i1) return e.zone.CellLand(gx + 1, gy) && e.zone.CellLand(gx + 2, gy) && NodeLand(e, i1, j1);
+            return e.zone.CellLand(gx, gy + 1) && e.zone.CellLand(gx, gy + 2) && NodeLand(e, i1, j1);
+        }
+
         static void PlaceOnRoad(Enemy e, Zone z, Rng rng)
         {
             var (na, nb) = CityLayout.Intersections(z);
@@ -92,13 +103,18 @@ namespace Monster.Game
                 nb = new List<float> { wb + wd * 0.35f, wb + wd * 0.65f };
             }
             e.zone = z; e.netA = na; e.netB = nb;
-            var okJ = new List<int>(); for (int j = 0; j < nb.Count; j++) if (Allowed(e, j)) okJ.Add(j);
-            if (okJ.Count == 0) okJ.Add(0);
-            int edge = rng.Int(0, 3), ni = na.Count;
-            if (edge == 0) { e.i = 0; e.j = rng.Pick(okJ); }
-            else if (edge == 1) { e.i = ni - 1; e.j = rng.Pick(okJ); }
-            else if (edge == 2) { e.i = rng.Int(0, ni - 1); e.j = okJ[0]; }
-            else { e.i = rng.Int(0, ni - 1); e.j = okJ[^1]; }
+            // 12-08：城区缺了街区，路网也跟着缺 —— 从路网边上（少于四个方向能走）的路口进场
+            var edgeN = new List<(int, int)>(); var anyN = new List<(int, int)>();
+            for (int i = 0; i < na.Count; i++)
+                for (int j = 0; j < nb.Count; j++)
+                {
+                    if (!Allowed(e, j) || !NodeLand(e, i, j)) continue;
+                    anyN.Add((i, j)); int k = 0;
+                    foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) }) if (SegLand(e, i, j, i + di, j + dj)) k++;
+                    if (k < 4) edgeN.Add((i, j));
+                }
+            var pick = edgeN.Count > 0 ? edgeN : anyN.Count > 0 ? anyN : new List<(int, int)> { (0, 0) };
+            (e.i, e.j) = rng.Pick(pick);
             e.ni = e.i; e.nj = e.j; e.prog = 1;
             e.pos = NodePos(e, e.i, e.j, 0.004f);
             e.up = Vector3.up; e.fwd = z.u;
@@ -111,7 +127,7 @@ namespace Monster.Game
             foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
             {
                 int i = e.i + di, j = e.j + dj;
-                if (i < 0 || j < 0 || i >= ni || j >= nj || !Allowed(e, j)) continue;
+                if (i < 0 || j < 0 || i >= ni || j >= nj || !Allowed(e, j) || !SegLand(e, e.i, e.j, i, j)) continue;
                 opts.Add((i, j));
             }
             if (opts.Count == 0) return (e.i, e.j);
@@ -448,7 +464,7 @@ namespace Monster.Game
                 foreach (var z in game.city.zones)
                 {
                     var d = e.pos - z.origin; float a = Vector3.Dot(d, z.u), b2 = Vector3.Dot(d, z.v);
-                    if (a >= -0.03f && a <= z.w + 0.03f && b2 >= -0.03f && b2 <= z.h + 0.03f && z.origin.y >= gy && e.pos.y > z.origin.y - 0.06f) { gy = z.origin.y; onZone = true; }
+                    if (a >= -0.03f && a <= z.w + 0.03f && b2 >= -0.03f && b2 <= z.h + 0.03f && z.origin.y >= gy && e.pos.y > z.origin.y - 0.06f && z.LandNear(e.pos, 0.03f)) { gy = z.origin.y; onZone = true; }
                 }
                 if (e.pos.y > gy || e.vel.y > 0) return;
                 e.air = false; e.pos = new Vector3(e.pos.x, gy, e.pos.z); e.vel = Vector3.zero;

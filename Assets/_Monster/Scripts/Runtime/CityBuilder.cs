@@ -170,7 +170,7 @@ namespace Monster
             var asphalt = H_("#3a3a42"); var line = H_("#f5d76e"); var zebra = H_("#eeeeee");
             for (int gx = 0; gx < cols; gx++) for (int gy = 0; gy < rows; gy++)
             {
-                if (z.IsWater(gy) || !CityLayout.IsRoad(gx, gy)) continue;
+                if (z.IsWater(gy) || !CityLayout.IsRoad(gx, gy) || !z.CellLand(gx, gy)) continue;   // 12-08：缺掉的街区四周不画路
                 int x = gx * px, y = gy * px;   // 贴图 v 从下往上 = 分区 b 从小到大
                 R(x, y, px, px, asphalt);
                 bool hor = gy % CityConst.RoadEvery == 0, ver = gx % CityConst.RoadEvery == 0;
@@ -207,7 +207,7 @@ namespace Monster
                 R(x0 + 2, y0 + 2, x1 - x0 - 4, y1 - y0 - 4, walk);
             }
             // 港口：水面单独一块网格（CityStreets.BuildHarbor，动态河面着色器），这里只画码头地坪
-            if (z.harbor) R(0, z.LandRows * px - 10, cols * px, 10, H_("#a89f92"));
+            if (z.harbor && z.LandRows > 0) R(0, z.LandRows * px - 10, cols * px, 10, H_("#a89f92"));
             var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "ground_" + z.id, anisoLevel = 8, wrapMode = TextureWrapMode.Clamp };
             tex.SetPixels(p); tex.Apply(true);
             return tex;

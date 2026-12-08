@@ -564,6 +564,8 @@ namespace Monster
                 {
                     float a = (gx + 0.5f) * C, b = (gy + 0.5f) * C;
                     if (!LaneOK(z, a, true) || !LaneOK(z, b, false)) continue;
+                    // 12-08：只在四个方向都有路的十字路口放红绿灯（缺掉的街区旁边是丁字路口 / 拐角）
+                    if (!(z.CellLand(gx - 1, gy) && z.CellLand(gx + 1, gy) && z.CellLand(gx, gy - 1) && z.CellLand(gx, gy + 1))) continue;
                     // (角落符号, 悬臂方向)：两根悬臂沿 a 伸（看 v 向车流），两根沿 b 伸（看 u 向车流）
                     // 只在城里的十字路口放红绿灯，而且只放对角两根（11-09 用户：别到处都是红绿灯）；路口轮流换对角
                     var corners = ((gx + gy) / CityConst.RoadEvery) % 2 == 0
@@ -809,7 +811,10 @@ namespace Monster
             float wb = z.WaterB, wid = z.h - wb + 0.12f;          // 河面伸出城区 12cm（再渐隐）
             float a0 = -0.25f, a1 = z.w + 0.25f;                   // 两头各伸出 25cm
             // 12-08 现实入侵：海湾在岩石上，水不伸出岩石外沿（设计尺寸下多 3cm，缩放后约 2cm，落在岩石草地边以内）
-            if (z.rock) { wid = z.h - wb + 0.035f; a0 = -0.035f; a1 = z.w + 0.035f; }   // 港口在地块上：水面伸到地块边（设计尺寸 3.5cm ≈ 真实 2.5cm，地块外沿 3cm），对岸那侧着色器自己淡出
+            if (z.rock) { wid = z.h - wb + 0.035f; a0 = -0.035f; a1 = z.w + 0.035f; }
+            // 12-08 外侧那条河（整片是水）：上游头接着更高一段河就齐着边，否则是一道岸；下游头齐着边（那里是瀑布口，见 CityRock.BuildRiverFall）
+            bool riverStrip = z.rock && z.LandRows <= 0;
+            if (riverStrip) { a0 = RiverAbove(z) ? 0 : 0.012f; a1 = z.w + 0.002f; }   // 港口在地块上：水面伸到地块边（设计尺寸 3.5cm ≈ 真实 2.5cm，地块外沿 3cm），对岸那侧着色器自己淡出
             // 河面
             var mat = new Material(Shader.Find("Monster/CityWater")) { name = "river" };
             mat.SetFloat("_Night", night ? 1 : 0); mat.SetFloat("_Len", a1 - a0); mat.SetFloat("_Wid", wid);
@@ -831,8 +836,8 @@ namespace Monster
             var rr = rv.AddComponent<MeshRenderer>(); rr.sharedMaterial = mat; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             // 码头岸壁：沿岸一道石砌岸沿（顶面浅色、立面深色）+ 系缆桩 + 轮胎护舷
             var quay = PM("#b9b0a2", 0.0016f); var quayDark = PM("#6b625a", 0.0012f);
-            Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
-            Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
+            Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(riverStrip ? z.w : z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
+            Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(riverStrip ? z.w : z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
             // 岸桥（三台）：门架腿（沿岸 ±5cm、垂直岸线 2.4cm）要落在码头作业带上、不压楼；不行就沿岸挪一挪
             var crane = HarborMesh("sts_crane", 2);
             var craneA = new List<float>();
@@ -1078,13 +1083,28 @@ namespace Monster
             for (int gx = 0; gx < z.Cols; gx += CityConst.RoadEvery) { float a = (gx + 0.5f) * C; if (LaneOK(z, a, true)) crossA.Add(a); }
             for (int gy = 0; gy < z.Rows; gy += CityConst.RoadEvery) { float b = (gy + 0.5f) * C; if (LaneOK(z, b, false)) crossB.Add(b); }
             float bMax = z.harbor ? z.WaterB - 0.09f : z.h;
+            if (bMax <= 0.1f) return;   // 整片是水（外侧那条河）
+            // 12-08：城区缺了街区以后，一条路可能断成几段：每段（连续有地的格子）单独一条车道，车到段尾淡出、从段头再进
+            List<(float s0, float s1)> Runs(bool alongA, float c, float len)
+            {
+                var r = new List<(float, float)>(); int n = Mathf.FloorToInt(len / C + 1e-4f), g = Mathf.FloorToInt(c / C); int st = -1;
+                for (int i = 0; i <= n; i++)
+                {
+                    bool ok = i < n && (alongA ? z.CellLand(i, g) : z.CellLand(g, i));
+                    if (ok && st < 0) st = i;
+                    if (!ok && st >= 0) { if ((i - st) * C > 0.25f) r.Add((st * C, i * C)); st = -1; }
+                }
+                return r;
+            }
             // 沿 a 走的路（每条 b = 常数）：+a 方向走 b - LO，-a 方向走 b + LO
             foreach (var b in crossB)
-                foreach (var dir in new[] { 1, -1 })
-                    tr.lanes.Add(MakeLane(z, true, b + (dir > 0 ? -LO : LO), dir, z.w, crossA));
+                foreach (var (r0, r1) in Runs(true, b, z.w))
+                    foreach (var dir in new[] { 1, -1 })
+                        tr.lanes.Add(MakeLane(z, true, b + (dir > 0 ? -LO : LO), dir, z.w, crossA, r0, r1));
             foreach (var a in crossA)
-                foreach (var dir in new[] { 1, -1 })
-                    tr.lanes.Add(MakeLane(z, false, a + (dir > 0 ? LO : -LO), dir, bMax, crossB));
+                foreach (var (r0, r1) in Runs(false, a, bMax))
+                    foreach (var dir in new[] { 1, -1 })
+                        tr.lanes.Add(MakeLane(z, false, a + (dir > 0 ? LO : -LO), dir, bMax, crossB, r0, Mathf.Min(r1, bMax)));
             foreach (var L in tr.lanes)
             {
                 // 每条车道疏密不一样：有的车多、有的冷清、少数几乎空着
@@ -1112,16 +1132,19 @@ namespace Monster
             tr.Step(0);
         }
 
-        Traffic.Lane MakeLane(Zone z, bool alongA, float c, int dir, float len, List<float> crosses)
+        Traffic.Lane MakeLane(Zone z, bool alongA, float c, int dir, float len, List<float> crosses, float r0 = 0, float r1 = -1)
         {
+            if (r1 < 0) r1 = len;
             var L = new Traffic.Lane { alongU = alongA };
             var axis = alongA ? z.u : z.v;
             var start = alongA ? z.Point(dir > 0 ? 0 : len, c) : z.Point(c, dir > 0 ? 0 : len);
             L.p0 = start + Vector3.up * 0.0003f; L.dir = axis * dir;
-            L.s0 = 0.06f; L.s1 = len - 0.06f;
+            // 车道只走 [r0, r1] 这一段（s 从车道起点量；反向车道的起点在 len 那头）
+            L.s0 = (dir > 0 ? r0 : len - r1) + 0.06f; L.s1 = (dir > 0 ? r1 : len - r0) - 0.06f;
             foreach (var x in crosses)
             {
                 float sc = dir > 0 ? x : len - x;
+                if (sc < L.s0 - 0.05f || sc > L.s1 + 0.05f) continue;
                 L.stopList.Add((sc - 0.05f - 0.005f, Traffic.GroupOf(z, alongA ? x : c, alongA ? c : x)));   // 停止线 + 这个路口的相位组
             }
             L.stopList.Sort((p, q) => p.s.CompareTo(q.s));

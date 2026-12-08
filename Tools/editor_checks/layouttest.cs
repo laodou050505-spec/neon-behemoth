@@ -18,6 +18,8 @@ foreach (var c in cases)
         sb.Append("Z|" + z.id + "|" + (z.harbor ? 1 : 0));
         foreach (var ab in new[] { new Vector2(0, 0), new Vector2(z.w, 0), new Vector2(z.w, z.h), new Vector2(0, z.h) }) { var p = z.Point(ab.x, ab.y); sb.Append("|" + p.x.ToString("F3") + "," + p.z.ToString("F3")); }
         sb.Append("\n");
+        // 每格有地的格子（画出轮廓）
+        for (int gx = 0; gx < z.Cols; gx++) for (int gy = 0; gy < z.Rows; gy++) if (z.CellLand(gx, gy)) { var p = z.Point((gx + 0.5f) * z.cell, (gy + 0.5f) * z.cell); sb.Append("C|" + z.id + "|" + p.x.ToString("F3") + "," + p.z.ToString("F3") + "|" + z.cell.ToString("F3") + "|" + (z.IsWater(gy) ? 1 : 0) + "|" + (Monster.CityLayout.IsRoad(gx, gy) ? 1 : 0) + "\n"); }
         float near = 9; foreach (var ab in new[] { new Vector2(0, 0), new Vector2(z.w, 0), new Vector2(z.w, z.h), new Vector2(0, z.h), new Vector2(z.w / 2, z.h) }) { var p = z.Point(ab.x, ab.y); near = Mathf.Min(near, new Vector2(p.x, p.z).magnitude); }
         float far = 0; foreach (var ab in new[] { new Vector2(0, 0), new Vector2(z.w, 0), new Vector2(z.w, z.h), new Vector2(0, z.h) }) { var p = z.Point(ab.x, ab.y); far = Mathf.Max(far, new Vector2(p.x, p.z).magnitude); }
         log.Append(c.name + " k" + kk + " " + z.id + " " + z.w.ToString("F2") + "x" + z.h.ToString("F2") + " 最近" + near.ToString("F2") + " 最远" + far.ToString("F2") + " 高" + z.origin.y.ToString("F2") + (z.harbor ? " 海湾" : "") + " | ");

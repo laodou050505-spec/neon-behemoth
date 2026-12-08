@@ -904,7 +904,7 @@ namespace Monster.Game
                 foreach (var z in city.zones)
                 {
                     var d = h.palm - z.origin; float a = Vector3.Dot(d, z.u), b = Vector3.Dot(d, z.v);
-                    if (a < -0.08f || a > z.w + 0.08f || b < -0.08f || b > z.h + 0.08f || d.y < -0.03f || d.y > 0.07f) continue;
+                    if (a < -0.08f || a > z.w + 0.08f || b < -0.08f || b > z.h + 0.08f || d.y < -0.03f || d.y > 0.07f || !z.LandNear(h.palm, 0.08f)) continue;
                     slams[h.side] = (time, new Vector3(h.palm.x, z.origin.y, h.palm.z), z);
                     break;
                 }
@@ -949,7 +949,7 @@ namespace Monster.Game
             foreach (var z in city.zones)
             {
                 var d = h.palm - z.origin; float a = Vector3.Dot(d, z.u), b = Vector3.Dot(d, z.v);
-                if (a < -0.02f || a > z.w + 0.02f || b < -0.02f || b > z.h + 0.02f || d.y < -0.02f || d.y > 0.06f) continue;
+                if (a < -0.02f || a > z.w + 0.02f || b < -0.02f || b > z.h + 0.02f || d.y < -0.02f || d.y > 0.06f || !z.LandNear(h.palm, 0.02f)) continue;
                 if (CrushProp(h.palm, 0.045f) > 0) { crushCd[h.side] = time + 0.12f; idle = 0; }
                 return;
             }
@@ -1252,6 +1252,7 @@ namespace Monster.Game
             {
                 if (z.kind == ZoneKind.Floor) continue;
                 float tz = SegBox(a, step, z.origin, z.u, z.v, -m, z.w + m, -m, z.h + m, -3, -0.004f);
+                if (tz >= 0 && z.mask != null && !z.LandNear(a + step * tz, m)) continue;   // 12-08：缺掉的街区那里是空的
                 if (tz >= 0 && tz < t) { t = tz; hb = null; hit = true; }
             }
             return hit;
@@ -1302,7 +1303,7 @@ namespace Monster.Game
                 if (t < 0) continue;
                 var d = r.GetPoint(t) - z.origin;
                 float a = Vector3.Dot(d, z.u), bb = Vector3.Dot(d, z.v);
-                if (a >= 0 && a <= z.w && bb >= 0 && bb <= z.h) Consider(t, null, null, z);
+                if (a >= 0 && a <= z.w && bb >= 0 && bb <= z.h && z.LandNear(z.origin + d, 0.01f)) Consider(t, null, null, z);
             }
             return best;
         }
@@ -1332,7 +1333,7 @@ namespace Monster.Game
             var d = p - z.origin;
             if (d.y > 0.002f || d.y < -0.03f) return false;
             float a = Vector3.Dot(d, z.u), b = Vector3.Dot(d, z.v);
-            return a >= 0 && a <= z.w && b >= 0 && b <= z.h;
+            return a >= 0 && a <= z.w && b >= 0 && b <= z.h && z.LandNear(p, 0.01f);
         }
 
         public static float RayBuilding(Building b, Ray r)
