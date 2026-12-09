@@ -571,7 +571,7 @@ namespace Monster.Game
         //   · 瓦砾不透明、写深度（rubMat：同一个 FxPuff，混合方式改属性）；
         //   · 一栋楼碎掉 = 一座“瓦砾堆”（Pile）：中间高、四周低（落定高度按到堆心的距离），底下垫一个低矮土丘（Mound）把缝补上；
         //   · 颜色 = 楼的主色深浅变化 6 成 + 混凝土灰 2.5 成 + 深色窗框 / 玻璃 1.5 成；形状 = 扁石板 + 长梁 + 不规则碎块。
-        class Rub { public Matrix4x4 m; public bool hasM; public Vector3 p, v, s, spin; public Quaternion r; public Zone z; public Color c; public float floor, check; public bool rest, chunk; public Pile pile; }
+        class Rub { public Matrix4x4 m; public bool hasM; public Vector3 p, v, s, spin; public Quaternion r; public Zone z; public Color c; public float floor, check, gone; public bool rest, chunk; public Pile pile; }
         class Pile { public Vector3 c; public float R, H; }
         class Mound { public Vector3 p; public Vector3 s; public Quaternion r; public Color c; public float age, vy, check; public Zone z; }
         readonly List<Rub> rubs = new();
@@ -628,6 +628,9 @@ namespace Monster.Game
             if (char_ > 0) tint = Color.Lerp(tint, new Color(0.14f, 0.12f, 0.12f), char_ * 0.8f);
             var ext = bb.extents;
             float floor0 = FloorAt(z, bb.center, z != null ? z.origin.y : 0);
+            // 12-09：落在城外真实地板上的（主要是在玩家头边被打下来的无人机残骸）原来永久留着，玩家脚边越积越多成一大片“散点”。
+            // 现在城外地板上的瓦砾落定后躺 3～5 秒，再慢慢缩小消失（城里的废墟照旧保留）
+            bool offCity = floor0 < 0.001f;
             if (pile == null)
             {
                 float R = Mathf.Max(ext.x, ext.z) * 0.9f + 0.003f, H = Mathf.Clamp(ext.y * 0.5f, 0.003f, R * 0.6f);
@@ -650,7 +653,7 @@ namespace Monster.Game
                 {
                     p = p, s = sc, r = Random.rotation, chunk = kind >= 0.75f, pile = pile,
                     v = push + out_.normalized * Random.Range(0.02f, 0.09f) + Vector3.up * Random.Range(0.0f, 0.08f),
-                    spin = Random.insideUnitSphere * 7, z = z, c = Color.Lerp(RubColor(tint), new Color(0.14f, 0.12f, 0.12f), char_ * 0.7f), floor = floor0, check = Random.value * 0.3f,
+                    spin = Random.insideUnitSphere * 7, z = z, c = Color.Lerp(RubColor(tint), new Color(0.14f, 0.12f, 0.12f), char_ * 0.7f), floor = floor0, check = Random.value * 0.3f, gone = offCity ? Random.Range(3f, 5f) : 0,
                 });
             }
             if (rubs.Count > RubMax) rubs.RemoveRange(0, rubs.Count - RubMax);
@@ -669,6 +672,12 @@ namespace Monster.Game
             for (int i = 0; i < rubs.Count; i++)
             {
                 var r = rubs[i];
+                if (r.gone > 0 && r.rest)
+                {
+                    r.gone -= dt;
+                    if (r.gone < 1.2f) { r.s *= Mathf.Exp(-dt * 3.5f); r.hasM = false; }
+                    if (r.gone <= 0 || r.s.x < 0.0005f) { rubs.RemoveAt(i); i--; continue; }
+                }
                 if (r.rest)
                 {
                     // 躺在楼顶上的：每 0.3 秒看一下下面还托不托得住
@@ -700,6 +709,7 @@ namespace Monster.Game
                     {
                         // 落定：大致平躺（石板最多歪 18°，碎块随意），底面贴在堆面 / 地面 / 楼顶上
                         r.floor = sup; r.rest = true;
+                        if (sup < 0.001f && r.gone <= 0) r.gone = Random.Range(3f, 5f);   // 落在城外真实地板上的（崩飞出城的碎块、火星、树叶）同样躺一会儿就消失
                         r.r = r.chunk ? Random.rotation : Quaternion.Euler(Random.Range(-18f, 18f), Random.Range(0f, 360f), Random.Range(-18f, 18f));
                         r.p.y = pileY + r.s.y * 0.35f;
                     }

@@ -38,12 +38,10 @@ namespace Monster
         void BuildRocks()
         {
             canyon = CanyonSpan();
-            // 12-08 第六版：所有城区脚下是一整座山。山顶 = 最低那块城区的草地往下 3.5cm；每块城区的岩壁只做到山顶稍下
-            feet.Clear(); footUV.Clear(); mtTop = 1e9f;
-            foreach (var z in city.zones) if (z.rock) mtTop = Mathf.Min(mtTop, z.origin.y + PadY - 0.03f);
+            // 12-09 用户：没地的地方不要地基 —— 不再垫一整块共用底座（城块之间的缝、峡谷口下面都是空的），
+            // 每块城区只在自己草地正下方做一块等厚的地基（BaseT），轮廓完全跟着草地走，下沿接一截渐隐 + 贴墙的薄雾
             foreach (var z in city.zones) if (z.rock) BuildSlab(z);
             if (canyon != null) BuildCanyon(canyon);
-            BuildMountain();
             foreach (var z in city.zones) if (z.rock && z.LandRows <= 0) BuildRiverFall(z);
             foreach (var z in city.zones) if (z.rock) BuildRoadblocks(z);
             foreach (var z in city.zones) if (z.rock) BuildFringe(z);
@@ -592,7 +590,7 @@ namespace Monster
             Vector3 O3(Vector2 n) => (z.u * n.x + z.v * n.y).normalized;
             // 每个点：贴着别的城区（直壁）/ 被更高的城区盖住（不做立面）
             var pinned = new bool[N]; var hidden = new bool[N]; var pinD = new float[N];
-            float Df = z.origin.y + PadY - mtTop + 0.008f;   // 自由边岩壁一直做到山顶下 8mm（插进山里）
+            float Df = BaseT;   // 每块城区一样厚：地基剖面（草皮→挡土墙→管线→地基板）每处都完整
             for (int i = 0; i < N; i++)
             {
                 var w = W3(pts[i]); var o = O3(nrm[i]);
@@ -600,7 +598,7 @@ namespace Monster
                 pinned[i] = nb != null || OtherLand(z, w + o * (CityLayout.CanyonW + 0.012f), 0.004f);
                 hidden[i] = HigherLand(z, w + o * 0.012f);
                 // 贴着更低一层台地的直壁只做到下层草地稍下（原来一律 6cm，在外侧转角戳出下层的崖壁 = 尖角）；贴着峡谷 / 同高的照旧
-                pinD[i] = nb != null && nb.origin.y < z.origin.y - 0.005f ? z.origin.y - nb.origin.y + 0.008f : SlabT;
+                pinD[i] = Df;   // 贴着更低一层台地的那段也做满厚度：下半截埋在下层地基里，转角处不会露出一段斜着往上收的底边
             }
             var cum = new float[N]; for (int i = 1; i < N; i++) cum[i] = cum[i - 1] + (pts[i] - pts[i - 1]).magnitude;
             float perim = cum[N - 1] + (pts[0] - pts[N - 1]).magnitude;
@@ -696,12 +694,49 @@ namespace Monster
                 rockMat.SetTexture("_BaseMap", UrbanTex()); rockMat.SetFloat("_OutlineWidth", 0.0012f);
                 FaceOut(MeshPart(root, "Wall", wv, wu, wt, rockMat, false), o0);
             }
-            // 岩壁底沿（世界 xz）：拼成整座山的山顶轮廓
+            // 地基下沿：同一圈往下再接 SkirtH 的一截，贴图接着地基板往下（底座混凝土），透明度按低频噪声渐到 0（边缘是一团团化开的，不是一根根竖条）
             {
-                var f = new List<Vector2>(N); foreach (var q in Q[Rings]) { var w = W3(q); f.Add(new Vector2(w.x, w.z)); } feet.Add(f);
-                // 贴图坐标也记下来：山体接在这圈底沿下面，从这里接着往下铺，岩块才连得上（不然交界是一道横线）
-                float vOff = (z.origin.y + PadY - mtTop) / 0.24f;
-                for (int i = 0; i < N; i++) footUV.Add((f[i], cum[i] / 0.24f, vOff));
+                var kv = new List<Vector3>(); var ku = new List<Vector2>(); var kt = new List<int>();
+                var mv = new List<Vector3>(); var mu = new List<Vector2>(); var mt = new List<int>();
+                float yB = PadY - Df; float per2 = 0, next = rng.Range(0, 0.04f);
+                for (int i = 0; i < N; i++)
+                {
+                    int j = (i + 1) % N; float len = (pts[j] - pts[i]).magnitude;
+                    if (hidden[i] && hidden[j]) { per2 += len; continue; }
+                    int b0 = kv.Count;
+                    kv.Add(P(Q[Rings][i], yB + 0.0004f)); ku.Add(new Vector2(per2 / 0.24f, 0));
+                    kv.Add(P(Q[Rings][j], yB + 0.0004f)); ku.Add(new Vector2((per2 + len) / 0.24f, 0));
+                    kv.Add(P(Q[Rings][i], yB - SkirtH)); ku.Add(new Vector2(per2 / 0.24f, 1));
+                    kv.Add(P(Q[Rings][j], yB - SkirtH)); ku.Add(new Vector2((per2 + len) / 0.24f, 1));
+                    kt.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
+                    // 贴着下沿一圈软雾片（自由边才放；朝外、往上斜一点，从上往下看也看得到）
+                    if (!pinned[i] && fk[i] > 0.5f && per2 >= next)
+                    {
+                        next = per2 + rng.Range(0.045f, 0.075f);
+                        var o = O3(nrm[i]); var c = P(Q[Rings][i], yB - SkirtH * rng.Range(0.25f, 0.6f)) + o * rng.Range(0.004f, 0.012f);
+                        float w = rng.Range(0.07f, 0.12f), h = w * rng.Range(0.32f, 0.45f);
+                        var fwd = (o * 0.45f + Vector3.up).normalized; var right = Vector3.Cross(Vector3.up, o).normalized; var up = Vector3.Cross(fwd, right).normalized;
+                        int m0 = mv.Count;
+                        mv.Add(c - right * w / 2 - up * h / 2); mv.Add(c + right * w / 2 - up * h / 2); mv.Add(c - right * w / 2 + up * h / 2); mv.Add(c + right * w / 2 + up * h / 2);
+                        mu.Add(new Vector2(0, 0)); mu.Add(new Vector2(1, 0)); mu.Add(new Vector2(0, 1)); mu.Add(new Vector2(1, 1));
+                        mt.AddRange(new[] { m0, m0 + 2, m0 + 1, m0 + 1, m0 + 2, m0 + 3 });
+                    }
+                    per2 += len;
+                }
+                if (kv.Count > 0)
+                {
+                    var skMat = new Material(CityMaterials.FadeShader) { name = "baseskirt" }; skMat.SetTexture("_BaseMap", BaseFadeTex());
+                    var sk = MeshPart(root, "Skirt", kv, ku, kt, skMat, false); sk.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    if (seg0 >= 0) FaceOut(sk, O3(nrm[seg0]));
+                }
+                if (mv.Count > 0)
+                {
+                    var mistMat = new Material(CityMaterials.FadeShader) { name = "basemist" }; mistMat.SetTexture("_BaseMap", MistTex()); mistMat.SetColor("_BaseColor", new Color(0.86f, 0.84f, 1f, 0.42f));
+                    var mr = MeshPart(root, "Mist", mv, mu, mt, mistMat, false); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    var mf = mr.GetComponent<MeshFilter>(); var mm = mf.sharedMesh; var v = mm.vertices; var t = mm.triangles;
+                    for (int k = 0; k < t.Length; k += 3) if (Vector3.Cross(v[t[k + 1]] - v[t[k]], v[t[k + 2]] - v[t[k]]).y < 0) (t[k + 1], t[k + 2]) = (t[k + 2], t[k + 1]);
+                    mm.triangles = t; mm.RecalculateNormals();
+                }
             }
             // （12-08 去掉了自由边外沿的小光点：底座改成城市地基后，它们成了飘在崖外半空的白方块）
         }
@@ -908,27 +943,32 @@ namespace Monster
             MeshPart(root, "River", rv, ru, rt, water, true);
             var rockMat = new Material(CityMaterials.Toon) { name = "rock", enableInstancing = true };
             rockMat.SetTexture("_BaseMap", RockTex()); rockMat.SetFloat("_OutlineWidth", 0.0012f);
-            // 出口下面的岩壁：谷底往下到地块底，再往下渐隐（和地块立面同一套贴图）
+            // 出口下面那一截：谷底往下到地基底（和两边地基同一张剖面贴图、同一个深度），再接渐隐下沿
+            float yb = topY - BaseT;
             {
-                float yb = mtTop - 0.008f;
-                var ov = new List<Vector3> { new(xa - 0.004f, floorY, zNear), new(xb + 0.004f, floorY, zNear), new(xa - 0.004f, yb, zNear + 0.004f), new(xb + 0.004f, yb, zNear + 0.004f) };
-                float ov1 = 0.3f + (floorY - yb) / 0.24f; var ou = new List<Vector2> { new(0, 0.3f), new(W / 0.24f, 0.3f), new(0, ov1), new(W / 0.24f, ov1) };
-                var wall = MeshPart(root, "OutletWall", ov, ou, new List<int> { 0, 1, 2, 1, 3, 2 }, rockMat, false);
-                FaceOutFrom(wall, new Vector3((xa + xb) * 0.5f, floorY, zNear + 0.2f));
+                var baseMat = new Material(CityMaterials.Toon) { name = "outletwall" }; baseMat.SetTexture("_BaseMap", UrbanTex()); baseMat.SetFloat("_OutlineWidth", 0.0012f);
+                float x0 = xa - 0.006f, x1 = xb + 0.006f;
+                var ov = new List<Vector3> { new(x0, floorY, zNear), new(x1, floorY, zNear), new(x0, yb, zNear), new(x1, yb, zNear) };
+                var ou = new List<Vector2> { new(x0 / 0.24f, (topY - floorY) / 0.24f), new(x1 / 0.24f, (topY - floorY) / 0.24f), new(x0 / 0.24f, BaseT / 0.24f), new(x1 / 0.24f, BaseT / 0.24f) };
+                FaceOutFrom(MeshPart(root, "OutletWall", ov, ou, new List<int> { 0, 1, 2, 1, 3, 2 }, baseMat, false), new Vector3((xa + xb) * 0.5f, floorY, zNear + 0.2f));
+                var skMat = new Material(CityMaterials.FadeShader) { name = "outletskirt" }; skMat.SetTexture("_BaseMap", BaseFadeTex());
+                var kv = new List<Vector3> { new(x0, yb + 0.0004f, zNear), new(x1, yb + 0.0004f, zNear), new(x0, yb - SkirtH, zNear), new(x1, yb - SkirtH, zNear) };
+                var ku = new List<Vector2> { new(x0 / 0.24f, 0), new(x1 / 0.24f, 0), new(x0 / 0.24f, 1), new(x1 / 0.24f, 1) };
+                var sk = MeshPart(root, "OutletSkirt", kv, ku, new List<int> { 0, 1, 2, 1, 3, 2 }, skMat, false); sk.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                FaceOutFrom(sk, new Vector3((xa + xb) * 0.5f, yb, zNear + 0.2f));
             }
-            // 谷底两边的石块（岩壁脚下）
+            // 谷底两边岸脚的石块：每块都坐在谷底上（网格原点在石块中心，中心放在谷底面上 = 下半截埋进谷底），一律在峡谷里面、不伸出出口
             var parts = new List<CombineInstance>();
-            void Chunk(Vector3 p, float sz) => parts.Add(new CombineInstance { mesh = RockChunk(rng.Int(0, 3)), transform = Matrix4x4.TRS(p, Quaternion.Euler(rng.Range(-20, 20), rng.Range(0, 360), rng.Range(-20, 20)), new Vector3(sz * rng.Range(0.85f, 1.25f), sz * rng.Range(0.6f, 0.95f), sz * rng.Range(0.85f, 1.25f))) });
+            void Chunk(Vector3 p, float sz) => parts.Add(new CombineInstance { mesh = RockChunk(rng.Int(0, 3)), transform = Matrix4x4.TRS(p, Quaternion.Euler(rng.Range(-12, 12), rng.Range(0, 360), rng.Range(-12, 12)), new Vector3(sz * rng.Range(0.85f, 1.2f), sz * rng.Range(0.6f, 0.9f), sz * rng.Range(0.85f, 1.2f))) });
             foreach (var (x, dir) in new[] { (xa, 1f), (xb, -1f) })
-                for (float zz = zFar - 0.01f; zz > zNear + 0.01f; zz -= rng.Range(0.012f, 0.02f))
-                    Chunk(new Vector3(x + dir * rng.Range(0.004f, 0.012f), floorY + 0.002f, zz), rng.Range(0.012f, 0.02f));
-            // 瀑布：峡谷近头的出口，河水冲出来往下落（一片往外弯的水帘，往下渐隐），落到地块下沿以下，下面一团雾
-            const float Fall = 0.11f;
-            Waterfall(root, new Vector3(xa + 0.008f, floorY + 0.004f, zNear - 0.006f), new Vector3(xb - 0.008f, floorY + 0.004f, zNear - 0.006f), Vector3.back, Fall, true, rng);
-            // 瀑布两侧：两堆大石头，从谷底一直往下垒到地块下沿（瀑布是从石头中间冲出来的）
-            foreach (var (x, dir) in new[] { (xa, 1f), (xb, -1f) })
-                for (int k = 0; k < 3; k++)
-                    Chunk(new Vector3(x + dir * rng.Range(-0.002f, 0.008f), floorY + 0.002f - k * 0.004f, zNear + 0.012f - k * 0.012f), rng.Range(0.02f, 0.03f));
+            {
+                for (float zz = zFar - 0.01f; zz > zNear + 0.03f; zz -= rng.Range(0.012f, 0.02f))
+                    Chunk(new Vector3(x + dir * rng.Range(0.003f, 0.009f), floorY + 0.0005f, zz), rng.Range(0.012f, 0.018f));
+                // 崖口两边各两块大一点的，把水挤成一股从中间冲出去（石块整体在出口线以内）
+                for (int k = 0; k < 2; k++) { float sz = rng.Range(0.016f, 0.021f); Chunk(new Vector3(x + dir * rng.Range(0.004f, 0.007f), floorY + 0.0005f, zNear + sz * 1.0f + 0.004f + k * 0.013f), sz); }
+            }
+            // 瀑布：河面直接翻过崖口往下落（和河是一张连起来的面），落过地基下沿后渐隐进脚下的雾里
+            Waterfall(root, new Vector3(xa + 0.006f, floorY + 0.0045f, zNear), new Vector3(xb - 0.006f, floorY + 0.0045f, zNear), Vector3.back, 0.022f, yb - SkirtH * 0.9f, rng);
             if (parts.Count > 0)
             {
                 var m = new Mesh { name = "canyonRocks", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; m.CombineMeshes(parts.ToArray(), true, true); m.RecalculateBounds();
@@ -944,36 +984,67 @@ namespace Monster
             }
         }
 
-        // 瀑布：lipA → lipB 是水面上的出水口，水帘朝 outDir 往外弯着落 fall 米、往下渐隐；mist = 脚下一团雾
-        void Waterfall(Transform root, Vector3 lipA, Vector3 lipB, Vector3 outDir, float fall, bool mist, Rng rng)
+        // 瀑布：lipA → lipB 是崖口处的水面线。一张连续的面：先在河面上往上游铺 upstream 长（几乎透明、河水颜色，盖在河面上接得上），
+        // 到崖口圆圆地翻下去（越落越往外抛：水平外抛量 ∝ √落差），颜色从河水的蓝渐到白、越来越实，落到 yEnd 前一段渐隐；脚下几团雾
+        void Waterfall(Transform root, Vector3 lipA, Vector3 lipB, Vector3 outDir, float upstream, float yEnd, Rng rng)
         {
-            var wv = new List<Vector3>(); var wu = new List<Vector2>(); var wt = new List<int>();
-            const int ws = 8, wr = 8; outDir.y = 0; outDir.Normalize();
-            float bulge = Mathf.Lerp(0.004f, 0.014f, Mathf.InverseLerp(0.02f, 0.11f, fall));
-            for (int r = 0; r <= wr; r++)
+            outDir.y = 0; outDir.Normalize();
+            float drop = lipA.y - yEnd; if (drop < 0.005f) return;
+            // 剖面：(往外的距离, 往下的距离)
+            var prof = new List<Vector2>();
+            for (int k = 0; k <= 5; k++) prof.Add(new Vector2(-upstream * (1 - k / 5f), 0));
+            for (int k = 1; k <= 3; k++) { float t = k / 3f; prof.Add(new Vector2(0.0022f * t, 0.0016f * t * t)); }   // 崖口：先往外推一点再弯下去
+            var lip0 = prof[prof.Count - 1];
+            for (int k = 1; k <= 18; k++)
             {
-                float t = r / (float)wr;
+                float t = k / 18f, d = (drop - lip0.y) * t;
+                prof.Add(new Vector2(lip0.x + 0.011f * Mathf.Sqrt(d / Mathf.Max(0.001f, drop)) + 0.003f * t, lip0.y + d));
+            }
+            var cumL = new float[prof.Count]; for (int k = 1; k < prof.Count; k++) cumL[k] = cumL[k - 1] + (prof[k] - prof[k - 1]).magnitude;
+            Color river = night ? new Color(0.10f, 0.18f, 0.32f) : new Color(0.30f, 0.55f, 0.80f);
+            Color white = night ? new Color(0.62f, 0.76f, 0.88f) : new Color(0.86f, 0.96f, 1f);
+            float fadeFrom = drop - (drop - lip0.y) * 0.35f;   // 最后 35% 的落差慢慢淡出（落过地基下沿，进雾里）
+            const int ws = 10; float W = (lipB - lipA).magnitude;
+            var wv = new List<Vector3>(); var wu = new List<Vector2>(); var wc = new List<Color>(); var wt = new List<int>();
+            for (int r = 0; r < prof.Count; r++)
+            {
+                var pr = prof[r];
+                Color col; float al;
+                if (pr.x < 0) { float t = 1 + pr.x / upstream; col = Color.Lerp(river, Color.Lerp(river, white, 0.35f), t * t); al = 0.75f * t * t; }   // 河面上：从透明渐到半实
+                else { float t = Mathf.Clamp01(pr.y / Mathf.Max(0.001f, (drop - lip0.y) * 0.25f)); col = Color.Lerp(Color.Lerp(river, white, 0.35f), white, t); al = Mathf.Lerp(0.75f, 0.92f, t); }
+                if (pr.y > fadeFrom) al *= 1 - Mathf.SmoothStep(0, 1, (pr.y - fadeFrom) / (drop - fadeFrom));
                 for (int i = 0; i <= ws; i++)
                 {
                     float f = i / (float)ws;
-                    var p = Vector3.Lerp(lipA, lipB, f) + Vector3.down * (fall * t) + outDir * (SlabIn * 0.2f * t * (fall / 0.11f) + bulge * Mathf.Sqrt(t));
-                    wv.Add(p); wu.Add(new Vector2(f * 1.5f * (lipB - lipA).magnitude / 0.06f, t));
-                    if (r < wr && i < ws) { int k = r * (ws + 1) + i; wt.AddRange(new[] { k, k + 1, k + ws + 1, k + 1, k + ws + 2, k + ws + 1 }); }
+                    float side = Mathf.SmoothStep(0, 1, Mathf.Min(f, 1 - f) / 0.12f);   // 两边边缘软一点
+                    var p = Vector3.Lerp(lipA, lipB, f) + outDir * pr.x + Vector3.down * pr.y;
+                    wv.Add(p); wu.Add(new Vector2(f * W / 0.03f, cumL[r] / 0.03f));
+                    var c = col; c.a = al * Mathf.Lerp(0.55f, 1, side); wc.Add(c);
+                    if (r < prof.Count - 1 && i < ws) { int k0 = r * (ws + 1) + i; wt.AddRange(new[] { k0, k0 + 1, k0 + ws + 1, k0 + 1, k0 + ws + 2, k0 + ws + 1 }); }
                 }
             }
-            var fallMat = new Material(CityMaterials.FadeShader) { name = "waterfall" }; fallMat.SetTexture("_BaseMap", StreakTex()); fallMat.SetColor("_BaseColor", new Color(0.82f, 0.97f, 1f, 1f));
-            var wf = MeshPart(root, "Waterfall", wv, wu, wt, fallMat, false);
-            wf.gameObject.AddComponent<UvScroll>().speed = new Vector2(0.08f, 0);
-            if (!mist) return;
-            var puffMat = new Material(CityMaterials.FadeShader) { name = "fallmist" }; puffMat.SetTexture("_BaseMap", PuffTex()); puffMat.SetColor("_BaseColor", new Color(0.88f, 0.92f, 1f, 0.6f));
-            var bottom = (lipA + lipB) * 0.5f + Vector3.down * (fall - 0.01f) + outDir * 0.024f;
-            for (int k = 0; k < 5; k++)
+            var fallMat = new Material(Shader.Find("Monster/CityFall")) { name = "waterfall" }; fallMat.SetTexture("_BaseMap", FallStreakTex()); fallMat.SetFloat("_Speed", 0.9f);
+            var wf = MeshPart(root, "Waterfall", wv, wu, wt, fallMat, false); wf.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            wf.GetComponent<MeshFilter>().sharedMesh.SetColors(wc);
+            // 脚下的雾：几团贴着水帘下沿、往外斜的软雾片
+            var mv = new List<Vector3>(); var mu = new List<Vector2>(); var mt = new List<int>();
+            var foot = (lipA + lipB) * 0.5f + Vector3.down * (drop * 0.88f) + outDir * 0.014f;
+            var right = Vector3.Cross(Vector3.up, outDir).normalized;
+            for (int k = 0; k < 4; k++)
             {
-                var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Object.Destroy(q.GetComponent<Collider>()); q.name = "Mist"; q.transform.SetParent(root, false);
-                q.transform.position = bottom + new Vector3(rng.Range(-0.025f, 0.025f), k * 0.014f, rng.Range(-0.02f, 0.02f));
-                q.transform.rotation = Quaternion.Euler(0, k * 36f, 0); q.transform.localScale = Vector3.one * rng.Range(0.08f, 0.13f);
-                var qr = q.GetComponent<MeshRenderer>(); qr.sharedMaterial = puffMat; qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var c = foot + right * rng.Range(-W * 0.5f, W * 0.5f) + outDir * rng.Range(0, 0.012f) + Vector3.up * rng.Range(-0.006f, 0.008f);
+                float w = rng.Range(0.05f, 0.08f), h = w * rng.Range(0.45f, 0.6f);
+                var fwd = (outDir * 0.5f + Vector3.up).normalized; var up = Vector3.Cross(fwd, right).normalized;
+                int m0 = mv.Count;
+                mv.Add(c - right * w / 2 - up * h / 2); mv.Add(c + right * w / 2 - up * h / 2); mv.Add(c - right * w / 2 + up * h / 2); mv.Add(c + right * w / 2 + up * h / 2);
+                mu.Add(new Vector2(0, 0)); mu.Add(new Vector2(1, 0)); mu.Add(new Vector2(0, 1)); mu.Add(new Vector2(1, 1));
+                mt.AddRange(new[] { m0, m0 + 2, m0 + 1, m0 + 1, m0 + 2, m0 + 3 });
             }
+            var puffMat = new Material(CityMaterials.FadeShader) { name = "fallmist" }; puffMat.SetTexture("_BaseMap", PuffTex()); puffMat.SetColor("_BaseColor", new Color(0.88f, 0.92f, 1f, 0.55f));
+            var mr = MeshPart(root, "Mist", mv, mu, mt, puffMat, false); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var mm = mr.GetComponent<MeshFilter>().sharedMesh; var vv = mm.vertices; var tt = mm.triangles;
+            for (int k = 0; k < tt.Length; k += 3) if (Vector3.Dot(Vector3.Cross(vv[tt[k + 1]] - vv[tt[k]], vv[tt[k + 2]] - vv[tt[k]]), outDir + Vector3.up) < 0) (tt[k + 1], tt[k + 2]) = (tt[k + 2], tt[k + 1]);
+            mm.triangles = tt; mm.RecalculateNormals();
         }
 
         // 外侧那条河的下游头：前面接着更低一段河 → 一道小跌水；什么都没有 → 从地块边上泻下去（和峡谷瀑布一样，下面有雾）
@@ -983,8 +1054,9 @@ namespace Monster
             var below = RiverBelow(z);
             var root = new GameObject("RiverFall_" + z.id).transform; root.SetParent(this.root, false);
             var rng = new Rng((uint)(Mathf.Abs(z.id.GetHashCode()) % 9999) + 3u);
-            float fall = below != null ? z.origin.y - below.origin.y + 0.001f : 0.11f;
-            Waterfall(root, z.Point(z.w, 0.006f, wl), z.Point(z.w, bw - 0.008f, wl), z.u, fall, below == null, rng);
+            var la = z.Point(z.w, 0.006f, wl); var lb = z.Point(z.w, bw - 0.008f, wl);
+            float yEnd = below != null ? below.origin.y + wl - 0.001f : z.origin.y + PadY - BaseT - SkirtH * 0.9f;
+            Waterfall(root, la, lb, z.u, 0.02f, yEnd, rng);
         }
 
         // 斜拉桥：桥面 + 护栏 + 车道线 + 峡谷正中一座门形桥塔 + 每侧 4 对斜拉索 + 塔顶航空灯。a / b 是桥两头（马路中线上），桥面高 = 地面
@@ -1108,212 +1180,11 @@ namespace Monster
             return null;
         }
 
-        // 12-08 用户：城市底座像山石、底部是雾（别像沙盘）；之前否过“往下收窄的浮岛” —— 所以是一座从云海里升起来的山：往下越来越宽，山脚没进雾里
-        const float MtH = 0.022f, MtSkirt = 0.03f;   // 整体地基：最低城区挡土墙下面再 2.2cm，然后 3cm 渐隐
-        /// <summary>玩家站的位置（世界 xz）：山脚往外放宽时离玩家至少留 36cm，别伸到身上。NaN = 不限</summary>
+        /// <summary>玩家站的位置（世界 xz）。NaN = 不限</summary>
         public static Vector2 Player = new(float.NaN, float.NaN);
-        float mtTop;
-        readonly List<List<Vector2>> feet = new();
-        readonly List<(Vector2 p, float u, float v)> footUV = new();   // 每圈城区岩壁底沿各点：世界 xz、岩壁贴图 u、山顶处的 v
+        const float BaseT = 0.072f;   // 地基厚（草地往下）：贴图正好到地基板中间
         static Texture2D mtTex, mistTex;
 
-        void BuildMountain()
-        {
-            if (feet.Count == 0) return;
-            float x0 = 1e9f, z0 = 1e9f, x1 = -1e9f, z1 = -1e9f;
-            foreach (var f in feet) foreach (var p in f) { x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); z0 = Mathf.Min(z0, p.y); z1 = Mathf.Max(z1, p.y); }
-            const float R = 0.006f, E = 0.36f;
-            x0 -= E; z0 -= E; x1 += E; z1 += E;
-            int nx = Mathf.CeilToInt((x1 - x0) / R) + 1, ny = Mathf.CeilToInt((z1 - z0) / R) + 1;
-            var ins = new bool[nx * ny]; var xs = new List<float>();
-            foreach (var f in feet)
-            {
-                int n = f.Count;
-                for (int j = 0; j < ny; j++)
-                {
-                    float zz = z0 + j * R; xs.Clear();
-                    for (int a = 0, b = n - 1; a < n; b = a++)
-                    {
-                        var A = f[b]; var B = f[a];
-                        if ((A.y > zz) != (B.y > zz)) xs.Add(A.x + (zz - A.y) / (B.y - A.y) * (B.x - A.x));
-                    }
-                    xs.Sort();
-                    for (int k = 0; k + 1 < xs.Count; k += 2)
-                    {
-                        int i0 = Mathf.Max(0, Mathf.CeilToInt((xs[k] - x0) / R)), i1 = Mathf.Min(nx - 1, Mathf.FloorToInt((xs[k + 1] - x0) / R));
-                        for (int i = i0; i <= i1; i++) ins[j * nx + i] = true;
-                    }
-                }
-            }
-            var outs = new bool[nx * ny]; for (int k = 0; k < ins.Length; k++) outs[k] = !ins[k];
-            var dO = EDT(ins, nx, ny); var dI = EDT(outs, nx, ny);
-            var dil = new bool[nx * ny]; var nd = new bool[nx * ny];
-            for (int k = 0; k < ins.Length; k++) { dil[k] = (dO[k] - dI[k]) * R <= Close; nd[k] = !dil[k]; }
-            var eO = EDT(dil, nx, ny); var eI = EDT(nd, nx, ny);
-            var g = new float[nx * ny];
-            for (int k = 0; k < g.Length; k++) g[k] = (eO[k] - eI[k]) * R + Close + 0.002f;   // 山顶轮廓收进城区岩壁底沿 2mm（原来往外 6mm，露出一圈亮边 = 横线）
-            Blur(g, nx, ny, 2); Blur(g, nx, ny, 2);
-            var loop = Contour(g, nx, ny); if (loop.Count < 8) return;
-            var pts = new List<Vector2>(loop.Count); foreach (var q in loop) pts.Add(new Vector2(x0 + q.x * R, z0 + q.y * R));
-            pts = Resample(pts, 0.012f);
-            for (int it = 0; it < 2; it++) { var sm = new List<Vector2>(pts); int n0 = pts.Count; for (int i = 0; i < n0; i++) pts[i] = sm[i] * 0.5f + (sm[(i + n0 - 1) % n0] + sm[(i + 1) % n0]) * 0.25f; }
-            if (Area(pts) < 0) pts.Reverse();
-            int N = pts.Count;
-            var cum = new float[N]; for (int i = 1; i < N; i++) cum[i] = cum[i - 1] + (pts[i] - pts[i - 1]).magnitude;
-            var nrm = new Vector2[N];
-            for (int i = 0; i < N; i++) { var t = (pts[(i + 2) % N] - pts[(i + N - 2) % N]).normalized; nrm[i] = new Vector2(t.y, -t.x); }
-
-            float Gs(Vector2 q)
-            {
-                float fx = Mathf.Clamp((q.x - x0) / R, 0, nx - 1.001f), fy = Mathf.Clamp((q.y - z0) / R, 0, ny - 1.001f);
-                int i0 = (int)fx, j0 = (int)fy; float tx = fx - i0, ty = fy - j0;
-                return Mathf.Lerp(Mathf.Lerp(g[j0 * nx + i0], g[j0 * nx + i0 + 1], tx), Mathf.Lerp(g[(j0 + 1) * nx + i0], g[(j0 + 1) * nx + i0 + 1], tx), ty);
-            }
-            Vector2 March(Vector2 q, float d)
-            {
-                float went = 0;
-                for (int k = 0; k < 400 && went < d - 1e-5f; k++)
-                {
-                    var gr = new Vector2(Gs(q + new Vector2(R, 0)) - Gs(q - new Vector2(R, 0)), Gs(q + new Vector2(0, R)) - Gs(q - new Vector2(0, R))) / (2 * R);
-                    if (gr.sqrMagnitude < 0.01f) break;
-                    float st = Mathf.Min(0.002f, d - went); q += gr.normalized * st; went += st;   // 往外（距离场增大的方向）
-                }
-                return q;
-            }
-            // 离玩家近的地方山脚不往外放（每点最多放宽到离玩家 36cm；沿周长平滑，别一格一格跳）
-            var cap = new float[N];
-            for (int i = 0; i < N; i++) cap[i] = float.IsNaN(Player.x) ? 9 : Mathf.Max(0, (pts[i] - Player).magnitude - 0.36f);
-            var capS = new float[N];
-            for (int i = 0; i < N; i++) { float m = cap[i]; for (int k = -12; k <= 12; k++) m = Mathf.Min(m, cap[(i + k + N) % N] + Mathf.Abs(k) * 0.012f * 0.7f); capS[i] = m; }
-            // 剖面：往下的深度比例 PT / 往外放的比例 PO —— 陡崖、岩台、陡崖、岩台、陡崖、缓坡没进雾里
-            float[] PT = { 0, 0.16f, 0.22f, 0.42f, 0.50f, 0.70f, 0.78f, 1f };
-            float[] PO = { 0, 0.04f, 0.24f, 0.30f, 0.52f, 0.58f, 0.82f, 1f };
-            int K = PT.Length;
-            var rng = new Rng(9137); float ox = rng.Range(0, 100);
-            var Qp = new Vector2[K][]; var Y = new float[K][]; var dd = new float[K][];
-            var sc = new float[N]; var hs = new float[N];
-            for (int i = 0; i < N; i++)
-            {
-                sc[i] = 0.55f + 0.9f * Mathf.PerlinNoise(ox + cum[i] * 4.2f, 0.37f) + 0.35f * (Mathf.PerlinNoise(ox + cum[i] * 15f, 1.7f) - 0.5f);   // 大起伏 + 一道道山脊
-                hs[i] = 0.85f + 0.3f * Mathf.PerlinNoise(ox + cum[i] * 2.5f, 5.1f);
-            }
-            for (int r = 0; r < K; r++)
-            {
-                Qp[r] = new Vector2[N]; Y[r] = new float[N]; dd[r] = new float[N];
-                for (int i = 0; i < N; i++)
-                {
-                    float jit = r > 0 && r < K - 1 ? (Mathf.PerlinNoise(ox + cum[i] * 7f, r * 3.3f) - 0.5f) : 0;
-                    float d = 0;   // 薄地基：竖直往下，不再往外放成山
-                    if (r > 0) d = Mathf.Max(d, dd[r - 1][i]);
-                    dd[r][i] = d;
-                    Qp[r][i] = r == 0 ? pts[i] : March(pts[i], d);
-                    Y[r][i] = mtTop - MtH * hs[i] * Mathf.Clamp01(PT[r] + jit * 0.04f);
-                }
-                for (int pass = 0; pass < 6; pass++)
-                {
-                    bool any = false;
-                    for (int i = 0; i < N; i++)
-                    {
-                        int j = (i + 1) % N;
-                        if (Vector2.Dot(Qp[r][j] - Qp[r][i], pts[j] - pts[i]) > 1e-7f) continue;
-                        var mid = (Qp[r][i] + Qp[r][j]) * 0.5f; Qp[r][i] = mid; Qp[r][j] = mid; any = true;
-                    }
-                    if (!any) break;
-                }
-            }
-            var root = new GameObject("Mountain").transform; root.SetParent(this.root, false);
-            float perim = cum[N - 1] + (pts[0] - pts[N - 1]).magnitude;
-            // 山体贴图坐标：每点取最近的城区岩壁底沿那一点的 u / v，往下接着铺（岩块在交界处连得上）；v 的起点沿周长平滑，台阶交界处不突变
-            var mu0 = new float[N]; var mv0 = new float[N];
-            for (int i = 0; i < N; i++)
-            {
-                float bd = 1e9f; mu0[i] = cum[i] / 0.24f;
-                foreach (var (fp, fu, fv) in footUV) { float d = (fp - pts[i]).sqrMagnitude; if (d < bd) { bd = d; mu0[i] = fu; mv0[i] = fv; } }
-            }
-            { var sm = new float[N]; for (int i = 0; i < N; i++) { float a = 0; for (int k = -8; k <= 8; k++) a += mv0[(i + k + N) % N]; sm[i] = a / 17; } mv0 = sm; }
-            // 山体（各圈之间的带子）
-            var rv = new List<Vector3>(); var ru = new List<Vector2>(); var rt = new List<int>();
-            for (int i = 0; i < N; i++)
-            {
-                int j = (i + 1) % N; float ua = mu0[i], ub = mu0[j];
-                float step = ((j == 0 ? perim : cum[j]) - cum[i]) / 0.24f;
-                if (Mathf.Abs(ub - ua) > step * 3 + 0.02f) ub = ua + step * Mathf.Sign(ub - ua == 0 ? 1 : ub - ua);   // 换到另一块城区 / 绕回起点：这一段按长度续上，不把整张贴图挤进一格
-                for (int r = 0; r < K - 1; r++)
-                {
-                    int b0 = rv.Count;
-                    foreach (var (q, y, u, vo) in new[] { (Qp[r][i], Y[r][i], ua, mv0[i]), (Qp[r][j], Y[r][j], ub, mv0[j]), (Qp[r + 1][i], Y[r + 1][i], ua, mv0[i]), (Qp[r + 1][j], Y[r + 1][j], ub, mv0[j]) })
-                    { rv.Add(new Vector3(q.x, y, q.y)); ru.Add(new Vector2(u, vo + (mtTop - y) / 0.24f)); }
-                    rt.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
-                }
-            }
-            var mtMat = new Material(CityMaterials.Toon) { name = "mountain", enableInstancing = true };
-            mtMat.SetTexture("_BaseMap", UrbanTex()); mtMat.SetFloat("_OutlineWidth", 0.0012f);
-            var rockR = MeshPart(root, "Rock", rv, ru, rt, mtMat, false); FaceOutAt(rockR, 0, new Vector3(nrm[0].x, 0, nrm[0].y));
-            rockR.receiveShadows = false; rockR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // 城块草地边投在山崖上的阴影边像一道道半透明的带子
-            // 山顶盖（只在城区岩壁之间的缝、峡谷底下露出来）
-            {
-                var cv = new List<Vector3>(); var cu = new List<Vector2>();
-                foreach (var q in pts) { cv.Add(new Vector3(q.x, mtTop - 0.003f, q.y)); cu.Add(new Vector2(q.x / 0.24f, q.y / 0.24f)); }
-                MeshPart(root, "Cap", cv, cu, EarClip(pts), mtMat, true);
-            }
-            // 山底封口（蹲低从下面看也不是空的）：最外圈 → 山顶轮廓的一圈 + 中间
-            {
-                var bv = new List<Vector3>(); var bu = new List<Vector2>(); var bt = new List<int>();
-                for (int i = 0; i < N; i++) { var q = Qp[K - 1][i]; bv.Add(new Vector3(q.x, Y[K - 1][i], q.y)); bu.Add(new Vector2(q.x / 0.24f, q.y / 0.24f)); }
-                for (int i = 0; i < N; i++) { var q = pts[i]; bv.Add(new Vector3(q.x, Y[K - 1][i], q.y)); bu.Add(new Vector2(q.x / 0.24f, q.y / 0.24f)); }
-                for (int i = 0; i < N; i++) { int j = (i + 1) % N; bt.AddRange(new[] { i, j, N + i, j, N + j, N + i }); }
-                foreach (var t in EarClip(pts)) bt.Add(N + t);
-                for (int k = 0; k < bt.Count; k += 3)
-                    if (Vector3.Cross(bv[bt[k + 1]] - bv[bt[k]], bv[bt[k + 2]] - bv[bt[k]]).y > 0) (bt[k + 1], bt[k + 2]) = (bt[k + 2], bt[k + 1]);
-                var br = MeshPart(root, "Bottom", bv, bu, bt, mtMat, false); br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            // 渐隐下沿：地基桩那一层接着往下 3cm，透明度渐到 0（不再是实心山）
-            {
-                var sv = new List<Vector3>(); var su = new List<Vector2>(); var st = new List<int>();
-                for (int i = 0; i < N; i++)
-                {
-                    int j = (i + 1) % N; float ua = mu0[i], ub = mu0[j];
-                    float step = ((j == 0 ? perim : cum[j]) - cum[i]) / 0.24f;
-                    if (Mathf.Abs(ub - ua) > step * 3 + 0.02f) ub = ua + step * Mathf.Sign(ub - ua == 0 ? 1 : ub - ua);
-                    int b0 = sv.Count; var qa = Qp[K - 1][i]; var qb = Qp[K - 1][j];
-                    sv.Add(new Vector3(qa.x, Y[K - 1][i] + 0.0005f, qa.y)); su.Add(new Vector2(ua, 0));
-                    sv.Add(new Vector3(qb.x, Y[K - 1][j] + 0.0005f, qb.y)); su.Add(new Vector2(ub, 0));
-                    sv.Add(new Vector3(qa.x, Y[K - 1][i] - MtSkirt, qa.y)); su.Add(new Vector2(ua, 1));
-                    sv.Add(new Vector3(qb.x, Y[K - 1][j] - MtSkirt, qb.y)); su.Add(new Vector2(ub, 1));
-                    st.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
-                }
-                var skMat = new Material(CityMaterials.FadeShader) { name = "baseskirt" }; skMat.SetTexture("_BaseMap", UrbanSkirtTex());
-                var sk = MeshPart(root, "Skirt", sv, su, st, skMat, false); FaceOutAt(sk, 0, new Vector3(nrm[0].x, 0, nrm[0].y));
-            }
-            // 山脚的云雾：两层软雾片（朝外、往上斜，从上往下看也看得到）—— 一层贴着山脚，一层更低更大，连成云海
-            var mv = new List<Vector3>(); var mu = new List<Vector2>(); var mt = new List<int>();
-            void Puff(Vector3 c, Vector3 o, float w, float h, float tilt)
-            {
-                var fwd = (o * tilt + Vector3.up).normalized;
-                var right = Vector3.Cross(Vector3.up, o).normalized; var up = Vector3.Cross(fwd, right).normalized;
-                int b0 = mv.Count;
-                mv.Add(c - right * w / 2 - up * h / 2); mv.Add(c + right * w / 2 - up * h / 2); mv.Add(c - right * w / 2 + up * h / 2); mv.Add(c + right * w / 2 + up * h / 2);
-                mu.Add(new Vector2(0, 0)); mu.Add(new Vector2(1, 0)); mu.Add(new Vector2(0, 1)); mu.Add(new Vector2(1, 1));
-                mt.AddRange(new[] { b0, b0 + 2, b0 + 1, b0 + 1, b0 + 2, b0 + 3 });
-            }
-            for (float s0 = rng.Range(0, 0.05f); s0 < perim; s0 += rng.Range(0.05f, 0.09f))
-            {
-                int i = 0; while (i < N - 1 && cum[i + 1] < s0) i++;
-                var o = new Vector3(nrm[i].x, 0, nrm[i].y); var q = Qp[K - 1][i];
-                var c = new Vector3(q.x, Y[K - 1][i] - MtSkirt * rng.Range(0.3f, 0.9f), q.y) + o * Mathf.Min(capS[i], rng.Range(0.005f, 0.03f));
-                float w = rng.Range(0.10f, 0.18f); Puff(c, o, w, w * rng.Range(0.35f, 0.5f), 0.45f);
-            }
-            var mistMat = new Material(CityMaterials.FadeShader) { name = "mountainmist" }; mistMat.SetTexture("_BaseMap", MistTex()); mistMat.SetColor("_BaseColor", new Color(0.86f, 0.84f, 1f, 0.5f));
-            var mr = MeshPart(root, "Mist", mv, mu, mt, mistMat, false);
-            // 雾片要朝上外侧：逐片检查
-            {
-                var mf = mr.GetComponent<MeshFilter>(); var mm = mf.sharedMesh; var v = mm.vertices; var t = mm.triangles;
-                for (int k = 0; k < t.Length; k += 3)
-                    if (Vector3.Cross(v[t[k + 1]] - v[t[k]], v[t[k + 2]] - v[t[k]]).y < 0) (t[k + 1], t[k + 2]) = (t[k + 2], t[k + 1]);
-                mm.triangles = t; mm.RecalculateNormals();
-                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-        }
         // 按第 tri 个三角形的朝向判断，整块网格朝 outward
         static void FaceOutAt(MeshRenderer r, int tri, Vector3 outward)
         {
@@ -1445,7 +1316,7 @@ namespace Monster
         // 12-08 晚：城市地基剖面贴图（u 沿周长可平铺，1 张 = 0.24m；v = 从本城区草地往下的深度 / 0.24m，0 = 顶）：
         //   草皮垂边 → 一道土 → 浅色压顶 → 混凝土挡土墙（3.4cm 一块墙板：接缝、泄水孔、水渍）→ 电缆托架 →
         //   管线层（锈色大管、蓝色水管、成束的电缆套管截面）→ 地基板（钢筋头）→ 一根根地基桩
-        static Texture2D urbanTex, urbanSkirtTex;
+        static Texture2D urbanTex;
         static Color32 PileAt(int x, int y, float dark)
         {
             // 地基桩层：深色土，每 32px 一根浅色桩（左亮右暗），桩之间零星石子
@@ -1522,22 +1393,59 @@ namespace Monster
             if (d < r * 0.58f) { c = C("#1d1725"); return; }                // 管口
             c = (dx + dy) < -r * 0.35f ? hi : wall;
         }
-        // 地基桩往下渐隐（v 0 → 1：不透明 → 透明，边带噪声）
-        static Texture2D UrbanSkirtTex()
+        // 可平铺的值噪声（格点按 period 环绕，左右 / 上下接得上）
+        static float PNoise(float x, float y, int px, int py, int seed)
         {
-            if (urbanSkirtTex) return urbanSkirtTex;
+            int x0 = Mathf.FloorToInt(x), y0 = Mathf.FloorToInt(y); float fx = x - x0, fy = y - y0;
+            fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+            float H(int i, int j) { i = ((i % px) + px) % px; j = ((j % py) + py) % py; uint h = (uint)(i * 374761393 + j * 668265263 + seed * 2246822519u); h = (h ^ (h >> 13)) * 1274126177u; return (h ^ (h >> 16)) / 4294967295f; }
+            return Mathf.Lerp(Mathf.Lerp(H(x0, y0), H(x0 + 1, y0), fx), Mathf.Lerp(H(x0, y0 + 1), H(x0 + 1, y0 + 1), fx), fy);
+        }
+        // 地基下沿渐隐（u 和地基同一比例沿周长平铺；v 0 → 1 = 地基底往下 SkirtH）：
+        // 接着地基板（同色、同样的钢筋头）往下 → 一道收口缝 → 底座混凝土，颜色慢慢偏向雾色；
+        // 透明度 = 平滑渐变 + 两层低频噪声（化开的边是一团团的软云状，不出竖条）
+        static Texture2D baseFadeTex;
+        static Texture2D BaseFadeTex()
+        {
+            if (baseFadeTex) return baseFadeTex;
             const int W = 256, H = 64; var px = new Color32[W * H];
+            var slab = C("#625a6d"); var foot = C("#554d60"); var mist = new Color32(214, 210, 236, 255);
             for (int y = 0; y < H; y++)
                 for (int x = 0; x < W; x++)
                 {
                     float v = y / (float)(H - 1);
-                    float nz = Mathf.Lerp(Mathf.PerlinNoise(x * 0.06f, y * 0.12f), Mathf.PerlinNoise((x - W) * 0.06f, y * 0.12f), x / (float)W);
-                    float al = Mathf.Clamp01(1 - v * 1.15f + (nz - 0.5f) * 0.4f); al *= al;
-                    var c = PileAt(x, 120 + y / 2, 0.55f + v * 0.3f); c.a = (byte)(al * 255); px[y * W + x] = c;
+                    int yy = 77 + Mathf.RoundToInt(y * (SkirtH / 0.24f * 256f) / H);   // 换算成地基贴图的行号（同一比例）
+                    Color32 c;
+                    if (yy < 82) { c = slab; if (((x + (yy / 6) * 8) % 16) == 0 && (yy % 6) == 3) c = C("#b07a5a"); }
+                    else if (yy < 84) c = C("#3f3849");
+                    else c = Color32.Lerp(foot, C("#4a4255"), PNoise(x / 16f, yy / 10f, 16, 64, 3) * 0.6f);
+                    float n = PNoise(x / 32f, y / 24f, 8, 64, 11) * 0.65f + PNoise(x / 12f, y / 10f, 22, 64, 29) * 0.35f;
+                    float t = v + (n - 0.5f) * 0.42f;
+                    float al = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.08f, 0.92f, t));
+                    c = Color32.Lerp(c, mist, Mathf.SmoothStep(0, 1, v) * 0.45f);
+                    c.a = (byte)(al * 255); px[y * W + x] = c;
                 }
-            urbanSkirtTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "urbanskirt", wrapMode = TextureWrapMode.Repeat }; urbanSkirtTex.wrapModeV = TextureWrapMode.Clamp;
-            urbanSkirtTex.SetPixels32(px); urbanSkirtTex.Apply(true);
-            return urbanSkirtTex;
+            baseFadeTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "basefade", wrapMode = TextureWrapMode.Repeat, anisoLevel = 4 }; baseFadeTex.wrapModeV = TextureWrapMode.Clamp;
+            baseFadeTex.SetPixels32(px); baseFadeTex.Apply(true);
+            return baseFadeTex;
+        }
+        // 瀑布水纹（上下左右都能平铺；r = 亮度，a = 水的疏密）：竖向拉长的条纹 + 几道更亮的水线
+        static Texture2D fallStreakTex;
+        static Texture2D FallStreakTex()
+        {
+            if (fallStreakTex) return fallStreakTex;
+            const int W = 64, H = 128; var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                {
+                    float a = PNoise(x / 4f, y / 32f, 16, 4, 5), b = PNoise(x / 2f, y / 12f, 32, 11, 17);
+                    float br = Mathf.Clamp01(a * 0.65f + b * 0.45f); br = br * br * (3 - 2 * br);
+                    float den = Mathf.Clamp01(0.45f + a * 0.6f);
+                    px[y * W + x] = new Color32((byte)(br * 255), (byte)(br * 255), (byte)(br * 255), (byte)(den * 255));
+                }
+            fallStreakTex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "fallstreak", wrapMode = TextureWrapMode.Repeat };
+            fallStreakTex.SetPixels32(px); fallStreakTex.Apply(true);
+            return fallStreakTex;
         }
 
         // 渐隐下沿：深紫岩色，v = 0 不透明 → 1 透明（边界带噪声）
