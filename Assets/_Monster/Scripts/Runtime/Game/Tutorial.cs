@@ -42,6 +42,9 @@ namespace Monster.Game
         bool orbTold;   // 11-12：回血球提示一次
         /// <summary>暂停钮按键顶面的位置（PauseButton 每帧写进来，教暂停时箭头指它）</summary>
         public Vector3? PausePos;
+        /// <summary>12-09 示范手：现在要演示哪一招（招式 key，null = 不演示）和演示的位置（目标楼顶 / 车 / 按钮；能量波、挡导弹是玩家面前）</summary>
+        public string DemoKey { get; private set; }
+        public Vector3 DemoAt { get; private set; }
         /// <summary>玩家长按暂停钮打开了菜单（PauseButton 调）</summary>
         public void PauseLearned() => Tick("pause");
         Move M(string key) => moves.First(x => x.key == key);
@@ -132,7 +135,8 @@ namespace Monster.Game
             if (Tall(g, 3) < 2) Ensure(g, 2, 3);
 
             // ── 软提示：只说眼下最相关的一句 ──
-            string hint; Vector3? focus = null;
+            string hint; Vector3? focus = null; string demo = null; Vector3 demoAt = default;
+            var front = g.headPos + Vector3.down * 0.3f + Flat((TargetTower != null ? TargetTower.Base : Table.Center) - g.headPos) * 0.36f;
             var missile = g.projectiles.FirstOrDefault(p => p.kind == "missile" && p.heldBy == null);
             var nearCar = hands == null ? null : g.enemies.FirstOrDefault(e => Alive(e) && e.state == EState.Move && !Enemies.Types[e.type].fly && hands.Any(h => h != null && h.present && Vector3.Distance(h.pos, e.pos) < 0.12f));
             var tw = TargetTower;
@@ -140,9 +144,9 @@ namespace Monster.Game
             else if (rocket != null && Alive(rocket) && rocket.lockT > 0 && !M("parry").done) { hint = "导弹车要发射了：准备拍开导弹"; focus = rocket.pos + Vector3.up * 0.1f; }
             else if (g.orbs.Count > 0 && !orbTold) { hint = "绿色的生命球：捏住它（或用手碰一下）就能回血"; focus = g.orbs[0].pos + Vector3.up * 0.07f; }
             // 12-09：开局先认识暂停钮（长按 0.8 秒才暂停，防误碰）—— 前 20 秒或学会之前，箭头指着它
-            else if (!M("pause").done && t < 20 && PausePos.HasValue) { hint = "先认识暂停钮：按住它别松手，就能暂停"; focus = PausePos.Value + Vector3.up * 0.05f; }
-            else if (nearCar != null && !M("throw").done) hint = "捏住这辆车，朝楼甩出去";
-            else if (g.rage >= Cfg.RageMax && !M("wave").done) hint = "怒气满了：双手张开、掌根并拢，往前推出能量波";
+            else if (!M("pause").done && t < 20 && PausePos.HasValue) { hint = "先认识暂停钮：按住它别松手，就能暂停"; focus = PausePos.Value + Vector3.up * 0.05f; demo = "pause"; demoAt = PausePos.Value; }
+            else if (nearCar != null && !M("throw").done) { hint = "捏住这辆车，朝楼甩出去"; demo = "throw"; demoAt = nearCar.pos; }
+            else if (g.rage >= Cfg.RageMax && !M("wave").done) { hint = "怒气满了：双手张开、掌根并拢，往前推出能量波"; demo = "wave"; demoAt = front; }
             else if (g.waveWant) hint = "手势对了！怒气还没满：多拍楼、扔车攒怒气";
             else if (passT > 0) hint = "\u0001" + Loc.T("学会了：") + Loc.T(moves.Where(m => m.done).OrderBy(m => m.doneT).Last().name) + (Loc.En ? "!" : "！");
             else
@@ -169,16 +173,23 @@ namespace Monster.Game
                     if (next != null)
                     {
                         hint = next.how;
-                        if (next.key == "pause" && PausePos.HasValue) focus = PausePos.Value + Vector3.up * 0.05f;
-                        else if (next.key == "throw" && Alive(car)) focus = car.pos + Vector3.up * 0.06f;
-                        else if (next.key is "smash" or "topple" or "uproot") focus = Above(NearestHouse(g, 3));
+                        if (next.key == "pause" && PausePos.HasValue) { focus = PausePos.Value + Vector3.up * 0.05f; demo = "pause"; demoAt = PausePos.Value; }
+                        else if (next.key == "throw" && Alive(car)) { focus = car.pos + Vector3.up * 0.06f; demo = "throw"; demoAt = car.pos; }
+                        else if (next.key is "smash" or "topple" or "uproot")
+                        {
+                            var hb = NearestHouse(g, 3); focus = Above(hb);
+                            if (hb != null) { demo = next.key; demoAt = next.key == "uproot" ? hb.Base + Vector3.up * Mathf.Min(0.035f, MonsterGame.HeightOf(hb) * 0.5f) : MonsterGame.TopOf(hb); }
+                        }
+                        else if (next.key is "parry" or "wave") { demo = next.key; demoAt = front; }
                     }
                 }
             }
             hint = hint.StartsWith("\u0001") ? hint.Substring(1) : Loc.T(hint);   // \u0001 开头 = 已经拼好的译文
             if (hint != Hint) { Hint = hint; Version++; }
             Focus = focus;
+            DemoKey = demo; DemoAt = demoAt;
         }
+        static Vector3 Flat(Vector3 d) { d.y = 0; return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward; }
 
         // ───────── 工具 ─────────
         static Building NearestHouse(MonsterGame g, int minH = 1)

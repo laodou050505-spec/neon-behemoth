@@ -11,6 +11,7 @@ Shader "Monster/MonsterHand"
         _Rage ("怒气 0-1", Range(0, 1)) = 0
         _Hp ("体力 0-1", Range(0, 1)) = 1
         _Hurt ("受伤闪红", Range(0, 1)) = 0
+        _Flash ("认出手势闪一下", Range(0, 1)) = 0
         _Armor ("骨甲", Color) = (0.17, 0.14, 0.25, 1)
         _ArmorD ("骨甲亮边", Color) = (0.62, 0.55, 0.85, 1)
         _Claw ("爪", Color) = (0.03, 0.025, 0.045, 1)
@@ -27,7 +28,7 @@ Shader "Monster/MonsterHand"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         CBUFFER_START(UnityPerMaterial)
-            half _Rage, _Hp, _Hurt; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink; float _OutlineW;
+            half _Rage, _Hp, _Hurt, _Flash; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink; float _OutlineW;
         CBUFFER_END
         ENDHLSL
 
@@ -155,6 +156,8 @@ Shader "Monster/MonsterHand"
                 c = lerp(c, glow, neon);
                 // 受伤闪红
                 c = lerp(c, half3(1, 0.15, 0.2), _Hurt * 0.55);
+                // 12-09 认出手势：霓虹纹和轮廓一起亮一下青白（0.25 秒淡掉）
+                c += half3(0.55, 1, 0.95) * _Flash * (neon * 1.6 + smoothstep(0.35, 0.8, fres) * 0.7);
                 return half4(c, 1);
             }
             ENDHLSL

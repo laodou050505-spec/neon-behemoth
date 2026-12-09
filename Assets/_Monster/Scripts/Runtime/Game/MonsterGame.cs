@@ -23,7 +23,9 @@ namespace Monster.Game
         public int stars; public float heat, idle, seal, sealMax;
         public readonly List<Enemy> enemies = new(); public readonly List<Projectile> projectiles = new(); public readonly List<Flying> flying = new();
         public readonly Dictionary<string, Held> held = new();
-        public float spawnCd = 3; int mechN; float mechAt = -99, noRageUntil;
+        public float spawnCd = 5; int mechN;   // 12-09：开局 5 秒后才来第一辆追兵（原来 3 秒）
+        /// <summary>12-09 节奏：拆掉一座封印塔后的喘息（秒）。期间不出新兵、场上追兵停火，结束前 1.6 秒预警，结束时才升星、增援</summary>
+        public float lullT; bool lullWarned, lullCounter; public const float Lull = 6f; float mechAt = -99, noRageUntil;
         public int chain, maxChain, destroyed, kills; public float chainT, time;
         public string result;   // null / win / seal / hp
         // 11-13 用户：胜利不能一下子就结束、要有过程；封印塔必须全没了才算赢（不能手里还拿着最后一座 / 还剩半座）。
@@ -234,11 +236,12 @@ namespace Monster.Game
                 Emit(new Ev { type = "tower_down", id = b.id });
                 Heal(Cfg.HealTower);
                 int left = city.towers.Count(t => t.h > 0);
-                if (tut == null && left > 0 && stars < level.maxStars)
+                // 12-09 节奏：以前塔一倒就立刻升星、马上增援（刚拆完最爽的那一刻立刻被打）。现在先喘 6 秒（不出兵、场上追兵停火），
+                // 倒数 1.6 秒时拉警报预告，喘息结束才升星、反扑 —— 张（拆塔）→ 弛（喘息）→ 预警 → 更紧（反扑），有来有回
+                if (tut == null && left > 0)
                 {
-                    AddHeat(Mathf.Max(0, Cfg.HeatStars[stars + 1] - heat));
-                    spawnCd = 0;
-                    Emit(new Ev { type = "counter", stars = stars });
+                    lullT = Lull; lullWarned = false; lullCounter = stars < level.maxStars;
+                    foreach (var e in enemies) if (!e.dead && e.type != "mech") e.cd = Mathf.Max(e.cd, 3f);
                 }
                 Blast(b.Base, 0.12f, 0, "tower");
             }
@@ -424,6 +427,15 @@ namespace Monster.Game
         }
 
         /// <summary>直接加怒气（小目标奖励用）：不涨通缉；满了照常发 rage_full</summary>
+        /// <summary>12-09 认出即反馈：同一只手同一种手势 0.4 秒内只报一次</summary>
+        readonly Dictionary<string, float> recogAt = new();
+        void Recog(string side, string kind, Vector3 at)
+        {
+            var key = side + kind;
+            if (time - recogAt.GetValueOrDefault(key, -9) < 0.4f) return;
+            recogAt[key] = time;
+            Emit(new Ev { type = "recog", cause = side, kind = kind, pos = at });
+        }
         public void AddRage(float n)
         {
             if (result != null) return;
@@ -468,6 +480,19 @@ namespace Monster.Game
         // ═══════════ 追兵 ═══════════
         void TickSpawn(float dt)
         {
+            if (lullT > 0)
+            {
+                lullT -= dt;
+                if (!lullWarned && lullT <= 1.6f) { lullWarned = true; if (lullCounter) Emit(new Ev { type = "counter_warn", stars = stars }); }
+                if (lullT <= 0 && lullCounter && result == null && winT < 0)
+                {
+                    lullCounter = false;
+                    if (stars < level.maxStars && stars + 1 < Cfg.HeatStars.Length) AddHeat(Mathf.Max(0, Cfg.HeatStars[stars + 1] - heat));   // 喘息期间星级可能已经涨满
+                    spawnCd = 0;
+                    Emit(new Ev { type = "counter", stars = stars });
+                }
+                return;
+            }
             if (mechN < level.mechs && stars >= Mathf.Min(5, level.mechStars + mechN) && time - mechAt > 12 && winT < 0) { mechN++; mechAt = time; Enemies.Spawn(this, "mech"); }
             if (tut != null || winT >= 0) return;
             spawnCd -= dt;
@@ -715,6 +740,7 @@ namespace Monster.Game
                 if (charge <= 0) { waveDir = Vector3.zero; waveAssist = false; }   // 下次摆姿势从新的方向开始，不从上次的方向慢慢转过来
                 return;
             }
+            if (charge <= 0) Recog("both", "wave", waveMid);   // 认出能量波的姿势
             if (!CanBreath)
             {
                 // 怒气不满：能量球只聚到三成就散（给反馈，告诉玩家这个手势是对的）
@@ -884,7 +910,12 @@ namespace Monster.Game
                 // 12-09 改版：握拳抓东西要“刚张开过（0.6 秒内）、再合上、手不是在快速挥动”才算 —— 半蜷着的放松手路过车、楼不会被吸到手上；捏合不受这条限制
                 bool closed = h.pinch || h.grip;
                 if (h.opened) openAt[id] = time;
-                if (closed && !wasPinch) { pinchStart[id] = time; grabOk[id] = h.pinch || (time - openAt.GetValueOrDefault(id, -9) < 0.6f && h.vel.magnitude < 0.9f); }
+                if (closed && !wasPinch)
+                {
+                    pinchStart[id] = time; grabOk[id] = h.pinch || (time - openAt.GetValueOrDefault(id, -9) < 0.6f && h.vel.magnitude < 0.9f);
+                    // 12-09 认出即反馈：捏上 / 有意握拳的那一下，手上闪一下 + 轻轻“咔”（放松手半蜷着的抖动不算，不会乱闪）
+                    if (h.pinch || grabOk[id]) Recog(id, h.pinch ? "pinch" : "grip", h.pos);
+                }
                 if (!closed) UpdateGrabHint(h); else if (time - pinchStart.GetValueOrDefault(id, -9) > 0.3f) ClearHint(id);
                 if (closed && time - pinchStart.GetValueOrDefault(id, -9) < 0.3f && grabOk.GetValueOrDefault(id) && TryGrab(h, live)) { ClearHint(id); continue; }
                 if (h.grip && !h.pinch && h.vel.magnitude < Cfg.SmashV) continue;   // 握着拳慢慢移动不压楼；握拳快速砸下去照样算拍
@@ -1074,6 +1105,7 @@ namespace Monster.Game
                 }
                 if (best == null) { wrapState.Remove(id); continue; }
                 liftIntent.Add(best.id);
+                if ((!wrapState.TryGetValue(id, out var ws0) || ws0.id != best.id) && h.vel.magnitude < 0.6f) Recog(id, "wrap", mid);   // 认出“环住了这栋楼”：闪一下，提示往里一收就能拿
                 var st = wrapState.TryGetValue(id, out var s0) && s0.id == best.id ? s0 : (best.id, 0f, span);
                 st = (st.Item1, st.Item2 + dt, Mathf.Max(st.Item3, span));
                 wrapState[id] = st;
@@ -1102,6 +1134,7 @@ namespace Monster.Game
             }
             if (hug == null) { hugState = (-1, 0, 0); return; }
             liftIntent.Add(hug.id);
+            if (hugState.id != hug.id) Recog("both", "hug", pm);   // 认出“双手夹住了”
             hugState = hugState.id == hug.id ? (hug.id, hugState.t + dt, Mathf.Max(hugState.gmax, gap)) : (hug.id, 0f, gap);
             // 12-09 改版：双手抱也要“往里一夹”（两掌间距比刚夹住时缩了 1cm）才拿起，不再是夹着停 0.25 秒就自动拿
             if (hugState.t > 0.06f && hugState.gmax - gap > 0.01f && L.vel.magnitude < 0.6f && R.vel.magnitude < 0.6f && Uproot("both", hug))

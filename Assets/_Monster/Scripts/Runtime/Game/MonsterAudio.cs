@@ -141,9 +141,11 @@ namespace Monster.Game
                 case "shield_hit": case "shield_break": Play("sfx_shield", ev.pos ?? P(ev.id)); break;
                 case "hurt": Play("sfx_hurt", null, 0.8f); break;
                 case "grab": case "uproot": Play("sfx_pinch", null, 0.7f); break;
+                case "recog": Play("ui_hover", ev.pos, 0.28f, ev.kind == "wave" || ev.kind == "hug" ? 0.8f : 1.35f); break;   // 12-09 认出手势：很轻的一声“咔”
                 case "throw": Play("sfx_throw", null, 0.8f); break;
                 case "breath_start": Play("sfx_breath"); break;
                 case "star_up": case "counter": Play("sfx_star_up", null, 0.6f); break;
+                case "counter_warn": Play("sfx_incoming", null, 0.55f, 0.85f); break;   // 12-09 喘息快结束：低一点的来袭警报，预告反扑
                 case "tut_pass": Play("ui_press", null, 0.8f, 1.3f); break;
                 case "beam_hit": Play("sfx_blast", ev.pos, 0.7f, 1.25f); break;
                 case "clap": Play("sfx_smash", ev.pos, 0.9f, 1.4f); break;

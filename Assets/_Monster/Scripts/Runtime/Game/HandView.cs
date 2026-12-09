@@ -16,6 +16,8 @@ namespace Monster.Game
         /// <summary>编辑器 / 截图：直接给关节（世界坐标）</summary>
         public Vector3[] debugL, debugR; public float[] debugRadL, debugRadR;
         public float debugRage = 0.4f, debugHp = 1;
+        /// <summary>12-09 示范手：换半透明全息着色器（Monster/HandGhost），ghostAlpha 控制淡入淡出</summary>
+        public bool ghost; public float ghostAlpha = 1;
 
         class Rig
         {
@@ -27,6 +29,9 @@ namespace Monster.Game
         readonly Rig[] rigs = new Rig[2];   // 0 = 左手, 1 = 右手
         Material mat; MaterialPropertyBlock mpb;
         float lastHp = -1, hurt;
+        readonly float[] flash = new float[2];
+        /// <summary>12-09 认出手势：这只手（both = 两只）的霓虹纹亮一下</summary>
+        public void Flash(string side) { if (side != "right") flash[0] = 1; if (side != "left") flash[1] = 1; }
         bool ready;
         readonly Quaternion[] frame = new Quaternion[26]; readonly bool[] has = new bool[26];
         readonly Vector3[] Q = new Vector3[26]; const float FingerStretch = 1.12f;
@@ -53,7 +58,7 @@ namespace Monster.Game
         void Init()
         {
             if (ready) return;
-            mat = new Material(Shader.Find("Monster/MonsterHand")) { name = "monsterHand" };
+            mat = new Material(Shader.Find(ghost ? "Monster/HandGhost" : "Monster/MonsterHand")) { name = ghost ? "demoHand" : "monsterHand" };
             mpb = new MaterialPropertyBlock();
             foreach (var n in new[] { "L", "R" })
             {
@@ -128,6 +133,7 @@ namespace Monster.Game
             float hp = game != null ? game.hp / Cfg.HpMax : debugHp;
             if (game != null && lastHp >= 0 && hp < lastHp - 0.001f) hurt = 1;
             lastHp = hp; hurt = Mathf.Max(0, hurt - Time.deltaTime * 4);
+            for (int k = 0; k < 2; k++) flash[k] = Mathf.Max(0, flash[k] - Time.deltaTime * 4);
             Vector3[] jl = debugL, jr = debugR;
             if (input && input.Active) { jl = input.left.present ? input.jointsL : null; jr = input.right.present ? input.jointsR : null; }
             Pose(rigs[0], jl, rage, hp);
@@ -147,6 +153,7 @@ namespace Monster.Game
                 int root = ch[1];
                 for (int i = 2; i < ch.Length; i++) Q[ch[i]] = P[root] + (P[ch[i]] - P[root]) * FingerStretch;
             }
+            Grip(r);
             Frames(Q, r.right);
             for (int k = 0; k < 26; k++)
             {
@@ -155,7 +162,65 @@ namespace Monster.Game
             }
             r.smr.GetPropertyBlock(mpb);
             mpb.SetFloat("_Rage", rage); mpb.SetFloat("_Hp", hp); mpb.SetFloat("_Hurt", hurt);
+            float f = flash[r.right ? 1 : 0]; mpb.SetFloat("_Flash", f * f);
+            if (ghost) mpb.SetFloat("_Alpha", ghostAlpha);
             r.smr.SetPropertyBlock(mpb);
+        }
+
+        // ── 12-09 拿楼时虚拟手贴着楼握住 ──
+        // 手里拿着楼 / 车（或双手抱着）时，按它的外形盒子修手指：插进去的指节推回表面外 4mm；离表面 2.5cm 以内的指尖吸到表面上，
+        // 前一节跟着挪一半、再前一节挪两成 —— 看起来是真的扣在楼上，而不是穿进楼里或者悬在旁边。只改画出来的手，判定仍按真手。
+        GameView gv; const float Skin = 0.004f, SnapR = 0.025f;
+        public static bool GripFix = true;   // 截图对比用
+        void Grip(Rig r)
+        {
+            if (!GripFix || ghost || game == null || game.held.Count == 0) return;
+            if (!gv) gv = FindAnyObjectByType<GameView>(); if (!gv) return;
+            string side = r.right ? "right" : "left";
+            Matrix4x4 m; Bounds box;
+            if (!gv.HeldShape(side, out m, out box) && !gv.HeldShape("both", out m, out box)) return;
+            var inv = m.inverse;
+            foreach (var ch in Chains)
+            {
+                for (int i = 1; i < ch.Length; i++)
+                {
+                    int k = ch[i]; bool tip = i == ch.Length - 1;
+                    var l = inv.MultiplyPoint3x4(Q[k]);
+                    bool inside = box.Contains(l);
+                    var surf = Surface(m, box, l, inside, out var n);
+                    var target = surf + n * Skin;
+                    float gap = Vector3.Dot(Q[k] - surf, n);   // 表面外为正
+                    Vector3 d;
+                    if (inside || gap < Skin) d = target - Q[k];
+                    else if (tip && (Q[k] - surf).magnitude < SnapR) d = target - Q[k];
+                    else continue;
+                    Q[k] += d;
+                    if (tip && !inside) { if (i >= 2) Q[ch[i - 1]] += d * 0.5f; if (i >= 3) Q[ch[i - 2]] += d * 0.2f; }
+                }
+            }
+        }
+        /// <summary>盒子表面上离局部点 l 最近的点（世界坐标）和那一面的朝外法线</summary>
+        static Vector3 Surface(Matrix4x4 m, Bounds box, Vector3 l, bool inside, out Vector3 n)
+        {
+            Vector3 mn = box.min, mx = box.max, s;
+            if (inside)
+            {
+                // 推到最近的面（按世界距离比较，局部轴可能有缩放）
+                float best = float.MaxValue; s = l; n = Vector3.up; Vector3 ln = Vector3.up;
+                for (int a = 0; a < 3; a++)
+                    for (int sg = -1; sg <= 1; sg += 2)
+                    {
+                        var q = l; q[a] = sg < 0 ? mn[a] : mx[a];
+                        float d = (m.MultiplyPoint3x4(q) - m.MultiplyPoint3x4(l)).magnitude;
+                        if (d < best) { best = d; s = q; ln = Vector3.zero; ln[a] = sg; }
+                    }
+                n = m.MultiplyVector(ln).normalized;
+                return m.MultiplyPoint3x4(s);
+            }
+            s = new Vector3(Mathf.Clamp(l.x, mn.x, mx.x), Mathf.Clamp(l.y, mn.y, mx.y), Mathf.Clamp(l.z, mn.z, mx.z));
+            var ws = m.MultiplyPoint3x4(s); var wl = m.MultiplyPoint3x4(l);
+            n = (wl - ws).sqrMagnitude > 1e-10f ? (wl - ws).normalized : Vector3.up;
+            return ws;
         }
 
         /// <summary>兼容旧的截图验收接口：蒙皮网格本身就是普通物体，截图相机能直接拍到</summary>

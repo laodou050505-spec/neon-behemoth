@@ -60,13 +60,16 @@ namespace Monster.Game
             };
         }
 
-        MonsterInput lateHooked;
+        MonsterInput lateHooked; HandView handView;
         void OnDestroy() { if (lateHooked) lateHooked.LateHands -= OnLateHands; }
         void Update()
         {
             if (input != lateHooked) { if (lateHooked) lateHooked.LateHands -= OnLateHands; lateHooked = input; if (input) input.LateHands += OnLateHands; }
             if (game == null || paused) return;
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            float realDt = Mathf.Min(Time.deltaTime, 0.05f), dt = realDt;
+            // 12-09 顿帧：重击命中的一瞬间，城里的东西（逻辑 + 楼 + 碎块 + 烟）只走 6% 的速度，60～120 毫秒后恢复；手和手里拿着的东西照常按真实时间跟手
+            if (hitStop > 0) { hitStop -= realDt; dt = realDt * 0.06f; if (hitStop <= 0) hitStopCd = 0.25f; }
+            else hitStopCd -= realDt;
             Perf.Begin("输入"); var gi = input && input.Active ? input.Read() : simInput?.Invoke();
             Perf.Begin("逻辑"); game.Tick(dt, gi);
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
@@ -74,7 +77,7 @@ namespace Monster.Game
             UpdateFalling(dt);
             Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt);
             UpdateRegrow(dt);
-            UpdateCarried(dt); DrawGrabHints();
+            UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
             DrawProjectiles();
             Perf.Begin("大招"); DrawBreath();
@@ -92,12 +95,38 @@ namespace Monster.Game
             int burning = 0; foreach (var b in game.city.buildings) if (b.h > 0 && b.fire > 0) burning++; Perf.Count("着火", burning);
         }
 
+        // ═══════════ 顿帧（12-09 手感）═══════════
+        // 拍塌楼、拆掉电站 / 塔、机甲挨打、扔出去的东西砸中、合掌拍中、拍回导弹 —— 命中那一下停顿一小会儿，打击才有分量。
+        // 一次顿帧结束后 0.25 秒内不再顿（连锁倒楼、连续拍打不会越打越卡）；正在顿的时候来更重的，只会延长到更重的那个。
+        float hitStop, hitStopCd;
+        public float HitStopLeft => hitStop;
+        public void HitStop(float s)
+        {
+            if (hitStop > 0) { hitStop = Mathf.Max(hitStop, s); return; }
+            if (hitStopCd > 0) return;
+            hitStop = s;
+        }
+        void HitStopFor(Ev ev)
+        {
+            switch (ev.type)
+            {
+                case "tower_down": HitStop(0.12f); break;
+                case "station_off": HitStop(0.08f); break;
+                case "mech_hurt": HitStop(0.07f); break;
+                case "collapse": if (ev.cause != "shot" && ev.cause != "uproot" && ev.from - ev.to >= 2) HitStop(ev.from - ev.to >= 4 ? 0.08f : 0.06f); break;
+                case "impact": if (ev.kind != "shell") HitStop(0.06f); break;
+                case "clap": if (ev.n > 0) HitStop(0.06f); break;
+                case "parry": if (ev.kind == "missile") HitStop(0.05f); break;
+            }
+        }
+
         // ═══════════ 事件 ═══════════
         public void Handle(Ev ev)
         {
-            MonsterAudio.OnEvent(ev, game); VoiceEvent(ev);
+            MonsterAudio.OnEvent(ev, game); VoiceEvent(ev); HitStopFor(ev);
             switch (ev.type)
             {
+                case "recog": if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0; if (handView) handView.Flash(ev.cause); break;
                 case "collapse": OnCollapse(ev); break;
                 case "ignite": { var v = builder.View(ev.id); if (v) { builder.Detach(v); builder.QueueRemerge(v); } break; }
                 case "regrow": Regrow(ev.id); break;
@@ -1111,6 +1140,7 @@ namespace Monster.Game
             {
                 case "collapse": if (voLeaveCd <= 0 && ev.cause is "smash" or "thrown" or "chain" && game.time > 10 && MonsterAudio.Voice("leave" + (1 + voLeaveI % 3))) { voLeaveI++; voLeaveCd = 22; } break;
                 case "star_up": if (voMiscCd <= 0 && MonsterAudio.Voice("reinforce")) voMiscCd = 15; break;
+                case "counter_warn": if (voMiscCd <= 0 && MonsterAudio.Voice("reinforce")) voMiscCd = 15; break;   // 12-09 喘息快结束：广播预告增援
                 case "tower_down": if (game.city.towers.Any(tw => tw.h > 0)) MonsterAudio.Voice("tower", true); voLeaveCd = Mathf.Max(voLeaveCd, 8); break;   // 最后一座倒下不喊“集中火力”：紧接着就是“全员撤离”
                 case "nuke_launch": MonsterAudio.Voice("nuke_launch", true); break;
                 case "lose": if (ev.cause == "hp") MonsterAudio.Voice("down", true); break;
@@ -1622,6 +1652,37 @@ namespace Monster.Game
                     }
             }
         }
+        // 12-09：拿在手里的楼 / 车的外形（给虚拟手贴着它握住用）：根物体的局部包围盒（第一次算好缓存）+ 根物体到世界的矩阵
+        readonly Dictionary<Transform, Bounds> shapeCache = new();
+        public bool HeldShape(string holder, out Matrix4x4 toWorld, out Bounds box)
+        {
+            toWorld = Matrix4x4.identity; box = default;
+            if (game == null || !game.held.TryGetValue(holder, out var h)) return false;
+            Transform t = null;
+            if (h.kind == "chunk" && h.chunk != null) carried.TryGetValue(h.chunk, out t);
+            else if (h.kind == "prop" && h.prop != null) props.TryGetValue(h.prop, out t);
+            if (!t) return false;
+            if (!shapeCache.TryGetValue(t, out box))
+            {
+                bool any = false; var w2l = t.worldToLocalMatrix;
+                foreach (var mf in t.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (!mf.sharedMesh) continue;
+                    var mb = mf.sharedMesh.bounds; var m = w2l * mf.transform.localToWorldMatrix;
+                    for (int c = 0; c < 8; c++)
+                    {
+                        var q = m.MultiplyPoint3x4(mb.center + Vector3.Scale(mb.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1)));
+                        if (!any) { box = new Bounds(q, Vector3.zero); any = true; } else box.Encapsulate(q);
+                    }
+                }
+                if (!any) return false;
+                if (shapeCache.Count > 64) shapeCache.Clear();
+                shapeCache[t] = box;
+            }
+            toWorld = t.localToWorldMatrix;
+            return true;
+        }
+
         // 12-09：渲染前手又挪了一点（MonsterInput.LateShift）：手里的车 / 楼跟着挪同样多，不落后于画出来的手
         void OnLateHands()
         {

@@ -314,6 +314,7 @@ namespace Monster
             if (!handView) { handView = gameObject.AddComponent<Monster.Game.HandView>(); handView.input = inp; handView.hidden = true; }
             handView.game = game;   // 巨兽之手（按真手 26 个关节实时搭；启动时就建好了，这里只接上怒气 / 体力）
             if (lv.tutorial) { var sg = gameObject.AddComponent<Monster.Game.TutorialSign>(); sg.game = game; sg.view = view; sg.cam = cam; }
+            if (lv.tutorial) { var dh = gameObject.GetComponent<Monster.Game.DemoHand>() ?? gameObject.AddComponent<Monster.Game.DemoHand>(); dh.game = game; }   // 12-09 示范手
             // （11-13：站着坐着都能玩，不再弹“请站起来”的提醒）
             {
                 // 黄昏天幕：落日在主城区的远侧（玩家面朝的方向）偏左、仰角约 7°
