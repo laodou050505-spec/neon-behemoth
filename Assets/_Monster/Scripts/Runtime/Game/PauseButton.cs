@@ -1,6 +1,7 @@
 // 暂停钮（11-12 用户：手心朝自己、抱拳两种手势都容易误触 / 难识别 → 不用手势，做成城市近角的一个实物按钮）：
 // 主城区近边外、玩家正前方的桌沿上，一块横着的霓虹小控制台（深色底座 + 粉色按键 + 白色“Ⅱ”），位置由城市边界预留（见 Start）。
-// 捏它（拇指食指在 6cm 内合上），或者手掌按上去（掌心在 4.5cm 内、往下有速度）→ 暂停并打开菜单。手靠近 10cm 时按钮变亮、微微鼓起。
+// 捏它（拇指食指在 6cm 内合上）、手掌按上去、或食指从上面点住 → 都只算“按住”；12-09 用户：要长按才触发，防误碰 ——
+// 按住满 0.8 秒才暂停并打开菜单；按住期间按键慢慢沉下去，前沿一排 8 格小灯逐格点亮，中途松手灯很快退回去。手靠近 10cm 时按钮变亮、微微鼓起。
 using UnityEngine;
 
 namespace Monster.Game
@@ -8,7 +9,9 @@ namespace Monster.Game
     public class PauseButton : MonoBehaviour
     {
         public MonsterGame game; public GameView view; public PalmMenu menu; public Zone zone;
-        Transform root, cap; Material capM; float cd, near, hold, tap, capY; Vector3 topL;
+        Transform root, cap; Material capM; float cd, near, hold, capY; Vector3 topL;
+        const float LongPress = 0.8f;
+        readonly System.Collections.Generic.List<MeshRenderer> cells = new(); Material cellOff, cellOn; int litN = -1;
         public Vector3 Pos => root ? root.TransformPoint(topL) : Vector3.zero;
 
         void Start()
@@ -58,6 +61,14 @@ namespace Monster.Game
             var white = CityMaterials.Glow("#ffffff", 1.6f);
             foreach (float sx in new[] { -1f, 1f }) Part(CityMeshes.Box(), white, new Vector3(sx * 0.0055f, capY + 0.007f, zc), new Vector3(0.005f, 0.0012f, (D - 0.013f) * 0.6f)).SetParent(cap, true);
             topL = new Vector3(0, capY + 0.008f, zc);
+            // 长按进度：底座顶面朝玩家那条边上一排 8 格小灯
+            cellOff = CityMaterials.Solid("#3b3552"); cellOn = CityMaterials.Glow("#ffffff", 1.8f);
+            float cw = (WX - 0.016f) / 8;
+            for (int k = 0; k < 8; k++)
+            {
+                var c = Part(CityMeshes.Box(), cellOff, new Vector3(-(WX - 0.016f) * 0.5f + cw * (k + 0.5f), H0 + 0.0011f, zc - D * 0.5f + 0.0019f), new Vector3(cw - 0.0016f, 0.0012f, 0.0022f));
+                cells.Add(c.GetComponent<MeshRenderer>());
+            }
         }
         Transform Part(Mesh m, Material mat, Vector3 pos, Vector3 size)
         {
@@ -74,30 +85,36 @@ namespace Monster.Game
             bool live = !view.paused && game.result == null && MonsterMR.CityShown;
             if (root.gameObject.activeSelf != MonsterMR.CityShown) root.gameObject.SetActive(MonsterMR.CityShown);
             cd -= Time.deltaTime;
-            float best = 9; bool press = false, holding = false, tapping = false; var top = root.TransformPoint(topL);
+            float best = 9; bool touching = false; var top = root.TransformPoint(topL);
+            if (game.tut != null) game.tut.PausePos = top;
             if (live && game.lastHands != null)
                 foreach (var h in game.lastHands)
                 {
                     if (h == null || !h.present) continue;
                     float d = Mathf.Min(Vector3.Distance(h.pos, top), Vector3.Distance(h.palm, top));
                     best = Mathf.Min(best, d);
-                    // 就在手边，拍楼时手经常从上面过：捏住它才立刻触发；用手掌按的话要按住 0.35 秒（按钮会慢慢沉下去、变亮）
-                    if (h.pinch && Vector3.Distance(h.pos, top) < 0.055f) press = true;
-                    if (Vector3.Distance(h.palm, top) < 0.045f && h.vel.magnitude < 0.25f) holding = true;
+                    // 三种都只算“按住”：捏住它 / 手掌按在上面不动 / 食指从上面点住
+                    if (h.pinch && Vector3.Distance(h.pos, top) < 0.055f) touching = true;
+                    if (Vector3.Distance(h.palm, top) < 0.045f && h.vel.magnitude < 0.25f) touching = true;
                     // 11-14 用户：手指点一下就行 —— 食指尖从上面点到按钮（指尖在按键上方 2.5cm 内、水平 3.2cm 内，而且指尖比掌心低 = 手指是朝下点的），
-                    // 停住约 0.06 秒就触发。伸手进城里拍楼时手是平着从上面过去的（指尖不比掌心低）、速度也快，不会误触
+                    // 伸手进城里拍楼时手是平着从上面过去的（指尖不比掌心低）、速度也快，不算按住
                     if (h.nPts > 2 && !h.grip)
                     {
                         var tip = h.pts[2]; var dd = tip - top; float flat = new Vector2(dd.x, dd.z).magnitude;
-                        if (flat < 0.032f && dd.y > -0.012f && dd.y < 0.025f && tip.y < h.palm.y - 0.012f && h.vel.magnitude < 0.7f) { tapping = true; best = Mathf.Min(best, 0.02f); }
+                        if (flat < 0.032f && dd.y > -0.012f && dd.y < 0.025f && tip.y < h.palm.y - 0.012f && h.vel.magnitude < 0.7f) { touching = true; best = Mathf.Min(best, 0.02f); }
                     }
                 }
-            hold = holding ? hold + Time.deltaTime : 0; if (hold >= 0.35f) press = true;
-            tap = tapping ? tap + Time.deltaTime : 0; if (tap >= 0.06f) press = true;
+            // 按住累计；松手按 3 倍速退回（追踪抖一两帧不会清零）
+            float was = hold;
+            hold = touching && cd <= 0 && game.held.Count == 0 ? hold + Time.deltaTime : Mathf.Max(0, hold - Time.deltaTime * 3);
+            if (was <= 0 && hold > 0) MonsterAudio.Play("ui_hover", top, 0.6f);
+            bool press = hold >= LongPress;
+            int lit = Mathf.Clamp(Mathf.FloorToInt(hold / LongPress * 8 + 0.0001f), 0, 8);
+            if (lit != litN) { if (lit > litN && litN >= 0) MonsterAudio.Play("ui_page", top, 0.25f, 0.9f + lit * 0.06f); litN = lit; for (int k = 0; k < cells.Count; k++) cells[k].sharedMaterial = k < lit ? cellOn : cellOff; }
             near = Mathf.MoveTowards(near, best < 0.1f ? 1 : 0, Time.deltaTime * 6);
-            capM.SetColor("_Color", Color.Lerp(new Color(1f, 0.31f, 0.72f) * 1.2f, new Color(1f, 0.6f, 0.85f) * 2.4f, near));
-            cap.localPosition = new Vector3(cap.localPosition.x, capY + 0.0015f * near - 0.0045f * Mathf.Max(Mathf.Clamp01(hold / 0.35f), Mathf.Clamp01(tap / 0.06f)), cap.localPosition.z);
-            if (press && cd <= 0 && game.held.Count == 0) { cd = 1.2f; hold = 0; tap = 0; MonsterAudio.Play("ui_press", top, 0.9f); menu?.OpenFromButton(); }
+            capM.SetColor("_Color", Color.Lerp(new Color(1f, 0.31f, 0.72f) * 1.2f, new Color(1f, 0.42f, 0.78f) * 1.6f, near));
+            cap.localPosition = new Vector3(cap.localPosition.x, capY + 0.0015f * near - 0.0045f * Mathf.Clamp01(hold / LongPress), cap.localPosition.z);
+            if (press && cd <= 0 && game.held.Count == 0) { cd = 1.2f; hold = 0; MonsterAudio.Play("ui_press", top, 0.9f); menu?.OpenFromButton(); game.tut?.PauseLearned(); }
         }
     }
 }

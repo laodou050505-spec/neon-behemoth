@@ -24,6 +24,7 @@ namespace Monster.Game
         readonly MonsterGame g;
         public readonly List<Move> moves = new()
         {
+            new Move { key = "pause", name = "暂停钮", how = "按住城边的暂停钮不松手，就能暂停" },   // 12-09：开局第一条先教暂停（长按）
             new Move { key = "smash", name = "拍楼", how = "手掌往下拍楼" },
             new Move { key = "topple", name = "横推", how = "横着扫过高楼上半截，让它倒向别的楼" },
             new Move { key = "throw", name = "扔车", how = "捏住路上的车，朝楼甩手松开" },
@@ -38,7 +39,12 @@ namespace Monster.Game
         public Vector3? Focus { get; private set; }
         public Enemy car, heli, rocket;
         bool scanned, heliSent, rocketSent, rageGiven; float idle, carWait = 3f, lastAct;
-        bool orbTold, pauseTold; float pauseT;   // 11-12：回血球、抱拳暂停各提示一次
+        bool orbTold;   // 11-12：回血球提示一次
+        /// <summary>暂停钮按键顶面的位置（PauseButton 每帧写进来，教暂停时箭头指它）</summary>
+        public Vector3? PausePos;
+        /// <summary>玩家长按暂停钮打开了菜单（PauseButton 调）</summary>
+        public void PauseLearned() => Tick("pause");
+        Move M(string key) => moves.First(x => x.key == key);
         int smashes;
         static readonly TutStep Dummy = new();
 
@@ -110,7 +116,7 @@ namespace Monster.Game
             if (!Alive(car) && !g.held.Values.Any(h => h.kind == "enemy"))
             {
                 carWait -= dt;
-                if (carWait <= 0 && (!moves[2].done || t < 60)) { car = Enemies.Spawn(g, "police", Table); if (car != null) car.cd = 1e9f; carWait = moves[2].done ? 9 : 3; }
+                if (carWait <= 0 && (!M("throw").done || t < 60)) { car = Enemies.Spawn(g, "police", Table); if (car != null) car.cd = 1e9f; carWait = moves[2].done ? 9 : 3; }
             }
             if (!heliSent && (smashes >= 3 || t > 40)) { heliSent = true; if (g.stars < 1) g.AddHeat(Mathf.Max(0, 12 - g.heat)); heli = Enemies.Spawn(g, "heli"); }
             if (!rocketSent && heliSent && (t > 65 || (heli != null && heli.dead && t > 30)))
@@ -119,9 +125,9 @@ namespace Monster.Game
                 if (rocket != null) { rocket.parked = true; rocket.cd = 1.5f; }
             }
             // 导弹车被拆了、挡导弹还没学会：过一会儿再来一辆
-            if (rocketSent && !moves[4].done && !Alive(rocket)) { rocket = Enemies.Spawn(g, "rocket", Table); if (rocket != null) { rocket.parked = true; rocket.cd = 2.5f; } }
+            if (rocketSent && !M("parry").done && !Alive(rocket)) { rocket = Enemies.Spawn(g, "rocket", Table); if (rocket != null) { rocket.parked = true; rocket.cd = 2.5f; } }
             // 怒气：玩了一阵自动充满一次；能量波没学会、用完了就再给
-            if (!moves[5].done && g.breathing <= 0 && g.rage < Cfg.RageMax && (t > 50 || DoneCount >= 3) && (!rageGiven || g.rage <= 1)) { rageGiven = true; g.rage = Cfg.RageMax; Version++; }
+            if (!M("wave").done && g.breathing <= 0 && g.rage < Cfg.RageMax && (t > 50 || DoneCount >= 3) && (!rageGiven || g.rage <= 1)) { rageGiven = true; g.rage = Cfg.RageMax; Version++; }
             // 楼不够拍 / 推 / 拔：挑最近的废墟重新长出来（不锁楼）
             if (Tall(g, 3) < 2) Ensure(g, 2, 3);
 
@@ -130,11 +136,13 @@ namespace Monster.Game
             var missile = g.projectiles.FirstOrDefault(p => p.kind == "missile" && p.heldBy == null);
             var nearCar = hands == null ? null : g.enemies.FirstOrDefault(e => Alive(e) && e.state == EState.Move && !Enemies.Types[e.type].fly && hands.Any(h => h != null && h.present && Vector3.Distance(h.pos, e.pos) < 0.12f));
             var tw = TargetTower;
-            if (missile != null && !moves[4].done) { hint = "导弹来了：拍开，或捏住它扔回去"; }
-            else if (rocket != null && Alive(rocket) && rocket.lockT > 0 && !moves[4].done) { hint = "导弹车要发射了：准备拍开导弹"; focus = rocket.pos + Vector3.up * 0.1f; }
+            if (missile != null && !M("parry").done) { hint = "导弹来了：拍开，或捏住它扔回去"; }
+            else if (rocket != null && Alive(rocket) && rocket.lockT > 0 && !M("parry").done) { hint = "导弹车要发射了：准备拍开导弹"; focus = rocket.pos + Vector3.up * 0.1f; }
             else if (g.orbs.Count > 0 && !orbTold) { hint = "绿色的生命球：捏住它（或用手碰一下）就能回血"; focus = g.orbs[0].pos + Vector3.up * 0.07f; }
-            else if (nearCar != null && !moves[2].done) hint = "捏住这辆车，朝楼甩出去";
-            else if (g.rage >= Cfg.RageMax && !moves[5].done) hint = "怒气满了：双手张开、掌根并拢，往前推出能量波";
+            // 12-09：开局先认识暂停钮（长按 0.8 秒才暂停，防误碰）—— 前 20 秒或学会之前，箭头指着它
+            else if (!M("pause").done && t < 20 && PausePos.HasValue) { hint = "先认识暂停钮：按住它别松手，就能暂停"; focus = PausePos.Value + Vector3.up * 0.05f; }
+            else if (nearCar != null && !M("throw").done) hint = "捏住这辆车，朝楼甩出去";
+            else if (g.rage >= Cfg.RageMax && !M("wave").done) hint = "怒气满了：双手张开、掌根并拢，往前推出能量波";
             else if (g.waveWant) hint = "手势对了！怒气还没满：多拍楼、扔车攒怒气";
             else if (passT > 0) hint = "\u0001" + Loc.T("学会了：") + Loc.T(moves.Where(m => m.done).OrderBy(m => m.doneT).Last().name) + (Loc.En ? "!" : "！");
             else
@@ -154,9 +162,6 @@ namespace Monster.Game
                         focus = Above(tw, 0.12f); break;
                     default: hint = "城市拆光了！"; break;
                 }
-                // 抱拳暂停：玩了半分钟、学会两招以后提示一次（显示 7 秒）
-                if (!pauseTold && t > 30 && DoneCount >= 2 && Chain != 2) { pauseTold = true; pauseT = 7; }
-                if (pauseT > 0) { pauseT -= dt; hint = "想暂停：捏一下城市近角的暂停钮"; focus = null; }
                 // 很久没动：轻轻指一个还没试过的招式
                 if (idle > 10 && focus == null)
                 {
@@ -164,7 +169,8 @@ namespace Monster.Game
                     if (next != null)
                     {
                         hint = next.how;
-                        if (next.key == "throw" && Alive(car)) focus = car.pos + Vector3.up * 0.06f;
+                        if (next.key == "pause" && PausePos.HasValue) focus = PausePos.Value + Vector3.up * 0.05f;
+                        else if (next.key == "throw" && Alive(car)) focus = car.pos + Vector3.up * 0.06f;
                         else if (next.key is "smash" or "topple" or "uproot") focus = Above(NearestHouse(g, 3));
                     }
                 }

@@ -196,7 +196,7 @@ namespace Monster.Game
             mainDeco.Add(roomNote.gameObject);
             mainDeco.Add(graf.Fit(graf.Text("伸手点，或看着捏一下", Ink.Face.Note, new Vector2(NoteX, -0.175f), 0.024f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("站着坐着都能玩，面前留块空地", Ink.Face.Note, new Vector2(NoteX, -0.215f), 0.024f, Ink.Cyan, 3, TextAlignmentOptions.Center), NoteW).gameObject);
-            mainDeco.Add(graf.Fit(graf.Text("捏城市近角的暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
+            mainDeco.Add(graf.Fit(graf.Text("按住城边的暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             graf.Img("doodle_bolt", new Vector2(0.36f, 0.27f), 0.07f, 14);
             graf.Img("doodle_tally", new Vector2(-0.37f, -0.1f), 0.05f, -8);
             graf.Img("tape_b", new Vector2(0.2f, -0.355f), 0.035f, -12);
