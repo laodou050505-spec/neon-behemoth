@@ -1,5 +1,5 @@
 // 黄昏天幕（见 Shaders/DuskSky）：城市出场时 2 秒淡入；按关卡的时段换一套颜色（黄昏 / 入夜 / 暴雨）。
-// 11-14 起压得很暗（不透明度 0.74～0.88，见 Start）：房间只剩轮廓，城市的灯火是最亮的东西。
+// 11-14 起压得很暗；12-09 改版改回轻薄暮色（见 Start）：房间透出三成多，城市的灯火仍是最亮的东西。
 using UnityEngine;
 
 namespace Monster.Game
@@ -41,12 +41,20 @@ namespace Monster.Game
                     mat.SetColor("_Ground", new Color(0.012f, 0.012f, 0.045f, 0.885f)); mat.SetColor("_Sun", new Color(1f, 0.5f, 0.4f, 0.5f));
                     mat.SetColor("_CloudLit", new Color(0.6f, 0.25f, 0.35f, 0.94f)); mat.SetColor("_CloudDark", new Color(0.035f, 0.03f, 0.1f, 0.965f)); break;
             }
+            // 12-09 改版方案（PICO 反馈：想要明显的 MR 感）：天幕从 0.89～0.965 的“几乎不透明”改回轻薄的暮色 ——
+            // 天顶 / 地平线 / 云保留约六成五（房间透出三成多，像傍晚关了大灯的屋子），脚下方向只留三成五（地板、家具看得清，走动安心）。
+            // 颜色不变：还是深蓝紫的天、地平线一线晚霞，只是变薄；城市灯火仍是最亮的
+            foreach (var n in Names)
+            {
+                if (n == "_Sun") continue;
+                var c = mat.GetColor(n); c.a *= n == "_Ground" ? 0.38f : 0.68f; mat.SetColor(n, c);
+            }
             // 城市本身的受光也压下来（太阳光 ×0.4；环境光 ×0.48、偏冷）：楼体变成深蓝灰，暖黄的窗才跳得出来（现场对比过两组，见 editor_checks/lights.cs）。场景重新加载时这些值会还原
             {
                 var sun = RenderSettings.sun; if (!sun) foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None)) if (l.type == LightType.Directional) sun = l;
-                if (sun) sun.intensity *= 0.4f;
-                var cool = new Color(0.8f, 0.9f, 1.15f) * 0.48f;
-                RenderSettings.ambientSkyColor *= cool; RenderSettings.ambientEquatorColor *= cool; RenderSettings.ambientGroundColor *= 0.48f;
+                if (sun) sun.intensity *= 0.55f;   // 12-09：天幕变薄、房间变亮，城市压得太暗会显得发黑，0.4 → 0.55
+                var cool = new Color(0.8f, 0.9f, 1.15f) * 0.6f;   // 12-09：0.48 → 0.6
+                RenderSettings.ambientSkyColor *= cool; RenderSettings.ambientEquatorColor *= cool; RenderSettings.ambientGroundColor *= 0.6f;
             }
             var noise = Resources.Load<Texture2D>("UI/cloud_noise"); if (noise) { noise.wrapMode = TextureWrapMode.Repeat; mat.SetTexture("_Cloud", noise); }
             stars0 = time == "rain" ? 0 : time == "night" ? 1f : 0.7f; mat.SetFloat("_Stars", stars0);

@@ -37,20 +37,59 @@ namespace Monster.Game
             return clips[name] = Resources.Load<AudioClip>("Audio/" + name);
         }
 
-        /// <summary>播一个音效：pos 给定就是 3D（城市里的事），否则 2D（界面）</summary>
+        // ───────── 优先级（12-09 改版方案，PICO 反馈“提示音多”）─────────
+        // 四档：3 危险（必须听到：受伤 / 来袭预警 / 机甲蓄力 / 心跳）> 2 目标进展（塔倒 / 星级 / 护盾 / 回血）> 1 城里的动作（倒塌 / 爆炸 / 投掷）> 0 细碎声（叮 / 捏 / 翻页）。
+        //   · 同一个音效：间隔太短不重复起（档越低间隔越长），同时最多响几个（危险 1、目标 2、动作 4、细碎 2）；
+        //   · 危险音起来后 0.6 秒内：细碎声全部丢掉、动作声压到 55%、目标声 80%（让玩家听清“我被打了 / 有东西来了”）；目标声起来后 0.3 秒内细碎声丢掉；
+        //   · 音源池满了：挤掉档位最低、播得最久的那个（原来总是挤第 0 个，可能把受伤声挤掉）
+        static int Pri(string n) => n switch
+        {
+            "sfx_hurt" or "sfx_incoming" or "sfx_mech_charge" or "sfx_heart" or "sfx_blackout" or "sfx_win" => 3,
+            "sfx_tower_down" or "sfx_star_up" or "sfx_shield" or "sfx_heal" or "sfx_down" or "sfx_mech_down" or "sfx_build" => 2,
+            "sfx_clang" or "sfx_pinch" or "ui_hover" or "ui_page" or "ui_press" or "amb_tide" => 0,
+            _ => 1,
+        };
+        static readonly float[] MinGap = { 0.16f, 0.1f, 0.08f, 0.25f };
+        static readonly int[] MaxSame = { 2, 4, 2, 1 };
+        readonly Dictionary<string, float> lastStart = new();
+        readonly Dictionary<AudioSource, int> srcPri = new();
+        float dangerT = -9, goalT = -9;
+
+        /// <summary>播一个音效：pos 给定就是 3D（城市里的事），否则 2D（界面）。按优先级可能被丢掉 / 压低（见上）</summary>
         public static void Play(string name, Vector3? pos = null, float vol = 1, float pitch = 1)
         {
             var me = I; var clip = me.Clip(name); if (!clip) return;
+            int pr = Pri(name); float now = Time.unscaledTime;
+            if (me.lastStart.TryGetValue(name, out var lt) && now - lt < MinGap[pr]) return;
+            int same = 0; foreach (var p in me.pool) if (p.isPlaying && p.clip == clip) same++;
+            if (same >= MaxSame[pr]) return;
+            float sinceDanger = now - me.dangerT, sinceGoal = now - me.goalT;
+            if (pr == 0 && (sinceDanger < 0.6f || sinceGoal < 0.3f)) return;
+            if (sinceDanger < 0.6f) vol *= pr == 1 ? 0.55f : pr == 2 ? 0.8f : 1;
             AudioSource s = null;
             foreach (var p in me.pool) if (!p.isPlaying) { s = p; break; }
             if (s == null)
             {
-                if (me.pool.Count >= 24) s = me.pool[0];
+                if (me.pool.Count >= 24)
+                {
+                    // 挤掉档位最低、播得最久的；比自己档位高的不挤（没有可挤的就不播）
+                    int bestPr = 99; float bestT = -1;
+                    foreach (var p in me.pool)
+                    {
+                        int q = me.srcPri.TryGetValue(p, out var v) ? v : 1;
+                        if (q > pr) continue;
+                        if (q < bestPr || (q == bestPr && p.time > bestT)) { bestPr = q; bestT = p.time; s = p; }
+                    }
+                    if (s == null) return;
+                }
                 else { var go = new GameObject("sfx"); go.transform.SetParent(me.transform, false); s = go.AddComponent<AudioSource>(); s.playOnAwake = false; s.rolloffMode = AudioRolloffMode.Logarithmic; s.minDistance = 0.4f; s.maxDistance = 6; s.dopplerLevel = 0; me.pool.Add(s); }
             }
             s.transform.position = pos ?? Vector3.zero; s.spatialBlend = pos.HasValue ? 0.85f : 0;
             s.clip = clip; s.volume = vol * SfxVol; s.pitch = pitch * Random.Range(0.94f, 1.06f);
+            s.priority = 128 - pr * 30;   // 系统层面的声道优先级也跟着排（数字小 = 重要）
             s.Play();
+            me.srcPri[s] = pr; me.lastStart[name] = now;
+            if (pr == 3) me.dangerT = now; else if (pr == 2) me.goalT = now;
         }
 
         // ───────── 广播台词（11-13 用户：加集团广播 / 喇叭的喊话）─────────
@@ -109,6 +148,8 @@ namespace Monster.Game
                 case "beam_hit": Play("sfx_blast", ev.pos, 0.7f, 1.25f); break;
                 case "clap": Play("sfx_smash", ev.pos, 0.9f, 1.4f); break;
                 case "quake": Play("sfx_mech_land", ev.pos, 0.85f, 1.25f); break;
+                case "goal_step": Play("ui_press", null, 0.5f, 1.5f); break;                                  // 小目标进度 +1：很轻的一声“嗒”
+                case "goal_done": Play("sfx_heal", null, 0.9f, ev.kind == "rage" ? 1.25f : 1f); break;     // 小目标完成：回血 / 怒气的音（怒气调高一点）
             }
         }
     }

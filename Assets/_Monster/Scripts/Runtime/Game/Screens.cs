@@ -140,8 +140,81 @@ namespace Monster.Game
             NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.17f, 0.03f, 0.006f), new Vector3(0, Y0 - 0.04f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3151));
             nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.04f, -0.0325f), 17, new Color(1f, 0.25f, 0.3f), 3153);
             nukeText.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); nukeText.fontMaterial.renderQueue = 3153;
+            BuildGoalTags(Y0);
         }
         TextMeshPro nukeText; HpBar rageBar; int lastSec = -99;
+
+        // ───────── 小目标铁牌（12-09，见 SideGoals）─────────
+        // 记分牌底下用两根短链吊着的搪瓷小铁牌，一个目标一块：两块时挂在核打击数码屏左右两边（从检修走道底下吊下来），
+        // 第三块吊在数码屏下面；每块高低、歪的角度都略有不同（像真挂上去的，不是排整齐的标签）。
+        // 牌面：左边一盏奖励灯（绿 = 回血，青 = 怒气，和上面两条一个颜色；没完成时暗着）+ 短字和进度（“连环 3/4”）。
+        // 过程：进度涨一格 → 牌子晃一下、字闪白；完成 → 晃得大一点、鼓一下，灯亮起来，底色换成奖励色、字变成奖励色（之后一直这样，一眼看出做完了哪几个）
+        class GoalTag { public Transform pivot, plate; public TextMeshPro text; public Material lamp, board; public SideGoal g; public float swing, tilt, pop; public bool shownDone; public string last; }
+        readonly List<GoalTag> tags = new();
+        void BuildGoalTags(float Y0)
+        {
+            if (game.goals == null || game.goals.list.Count == 0) return;
+            const float TW = 0.1f, TH = 0.032f;
+            float hangTop = Y0 - 0.007f - 0.004f - 0.0015f;   // 检修走道格栅板底面
+            var spots = new List<(Vector3 hang, float drop, float tilt)>
+            {
+                (new Vector3(-0.142f, hangTop, -0.03f), 0.021f, -2.5f),
+                (new Vector3(0.142f, hangTop, -0.03f), 0.027f, 2f),
+                (new Vector3(0.004f, Y0 - 0.04f - 0.015f, -0.033f), 0.018f, -1.5f),   // 数码屏底边
+            };
+            var chainM = NeonKit.Mat(new Color(0.42f, 0.44f, 0.55f), 3150);
+            var rimM = NeonKit.Mat(new Color(0.55f, 0.57f, 0.7f), 3150);
+            for (int i = 0; i < game.goals.list.Count && i < spots.Count; i++)
+            {
+                var (hang, drop, tilt) = spots[i]; var g = game.goals.list[i];
+                var t = new GoalTag { g = g, tilt = tilt };
+                t.pivot = new GameObject("GoalTag" + i).transform; t.pivot.SetParent(wanted, false); t.pivot.localPosition = hang;
+                t.plate = new GameObject("Plate").transform; t.plate.SetParent(t.pivot, false); t.plate.localPosition = new Vector3(0, -drop - TH / 2, 0);
+                // 两根链子：从吊点分开到铁牌上沿两个挂孔（细长的圆角条，暗银色）
+                foreach (int sx in new[] { -1, 1 })
+                {
+                    var a = Vector3.zero; var b = new Vector3(sx * TW * 0.32f, -drop, 0); var d = b - a;
+                    var c = NeonKit.Shape(t.pivot, "Chain", NeonKit.RoundRect(0.0016f, d.magnitude, 0.0008f), (a + b) / 2 + new Vector3(0, 0, 0.0004f), chainM);
+                    c.localRotation = Quaternion.FromToRotation(Vector3.up, d);
+                }
+                NeonKit.Shape(t.plate, "Rim", NeonKit.RoundRect(TW + 0.004f, TH + 0.004f, 0.006f), new Vector3(0, 0, 0.0006f), rimM);
+                t.board = NeonKit.Mat(NeonKit.Board, 3151);
+                NeonKit.Shape(t.plate, "Board", NeonKit.RoundRect(TW, TH, 0.005f), Vector3.zero, t.board);
+                foreach (int sx in new[] { -1, 1 }) NeonKit.Shape(t.plate, "Hole", NeonKit.RoundRect(0.003f, 0.003f, 0.0015f), new Vector3(sx * TW * 0.32f, TH / 2 - 0.004f, -0.0004f), NeonKit.Mat(new Color(0.05f, 0.04f, 0.07f), 3152));
+                t.lamp = Billboard.Lamp(t.plate, new Vector3(-TW / 2 + 0.011f, -0.002f, -0.0005f), 0.011f, 3152);
+                t.text = NeonKit.Text(t.plate, new Vector3(0.008f, -0.002f, -0.0008f), 14, Color.white, 3156);
+                tags.Add(t);
+            }
+        }
+        void UpdateGoalTags()
+        {
+            float dt = Time.deltaTime;
+            foreach (var t in tags)
+            {
+                var g = t.g; var rc = g.reward == "rage" ? new Color(0.35f, 0.9f, 1f) : new Color(0.4f, 1f, 0.5f);
+                if (g.bump > 0)
+                {
+                    // 进度刚涨：晃一下；刚完成：晃得更大、鼓一下
+                    t.swing = g.done && !t.shownDone ? 1.6f : 1f; if (g.done && !t.shownDone) { t.pop = 1; t.shownDone = true; }
+                    g.bump = 0;
+                }
+                t.swing = Mathf.Max(0, t.swing - dt * 1.1f); t.pop = Mathf.Max(0, t.pop - dt * 2.2f);
+                float ang = t.tilt + Mathf.Sin(Time.time * 11f) * 9f * t.swing * t.swing;
+                t.pivot.localRotation = Quaternion.Euler(0, 0, ang);
+                t.plate.localScale = Vector3.one * (1 + 0.14f * Mathf.Sin(t.pop * Mathf.PI));
+                string s = SideGoals.Label(g); if (Loc.En) s = s.ToUpperInvariant();
+                if (s != t.last)
+                {
+                    t.last = s; t.text.text = s;
+                    var pv = t.text.GetPreferredValues(s, 9999, 0); t.text.rectTransform.sizeDelta = new Vector2(pv.x + 1, pv.y + 1);
+                    float maxW = 0.1f - 0.026f;   // 扣掉左边奖励灯和两边留白
+                    t.text.transform.localScale = Vector3.one * 0.01f * Mathf.Min(1f, maxW / Mathf.Max(0.001f, pv.x * 0.01f));
+                }
+                t.lamp.color = g.done ? rc * 1.6f : Color.Lerp(new Color(0.25f, 0.22f, 0.3f), rc * 0.6f, 0.35f);
+                t.board.color = g.done ? Color.Lerp(NeonKit.Board, rc * 0.45f, 0.55f) : NeonKit.Board;
+                t.text.color = g.done ? Color.Lerp(rc, Color.white, 0.25f) : Color.Lerp(Color.white, new Color(1f, 0.95f, 0.6f), t.swing > 0.5f ? 1 : 0);
+            }
+        }
         void OnDestroy() { if (wanted) Destroy(wanted.gameObject); }
         void LateUpdate()
         {
@@ -164,6 +237,7 @@ namespace Monster.Game
                 beacons[i].color = c;
             }
             rageBar?.Set(game.rage / Cfg.RageMax, 0);
+            UpdateGoalTags();
             if (nukeText)
             {
                 float left = Mathf.Max(0, game.sealMax - game.seal); int sec = game.Winning ? -7 : Mathf.CeilToInt(left);

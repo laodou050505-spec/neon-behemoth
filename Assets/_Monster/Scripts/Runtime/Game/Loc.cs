@@ -214,7 +214,7 @@ namespace Monster.Game
             ["濒死！找回血球"] = "NEAR DEATH! Grab a health orb",
             ["挣脱！"] = "BROKE FREE!",
             ["封印解除！"] = "SEAL BROKEN!", ["封印解除"] = "SEAL BROKEN", ["把塔扔出去！"] = "Throw the tower away!",
-            ["核弹来袭！"] = "NUKE INCOMING!", ["危险！危险！危险！"] = "DANGER! DANGER! DANGER!", ["核打击 "] = "NUKE ", ["怒气"] = "RAGE", ["大招就绪！双掌并拢往前推"] = "ULTIMATE READY! Palms together, push forward",
+            ["核弹来袭！"] = "NUKE INCOMING!", ["危险！危险！危险！"] = "DANGER! DANGER! DANGER!", ["核打击 "] = "NUKE ", ["连环"] = "CHAIN", ["拆楼"] = "WRECK", ["砸军车"] = "TOSS HIT", ["拍飞机"] = "SWAT", ["拍回导弹"] = "RETURN", ["维修车"] = "REPAIRER", ["无伤拆塔"] = "CLEAN TOWER", ["倒机甲"] = "MECH DOWN", ["怒气"] = "RAGE", ["大招就绪！双掌并拢往前推"] = "ULTIMATE READY! Palms together, push forward",
             ["绿色的生命球：捏住它（或用手碰一下）就能回血"] = "Green life orb: pinch it (or touch it) to heal",
             ["电站有护盾：先拍碎护盾，再拍一下才会毁"] = "The plant is shielded: smash the shield, then hit it once more",
             ["护盾没了！电站过一会儿会重启：趁现在把塔拆掉"] = "Shield down! The plant will reboot soon: wreck the tower now",

@@ -48,6 +48,7 @@ namespace Monster.Game
             blobs = new FxBatch(FxBatch.Blob(), mat); cones = new FxBatch(FxBatch.Cone(), mat); boxes = new FxBatch(FxBatch.Box(), mat); rings = new FxBatch(FxBatch.Ring(), mat);
             fxRoot = new GameObject("GameFx").transform; fxRoot.SetParent(b.root, false);
             pow = gameObject.GetComponent<PowFx>() ?? gameObject.AddComponent<PowFx>();   // 漫画拟声大字
+            g.PeekProp = PeekProp;   // 12-09：抓取吸附预选（只看不摘）
             g.TakeProp = TakeProp;   // 捏起路上的车
             g.CrushProp = CrushProps;   // 拍扁树 / 车
             overlay = gameObject.GetComponent<HurtOverlay>() ?? gameObject.AddComponent<HurtOverlay>(); overlay.game = g; overlay.cam = Camera.main;
@@ -59,8 +60,11 @@ namespace Monster.Game
             };
         }
 
+        MonsterInput lateHooked;
+        void OnDestroy() { if (lateHooked) lateHooked.LateHands -= OnLateHands; }
         void Update()
         {
+            if (input != lateHooked) { if (lateHooked) lateHooked.LateHands -= OnLateHands; lateHooked = input; if (input) input.LateHands += OnLateHands; }
             if (game == null || paused) return;
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             Perf.Begin("输入"); var gi = input && input.Active ? input.Read() : simInput?.Invoke();
@@ -70,7 +74,7 @@ namespace Monster.Game
             UpdateFalling(dt);
             Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt);
             UpdateRegrow(dt);
-            UpdateCarried(dt);
+            UpdateCarried(dt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
             DrawProjectiles();
             Perf.Begin("大招"); DrawBreath();
@@ -1593,6 +1597,45 @@ namespace Monster.Game
 
         // ═══════════ 捏起来的民用车 / 树（11-11）：从场景里摘下来复制一份，跟手 → 飞 → 落地变残骸碎掉 ═══════════
         readonly Dictionary<object, Transform> props = new();
+        Vector3? PeekProp(Vector3 p, float r)
+        {
+            foreach (var tr in Traffics) if (tr && tr.Peek(p, r, out _, out _, out var m)) return (Vector3)m.GetColumn(3);
+            return null;
+        }
+        // 12-09：手正伸向一辆车、快合上了（MonsterGame.grabHint）→ 这辆车套一圈青白描边，告诉玩家“合手就抓它”。
+        // 车是合批画的，单辆改不了属性块：用一份描边加粗、换色的材质，按它的矩阵再画一遍（本体和原来重合，只多出外面一圈描边）
+        readonly Dictionary<Material, Material> hintMats = new();
+        void DrawGrabHints()
+        {
+            foreach (var kv in game.grabHint)
+            {
+                var gh = kv.Value; if (!gh.hasProp) continue;
+                foreach (var tr in Traffics)
+                    if (tr && tr.Peek(gh.prop, 0.012f, out var mesh, out var mat, out var m))
+                    {
+                        if (!hintMats.TryGetValue(mat, out var hm)) { hm = new Material(mat) { name = mat.name + "_hint" }; hintMats[mat] = hm; }
+                        float k = Mathf.Clamp01((game.time - gh.since) / 0.1f) * (0.8f + 0.2f * Mathf.Sin(Time.time * 18));
+                        hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.55f, 1f, 0.95f), k));
+                        hm.SetFloat("_OutlineWidth", Mathf.Lerp(0.0011f, 0.0078f, k));
+                        Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = tr.gameObject.layer }, mesh, 0, m);
+                        break;
+                    }
+            }
+        }
+        // 12-09：渲染前手又挪了一点（MonsterInput.LateShift）：手里的车 / 楼跟着挪同样多，不落后于画出来的手
+        void OnLateHands()
+        {
+            if (game == null || paused || !input) return;
+            foreach (var kv in game.held)
+            {
+                var d = kv.Key == "left" ? input.LateShift[0] : kv.Key == "right" ? input.LateShift[1] : (input.LateShift[0] + input.LateShift[1]) * 0.5f;
+                if (d == Vector3.zero) continue;
+                var h = kv.Value;
+                if (h.kind == "chunk" && h.chunk != null && carried.TryGetValue(h.chunk, out var g) && g) g.position += d;
+                else if (h.kind == "prop" && h.prop != null && props.TryGetValue(h.prop, out var t) && t) t.position += d;
+            }
+        }
+
         object TakeProp(Vector3 p, float r)
         {
             foreach (var tr in Traffics)
@@ -1770,7 +1813,9 @@ namespace Monster.Game
                     // 抓哪儿就提哪儿（原来是楼的正中间对到手上：抓楼脚的话整栋往下沉半截、插进桌子）；跟手略带一点缓冲，不抖
                     float gy = h.grabY >= 0 ? h.grabY : h.chunk.mods * h.chunk.modH * 0.5f;
                     var want = h.pos - Vector3.up * gy;
-                    g.position = Vector3.Lerp(g.position, want, 1 - Mathf.Exp(-dt * 30));
+                    // 12-09：跟手按落后多少自适应 —— 落后 1cm 以内带一点缓冲防抖，越落后跟得越紧，落后 4cm 以上直接贴到手上（快速甩手时楼不再拖在后面）
+                    float lag = (want - g.position).magnitude;
+                    g.position = lag > 0.04f ? want : Vector3.Lerp(g.position, want, 1 - Mathf.Exp(-dt * Mathf.Lerp(30, 120, Mathf.Clamp01((lag - 0.01f) / 0.03f))));
                 }
             foreach (var f in game.flying)
                 if (f.kind == "chunk" && f.chunk != null && carried.TryGetValue(f.chunk, out var g)) { g.position = f.pos; g.rotation = Quaternion.Euler(f.spin * (dt * Mathf.Rad2Deg)) * g.rotation; }

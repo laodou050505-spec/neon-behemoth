@@ -38,7 +38,17 @@ namespace Monster.Game
             new[] { 6, 7, 8, 9, 10 }, new[] { 11, 12, 13, 14, 15 }, new[] { 16, 17, 18, 19, 20 }, new[] { 21, 22, 23, 24, 25 },
         };
 
-        void Start() => Init();
+        void Start() { Init(); if (input) input.LateHands += OnLateHands; }
+        void OnDestroy() { if (input) input.LateHands -= OnLateHands; }
+        /// <summary>12-09：渲染前输入层又读了一次关节 → 按新关节再摆一次手（画面上的手少落后一帧）</summary>
+        void OnLateHands()
+        {
+            if (!ready || hidden || !input || !input.Active) return;
+            float rage = game != null ? Mathf.Clamp01(game.rage / Cfg.RageMax) : debugRage;
+            float hp = game != null ? game.hp / Cfg.HpMax : debugHp;
+            Pose(rigs[0], input.left.present ? input.jointsL : null, rage, hp);
+            Pose(rigs[1], input.right.present ? input.jointsR : null, rage, hp);
+        }
 
         void Init()
         {

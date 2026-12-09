@@ -13,7 +13,7 @@ namespace Monster.Game
     public class Slab { public int mods, from; public float modH, foot, fw, fd; public Style style; public int seed; }
     public class Held { public bool wrap; public float span0, grabY = -1; public string kind; public Enemy enemy; public Slab chunk; public string etype; public Vector3 pos; public bool hasPos; public Projectile proj; public object prop; }
 
-    public class HandIn { public string side; public bool present, pinch, grip, open = true; public Vector3 pos, vel, palm, palmN, wrist, fwd; public Vector3[] pts; public int nPts; public float pinchD = 9; }   // pinchD：拇指尖到食指尖的距离（快捏上了 = 正在去抓，不当成拍）   // palmN：手心朝外的法线   // pts：接触用的点（掌心 + 五个指尖 + 食指中节）
+    public class HandIn { public string side; public bool present, pinch, grip, open = true; public Vector3 pos, vel, palm, palmN, wrist, fwd; public Vector3[] pts; public int nPts; public float pinchD = 9, scale = 1; public bool coasting, opened = true; }   // 12-09：scale 手的大小（手掌长 ÷ 8.8cm），opened 这一帧手是张开的（至少没蜷起来），coasting 追踪丢了、正按速度往前推   // pinchD：拇指尖到食指尖的距离（快捏上了 = 正在去抓，不当成拍）   // palmN：手心朝外的法线   // pts：接触用的点（掌心 + 五个指尖 + 食指中节）
     public class GameInput { public bool hasHead; public Vector3 headPos, headFwd; public bool hasGaze, eyeGaze = true; public Ray gaze; public List<HandIn> hands; }   // eyeGaze=false：眼动拿不到，gaze 是头部朝向
 
     public class MonsterGame
@@ -55,9 +55,11 @@ namespace Monster.Game
             foreach (var s in city.stations) { s.online = !s.backup; s.armor = Mathf.Max(1, level.armor); s.restart = -1; }   // 备用电站开局不供电
             totalMods = city.buildings.Sum(b => b.maxH);
             if (level.tutorial) { tut = new Tutorial(this); tut.Begin(); }
+            else if (!string.IsNullOrEmpty(level.goals)) goals = new SideGoals(this, level.goals);
         }
 
-        public void Emit(Ev e) { events.Add(e); tut?.OnEvent(e); }
+        public SideGoals goals;   // 12-09：每关 2～3 个小目标（教学关没有）
+        public void Emit(Ev e) { events.Add(e); tut?.OnEvent(e); if (e.type != "goal_step" && e.type != "goal_done") goals?.OnEvent(e); }
         public void Later(float t, Action fn) => pending.Add((t, fn));
         public List<Ev> DrainEvents() { var e = new List<Ev>(events); events.Clear(); return e; }
 
@@ -419,6 +421,14 @@ namespace Monster.Game
             rage = Mathf.Min(Cfg.RageMax, rage);
             if (rage >= Cfg.RageMax && !rageTold) { rageTold = true; Emit(new Ev { type = "rage_full" }); } else if (rage < Cfg.RageMax) rageTold = false;
             idle = 0;
+        }
+
+        /// <summary>直接加怒气（小目标奖励用）：不涨通缉；满了照常发 rage_full</summary>
+        public void AddRage(float n)
+        {
+            if (result != null) return;
+            rage = Mathf.Min(Cfg.RageMax, rage + n);
+            if (rage >= Cfg.RageMax && !rageTold) { rageTold = true; Emit(new Ev { type = "rage_full" }); }
         }
 
         public void Heal(float n)
@@ -814,6 +824,7 @@ namespace Monster.Game
         readonly HashSet<int> liftIntent = new();
         readonly List<HandIn> liveBuf = new(); readonly List<string> keyBuf = new();
         public bool AnyBuildingAt(Vector3 p, float pad) { foreach (var b in city.buildings) if (b.h > 0 && InsideBuilding(b, p, pad)) return true; return false; }
+        readonly List<string> goneBuf = new(); readonly Dictionary<string, float> goneT = new();
         static HandIn Side(List<HandIn> l, string side) { foreach (var h in l) if (h.side == side) return h; return null; }
         void TickHands(float dt, List<HandIn> hands, Ray? g)
         {
@@ -825,6 +836,14 @@ namespace Monster.Game
             if (live.Count == 2 && !held.ContainsKey("both"))
                 foreach (var b in city.buildings)
                     if (b.h > 0 && InsideBuilding(b, live[0].pos, 0.04f) && InsideBuilding(b, live[1].pos, 0.04f)) liftIntent.Add(b.id);
+            // 12-09：手彻底跟丢（输入层的 0.5 秒滑行宽限也过了）再过 0.3 秒，手里的东西顺势掉下去 —— 以前会一直悬在半空等手回来
+            goneBuf.Clear(); foreach (var k in held.Keys) goneBuf.Add(k);
+            foreach (var k in goneBuf)
+            {
+                bool there = k == "both" ? Side(live, "left") != null && Side(live, "right") != null : Side(live, k) != null;
+                goneT[k] = there ? 0 : goneT.GetValueOrDefault(k) + dt;
+                if (goneT[k] > 0.3f) { goneT[k] = 0; Release(k, Vector3.zero, null); }
+            }
             TickOrbs(dt, live);
             TickWrap(dt, live);
             TickCombo(dt, live);
@@ -862,9 +881,12 @@ namespace Monster.Game
                 }
                 // 11-11：捏或握都算“合手”；合手那一刻起 0.3 秒内按优先级尝试抓（真机：常常先合手、再靠过去）：
                 // 飞来的导弹 → 追兵载具 → 路上的民用车 / 树（表现层摘下来）→ 双手拔楼 → 单手从侧面握楼（整栋拿起来）
+                // 12-09 改版：握拳抓东西要“刚张开过（0.6 秒内）、再合上、手不是在快速挥动”才算 —— 半蜷着的放松手路过车、楼不会被吸到手上；捏合不受这条限制
                 bool closed = h.pinch || h.grip;
-                if (closed && !wasPinch) pinchStart[id] = time;
-                if (closed && time - pinchStart.GetValueOrDefault(id, -9) < 0.3f && TryGrab(h, live)) continue;
+                if (h.opened) openAt[id] = time;
+                if (closed && !wasPinch) { pinchStart[id] = time; grabOk[id] = h.pinch || (time - openAt.GetValueOrDefault(id, -9) < 0.6f && h.vel.magnitude < 0.9f); }
+                if (!closed) UpdateGrabHint(h); else if (time - pinchStart.GetValueOrDefault(id, -9) > 0.3f) ClearHint(id);
+                if (closed && time - pinchStart.GetValueOrDefault(id, -9) < 0.3f && grabOk.GetValueOrDefault(id) && TryGrab(h, live)) { ClearHint(id); continue; }
                 if (h.grip && !h.pinch && h.vel.magnitude < Cfg.SmashV) continue;   // 握着拳慢慢移动不压楼；握拳快速砸下去照样算拍
                 float speed = h.vel.magnitude;
                 if (speed > Cfg.SwatV) Swat(h);
@@ -955,14 +977,42 @@ namespace Monster.Game
             }
         }
 
+        // ═══════════ 抓取吸附（12-09 改版）═══════════
+        // 手正在合拢（拇指食指靠近，或刚张开过又开始蜷）时，在 AssistR（11cm）内找最近的可抓目标，记成这只手的“预选”：
+        // 表现层给它套一圈亮描边（EnemyView / GameView 读 grabHint），手一合上就抓它 —— 不用精确对准 GrabR（7.5cm）里面。
+        public const float AssistR = 0.11f;
+        public class GrabHint { public Enemy enemy; public Vector3 prop; public bool hasProp; public float since; }
+        public readonly Dictionary<string, GrabHint> grabHint = new();
+        readonly Dictionary<string, float> openAt = new();
+        readonly Dictionary<string, bool> grabOk = new();
+        /// <summary>表现层提供：pos 附近 r 内最近一辆能拿的民用车的位置（只看不摘）</summary>
+        public Func<Vector3, float, Vector3?> PeekProp;
+        void ClearHint(string id) => grabHint.Remove(id);
+        void UpdateGrabHint(HandIn h)
+        {
+            var id = h.side;
+            bool reaching = h.pinchD < 0.085f * h.scale || (!h.opened && time - openAt.GetValueOrDefault(id, -9) < 0.6f);
+            if (!reaching || held.ContainsKey(id) || held.ContainsKey("both") || h.vel.magnitude > 1.2f) { ClearHint(id); return; }
+            var e = NearestEnemy(h.pos, AssistR);
+            Vector3? pp = e == null ? PeekProp?.Invoke(h.pos, AssistR) : null;
+            if (e == null && pp == null) { ClearHint(id); return; }
+            if (!grabHint.TryGetValue(id, out var gh)) grabHint[id] = gh = new GrabHint { since = time };
+            if (gh.enemy != e || (pp.HasValue && (!gh.hasProp || (gh.prop - pp.Value).sqrMagnitude > 1e-4f))) gh.since = time;
+            gh.enemy = e; gh.hasProp = pp.HasValue; gh.prop = pp.GetValueOrDefault();
+        }
+
         bool TryGrab(HandIn h, List<HandIn> live)
         {
             var id = h.side;
             if (held.ContainsKey(id)) return false;
             if (GrabProjectile(id, h.pos)) return true;
             var e = NearestEnemy(h.pos, Cfg.GrabR);
+            // 预选的目标还在 AssistR 里、还能抓：优先抓它（手合上时略偏一点也能抓到）
+            if (e == null && grabHint.TryGetValue(id, out var gh) && gh.enemy != null && !gh.enemy.dead && gh.enemy.state == EState.Move
+                && Vector3.Distance(gh.enemy.pos, h.pos) - Enemies.R(gh.enemy) < AssistR) e = gh.enemy;
             if (e != null && GrabEnemy(id, e)) { HoldAt(id, h.pos); return true; }
             var prop = TakeProp?.Invoke(h.pos, Cfg.GrabR);
+            if (prop == null && grabHint.TryGetValue(id, out var gp) && gp.hasProp && Vector3.Distance(gp.prop, h.pos) < AssistR) prop = TakeProp?.Invoke(gp.prop, 0.02f);
             if (prop != null) { held[id] = new Held { kind = "prop", prop = prop, pos = h.pos, hasPos = true, etype = "civ" }; Emit(new Ev { type = "grab", id = -1, pos = h.pos, kind = "prop" }); return true; }
             // 双手拔楼：两只手都合上、都在同一栋楼旁边
             var o = live.FirstOrDefault(x => x.side != id && (x.pinch || x.grip) && !held.ContainsKey(x.side));
@@ -985,13 +1035,13 @@ namespace Monster.Game
 
         // ═══════════ 环握（11-11 用户：为什么拿不起整栋楼）═══════════
         // 原来拿楼要“捏”（拇指食指相距 4cm 内）或“握”（四指蜷成拳），可楼有 5～9cm 宽：手环着楼身时手指是半张开的，两个条件都满足不了。
-        // 环握 = 拇指在楼的一侧、四指在另一侧（楼夹在虎口里），往里一收（或贴着楼停 0.2 秒）→ 整栋拿起来；
-        // 楼太宽一只手环不住：两只手掌一左一右夹住，停 0.25 秒 → 双手抱起来。环握期间这栋楼不会被这只手拍 / 压坏。
+        // 环握 = 拇指在楼的一侧、四指在另一侧（楼夹在虎口里），往里一收 → 整栋拿起来（12-09 起不再有“停住就拿”）；
+        // 楼太宽一只手环不住：两只手掌一左一右夹住，往里一夹 → 双手抱起来。环握期间这栋楼不会被这只手拍 / 压坏。
         static Vector3 WrapMid(HandIn h) => h.nPts >= 4 ? (h.pts[1] + (h.pts[2] + h.pts[3]) * 0.5f) * 0.5f : h.pos;
         static float WrapSpan(HandIn h) => h.nPts >= 4 ? Vector3.Distance(h.pts[1], (h.pts[2] + h.pts[3]) * 0.5f) : 9;
         readonly Dictionary<string, (int id, float t, float span0)> wrapState = new();
         readonly Dictionary<string, float> wrapBlock = new();   // 刚松手的那只手 0.8 秒内不再环握（不然张开的手还在楼群里，马上又握起旁边一栋）
-        (int id, float t) hugState = (-1, 0); float hugBlock;
+        (int id, float t, float gmax) hugState = (-1, 0, 0); float hugBlock;
         static float DistToSegXZ(Vector3 c, Vector3 a, Vector3 b)
         {
             var ab = new Vector2(b.x - a.x, b.z - a.z); var ac = new Vector2(c.x - a.x, c.z - a.z);
@@ -1028,9 +1078,9 @@ namespace Monster.Game
                 st = (st.Item1, st.Item2 + dt, Mathf.Max(st.Item3, span));
                 wrapState[id] = st;
                 bool squeeze = st.Item3 - span > 0.012f || span < best.Foot + 0.02f;                 // 往里收了 1.2cm，或手指已经贴到楼身
-                // 收手 = 马上拿起；没收手、只是环着不动：要几乎静止停满 0.5 秒（手在楼群里路过 / 伸过去拍别的楼不会误拿）
+                // 12-09 改版：只认“收手”这一个动作 —— 去掉了“环着不动停满 0.5 秒自动拿起”（手停在楼边想事情会被误拿）
                 float sp = h.vel.magnitude;
-                if (((squeeze && st.Item2 > 0.08f && sp < 0.6f) || (st.Item2 > 0.5f && sp < 0.2f)) && Uproot(id, best))
+                if (squeeze && st.Item2 > 0.08f && sp < 0.6f && Uproot(id, best))
                 {
                     var hd = held[id]; hd.wrap = true; hd.span0 = Mathf.Max(span, 0.03f); hd.grabY = Mathf.Clamp(mid.y - best.Base.y, 0, best.TopH(best.maxH));
                     HoldAt(id, mid); wrapState.Remove(id);
@@ -1038,7 +1088,7 @@ namespace Monster.Game
             }
             // 双手抱：两只手掌一左一右夹住同一栋楼
             HandIn L = Side(live, "left"), R = Side(live, "right");
-            if (L == null || R == null || held.Count > 0 || time < hugBlock) { hugState = (-1, 0); return; }
+            if (L == null || R == null || held.Count > 0 || time < hugBlock) { hugState = (-1, 0, 0); return; }
             float gap = Vector3.Distance(L.palm, R.palm); var pm = (L.palm + R.palm) * 0.5f;
             Building hug = null;
             foreach (var b in city.buildings)
@@ -1050,13 +1100,14 @@ namespace Monster.Game
                 if (Vector3.Dot(L.palm - c, R.palm - c) > 0) continue;                                // 两只手要在楼的两侧
                 hug = b; break;
             }
-            if (hug == null) { hugState = (-1, 0); return; }
+            if (hug == null) { hugState = (-1, 0, 0); return; }
             liftIntent.Add(hug.id);
-            hugState = hugState.id == hug.id ? (hug.id, hugState.t + dt) : (hug.id, 0f);
-            if (hugState.t > 0.25f && L.vel.magnitude < 0.5f && R.vel.magnitude < 0.5f && Uproot("both", hug))
+            hugState = hugState.id == hug.id ? (hug.id, hugState.t + dt, Mathf.Max(hugState.gmax, gap)) : (hug.id, 0f, gap);
+            // 12-09 改版：双手抱也要“往里一夹”（两掌间距比刚夹住时缩了 1cm）才拿起，不再是夹着停 0.25 秒就自动拿
+            if (hugState.t > 0.06f && hugState.gmax - gap > 0.01f && L.vel.magnitude < 0.6f && R.vel.magnitude < 0.6f && Uproot("both", hug))
             {
                 var hd = held["both"]; hd.wrap = true; hd.span0 = gap; hd.grabY = Mathf.Clamp(pm.y - hug.Base.y, 0, hug.TopH(hug.maxH));
-                HoldAt("both", pm); hugState = (-1, 0);
+                HoldAt("both", pm); hugState = (-1, 0, 0);
             }
         }
 

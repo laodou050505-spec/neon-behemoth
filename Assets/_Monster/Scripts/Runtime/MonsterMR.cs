@@ -41,6 +41,26 @@ namespace Monster
 
         void OnApplicationPause(bool paused) { if (!paused) ApplyPassthrough(); }
 
+        // 12-09 改版方案：系统重置位置（长按 Home 回中）后城市跟着重新对齐 —— 回中会把整个追踪空间挪到玩家当前的位置 / 朝向，
+        // 不处理的话城市还留在旧坐标里（跑到身边、身后，甚至压在身上）。两路都接：PICO 自己的回中回调 + Unity 的追踪原点变化事件；
+        // 收到后下一帧（新姿态已经生效）再按玩家此刻的头重新 Align。设追踪原点为地面那一次也会触发这个事件，开局 2 秒内的不算
+        readonly System.Collections.Generic.List<XRInputSubsystem> watched = new();
+        bool recenterPending; float sinceStart, sinceFloor = -1;
+        void OnEnable() { PXR_Plugin.System.RecenterSuccess += OnRecenter; }
+        void OnDisable()
+        {
+            PXR_Plugin.System.RecenterSuccess -= OnRecenter;
+            foreach (var s in watched) if (s != null) s.trackingOriginUpdated -= OnOriginUpdated;
+            watched.Clear();
+        }
+        void OnRecenter() { if (sinceStart > 2f) { recenterPending = true; Debug.Log("[怪兽] 系统回中 → 重新对齐城市"); } }
+        void OnOriginUpdated(XRInputSubsystem s) { if (floorSet && sinceFloor > 1.5f) OnRecenter(); }   // 刚设地面原点触发的那次不算
+        void WatchOrigin()
+        {
+            var subs = new System.Collections.Generic.List<XRInputSubsystem>(); SubsystemManager.GetSubsystems(subs);
+            foreach (var s in subs) if (!watched.Contains(s)) { s.trackingOriginUpdated += OnOriginUpdated; watched.Add(s); }
+        }
+
         void ApplyPassthrough()
         {
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
@@ -396,8 +416,12 @@ namespace Monster
         void Update()
         {
             CheckResult();
+            sinceStart += Time.unscaledDeltaTime;
             if (XRSettings.isDeviceActive && cam)
             {
+                if (watched.Count == 0) WatchOrigin();
+                if (recenterPending) { recenterPending = false; if (aligned) Align(); }
+                if (floorSet) sinceFloor += Time.unscaledDeltaTime;
                 if (!aligned && cam.transform.localPosition.sqrMagnitude > 0.01f) Align();
                 if (!floorSet)
                 {

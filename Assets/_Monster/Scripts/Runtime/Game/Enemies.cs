@@ -241,7 +241,7 @@ namespace Monster.Game
                     DriveRoad(e, dt, T.speed, rng, HeadGoal(e.zone, head));
                     e.aim = aim;
                     // 11-17 合常理：子弹不穿楼（见 MonsterGame.ShotStopped）—— 被楼 / 桌子挡着看不见玩家就先不开火，过一会儿再看
-                    if (e.cd <= 0) { if (game.LineBlocked(Muzzle(e), head)) e.cd = HoldFire; else { e.cd = rng.Range(2.2f, 3.2f); Fire(game, e, "bullet", 1, 1); } }
+                    if (e.cd <= 0) { if (game.LineBlocked(Muzzle(e), head)) { e.cd = HoldFire; e.blockT = 1; } else { e.blockT = 0; e.cd = rng.Range(2.2f, 3.2f); Fire(game, e, "bullet", 1, 1); } }
                     break;
                 case "apc":
                     DriveRoad(e, dt, T.speed, rng, HeadGoal(e.zone, head));
@@ -286,7 +286,7 @@ namespace Monster.Game
                         var target = head + new Vector3(Mathf.Cos(ang) * e.orbitR, e.orbitH, Mathf.Sin(ang) * e.orbitR);
                         FlyToward(e, target, dt, T.speed, false);
                         e.aim = aim;
-                        if (e.cd <= 0) { if (game.LineBlocked(Muzzle(e), head)) e.cd = HoldFire; else { e.cd = rng.Range(3, 4); e.burst = 4; } }
+                        if (e.cd <= 0) { if (game.LineBlocked(Muzzle(e), head)) { e.cd = HoldFire; e.blockT = 1; } else { e.blockT = 0; e.cd = rng.Range(3, 4); e.burst = 4; } }
                         if (e.burst > 0) { e.burstCd -= dt; if (e.burstCd <= 0) { e.burstCd = 0.12f; e.burst--; Fire(game, e, "bullet", 1, 1); } }
                         break;
                     }
@@ -342,6 +342,28 @@ namespace Monster.Game
         // 11-13 用户：旁边有柜子时飞机不要穿进柜子 —— 飞行单位以前只管朝玩家头部附近飞，完全不看桌子 / 柜子和上面的楼。
         // 现在每帧查“现在的位置”和“前方 0.5 秒处”的净空高度（MonsterGame.Clearance），比它低就平滑拉高（像贴着地形飞），已经在家具范围里的直接顶上去。
         // 离玩家头部水平 0.3m 以内不管（那里是玩家自己站 / 坐的地方，无人机和俯冲的战斗机要能够到头）
+        /// <summary>
+        /// 12-09 改版方案（PICO 反馈“危险不清”）：这台追兵此刻是不是正瞄着玩家、马上要打过来（0 = 没有，1 = 马上）—— 表现层据此给它亮红描边。
+        /// 只算“真的要打到你”的那几秒：导弹车锁定中、机甲蓄力中、坦克开炮前 1 秒、警车 / 船开枪前 0.6 秒、直升机连射中和开火前 0.6 秒、
+        /// 战斗机俯冲中、无人机离头 0.6m 内；上一次看玩家被楼挡着的（blockT > 0）不算 —— 被挡着就不会开火，描红只会让人分不清
+        /// </summary>
+        public static float Threat(Enemy e)
+        {
+            if (e.dead || e.state != EState.Move || e.air || e.stagger > 0) return 0;
+            float Ramp(float lead) => e.cd <= lead ? Mathf.Clamp01(1 - e.cd / lead) * 0.6f + 0.4f : 0;
+            switch (e.type)
+            {
+                case "rocket": case "sam": return e.lockT > 0 ? 1 : 0;
+                case "mech": return e.charging ? 1 : 0;
+                case "tank": return e.blockT > 0 ? 0 : Ramp(1f);
+                case "police": case "boat": return e.blockT > 0 ? 0 : Ramp(0.6f);
+                case "heli": return e.burst > 0 ? 1 : e.blockT > 0 ? 0 : Ramp(0.6f);
+                case "jet": return e.phase == "dive" ? 1 : 0;
+                // 无人机：表现层按离头的距离算（EnemyView）
+            }
+            return 0;
+        }
+
         public const float HoldFire = 0.35f, TankPatience = 2.5f;   // 被挡住时隔多久再看一次；坦克连着被挡多久就直接开炮
         public static bool NoClear;   // 体检用：关掉避让，对比“不避让时会钻进去多少次”
         static void KeepClear(MonsterGame game, Enemy e, Vector3 p0, float dt)

@@ -132,6 +132,22 @@ namespace Monster
             best.hidden = true; best.wait = R(25f, 40f); best.t.localScale = Vector3.zero;
             return true;
         }
+        /// <summary>12-09：只看不摘 —— p 附近 r 内最近一辆能拿的车（评分和 TryTake 一样），给抓取吸附的预选描边用</summary>
+        public bool Peek(Vector3 p, float r, out Mesh mesh, out Material mat, out Matrix4x4 m)
+        {
+            mesh = null; mat = null; m = default; Car best = null; float bd = float.MaxValue;
+            foreach (var L in lanes) foreach (var c in L.cars)
+            {
+                if (c.hidden || c.t.localScale.x < 0.5f) continue;
+                float d = Vector3.Distance(c.t.position, p) - c.len * scale * 0.35f;
+                if (d < r && d < bd) { bd = d; best = c; }
+            }
+            if (best == null) return false;
+            var mf = best.t.GetComponent<MeshFilter>(); var mr = best.t.GetComponent<MeshRenderer>();
+            if (!mf || !mr) return false;
+            mesh = mf.sharedMesh; mat = mr.sharedMaterial; m = best.t.localToWorldMatrix;
+            return true;
+        }
         /// <summary>普通轿车的世界长度（追兵里的警车 / 皮卡等按它统一大小）</summary>
         public float TypicalLen()
         {

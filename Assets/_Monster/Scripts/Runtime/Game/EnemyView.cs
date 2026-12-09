@@ -32,7 +32,7 @@ namespace Monster.Game
             foreach (var t in Object.FindObjectsByType<Monster.Traffic>(FindObjectsSortMode.None)) { if (t.vmax < Monster.Traffic.Vmax * 0.9f) continue; float l = t.TypicalLen(); if (l > 0) { civLen = l; break; } }
             return civLen;
         }
-        class V { public Transform root, body, turret, barrel, launcher, radar, beacon, legL, legR, armL, armR, shield, torso; public readonly List<(Transform t, Vector3 axis, float speed)> spin = new(); public Vector3 barrelPos, legLp; public Quaternion turretRot, barrelRot, launcherRot, legLr, legRr, armLr, armRr, shieldRot; public float walk; public Enemy e; public Vector3 lastPos; public bool flying; public MaterialPropertyBlock mpb; public Renderer beaconR; public Transform launchYaw; public Vector3 muzzleL, muzzleAx; public MechRig mech; }
+        class V { public Transform root, body, turret, barrel, launcher, radar, beacon, legL, legR, armL, armR, shield, torso; public readonly List<(Transform t, Vector3 axis, float speed)> spin = new(); public Vector3 barrelPos, legLp; public Quaternion turretRot, barrelRot, launcherRot, legLr, legRr, armLr, armRr, shieldRot; public float walk; public Enemy e; public Vector3 lastPos; public bool flying; public MaterialPropertyBlock mpb; public Renderer beaconR; public Transform launchYaw; public Vector3 muzzleL, muzzleAx; public MechRig mech; public Renderer[] rs; public float threat, hint; public MaterialPropertyBlock redMpb; }
         readonly Dictionary<int, V> views = new();
         readonly Dictionary<string, GameObject> prefabs = new();
         readonly Dictionary<string, Material> mats = new();
@@ -105,6 +105,7 @@ namespace Monster.Game
             }
             if (v.legL) { v.legLr = v.legL.localRotation; v.legRr = v.legR.localRotation; v.armLr = v.armL.localRotation; v.armRr = v.armR.localRotation; }
             if (v.beacon) v.beaconR = v.beacon.GetComponent<Renderer>();
+            { var list = new List<Renderer>(); foreach (var r in v.root.GetComponentsInChildren<Renderer>(true)) if (r != v.beaconR) list.Add(r); v.rs = list.ToArray(); }
             foreach (var n in new[] { "rotor", "rotor0", "rotor1", "rotor2", "rotor3" }) { var t = F(n); if (t) v.spin.Add((t, Vector3.up, n == "rotor" ? 1400 : 2200)); }
             var tr = F("tail_rotor"); if (tr) v.spin.Add((tr, Vector3.right, 2400));
             if (v.radar) v.spin.Add((v.radar, Vector3.up, 90));
@@ -278,6 +279,29 @@ namespace Monster.Game
                 v.launcher.localRotation = v.launcherRot * Quaternion.Euler(Mathf.Clamp01(e.launcher) * 55, 0, 0);
                 e.muzzle = v.launcher.TransformPoint(v.muzzleL);
                 e.muzzleDir = v.launcher.TransformDirection(v.muzzleAx).normalized;
+            }
+            // 12-09：正瞄着玩家的追兵亮红描边（Enemies.Threat）：描边变红、加粗，一秒闪两下；越接近开火闪得越实。
+            // 0.12 秒淡入淡出，不会一帧红一帧不红地跳；没有威胁时清掉属性块（恢复默认描边、不影响合批）
+            {
+                float want = Enemies.Threat(e);
+                if (e.type == "drone") want = Mathf.Clamp01((0.6f - Vector3.Distance(e.pos, game.headPos)) / 0.3f);
+                v.threat = Mathf.MoveTowards(v.threat, want, dt / 0.12f);
+                // 12-09：手正伸过来、快合上了（MonsterGame.grabHint 预选了它）→ 青白描边，压过红色：“合手就抓它”
+                bool hinted = false; foreach (var gh in game.grabHint.Values) if (gh.enemy == e) { hinted = true; break; }
+                v.hint = Mathf.MoveTowards(v.hint, hinted ? 1 : 0, dt / 0.08f);
+                if (v.threat > 0.01f || v.hint > 0.01f)
+                {
+                    v.redMpb ??= new MaterialPropertyBlock();
+                    float pulse = 0.65f + 0.35f * Mathf.Sin(t * Mathf.PI * 4);
+                    float k = v.threat * Mathf.Lerp(pulse, 1, v.threat * v.threat);
+                    var oc = Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(1f, 0.08f, 0.06f), k);
+                    float ow = Mathf.Lerp(e.type == "mech" ? 0.0013f : 0.0011f, 0.0045f, k);
+                    oc = Color.Lerp(oc, new Color(0.55f, 1f, 0.95f), v.hint); ow = Mathf.Lerp(ow, 0.0065f, v.hint);
+                    v.redMpb.SetColor("_OutlineColor", oc);
+                    v.redMpb.SetFloat("_OutlineWidth", ow);
+                    foreach (var r in v.rs) if (r) r.SetPropertyBlock(v.redMpb);
+                }
+                else if (v.redMpb != null) { foreach (var r in v.rs) if (r) r.SetPropertyBlock(null); v.redMpb = null; }
             }
             // 警灯
             if (v.beaconR)
