@@ -117,6 +117,7 @@ namespace Monster
     public class Building
     {
         public int id; public Zone zone; public float a, b;
+        public float capH;   // 12-10 VR：整栋楼最高多高（设计尺寸，0 = 不限）；搭模块时减少标准层数来满足
         public BuildingKind kind; public Style style;
         public int h, maxH; public float modH, fw, fd; public int seed;
         public float lotW, lotD;   // 整块地块尺寸（楼等比缩放后剩下的地做院子）
@@ -156,6 +157,9 @@ namespace Monster
     public class LevelSpec
     {
         public int towers = 2, power = 1; public bool backup, near;
+        // 12-10 VR「全境沉浸」手工布局：塔 / 电站放在第一块城区的哪个街区（街区坐标 bx, by）；null = 照旧随机。
+        // vr = 城市围着玩家一圈（玩家在城区正中）：塔 / 电站在街区里取离玩家最近的那块地
+        public Vector2Int[] towerBlocks, stationBlocks; public bool vr;
         public static LevelSpec Tutorial => new() { towers = 2, power = 1, near = true };
     }
 
@@ -273,9 +277,12 @@ namespace Monster
         }
 
         int nextId = 1;
+        /// <summary>12-10 VR：普通楼按“离玩家第几圈”限高（设计坐标 → 最多几层）；null = 不限</summary>
+        System.Func<Zone, float, float, float> floorCap;
         Building Make(Zone z, float a, float b, BuildingKind kind, Style style, int h, float modH, float fw, float fd, Rng rng)
         {
             var bd = new Building { id = nextId++, zone = z, a = a, b = b, kind = kind, style = style, h = h, maxH = h, modH = modH, fw = fw, fd = fd, seed = rng.Int(0, 99999) };
+            if (floorCap != null && kind == BuildingKind.House) bd.capH = floorCap(z, a, b);
             buildings.Add(bd); byId[bd.id] = bd;
             return bd;
         }
@@ -284,6 +291,18 @@ namespace Monster
         {
             var c = new CityLayout { zones = zones };
             var rng = new Rng((uint)seed);
+            if (level.vr)
+            {
+                // 12-10 VR：楼到腰到胸（城区地面约在眼高 − 0.95m）—— 近圈（第 1 圈）楼高不超过 0.45m、中圈 0.6m（塔要比它们高出一截）、外两圈 0.85 / 1.15m（往外渐高，衬出纵深）。
+                // 圈数 = 到玩家所在街区的切比雪夫距离（街区间距设计尺寸 0.3m）；高度按真实尺寸（× VrLevels.K）算
+                float[] capH = { 0.45f, 0.45f, 0.6f, 0.85f, 1.15f };
+                // 真实层高要等搭模块时才知道（还随占地缩放），这里只记“最高多高”（设计尺寸），CityBuilder.BuildFromModules 按它减标准层
+                c.floorCap = (z, a, b) =>
+                {
+                    int ring = Mathf.RoundToInt(Mathf.Max(Mathf.Abs(a - z.w / 2), Mathf.Abs(b - z.h / 2)) / (3 * CityConst.Cell));
+                    return capH[Mathf.Clamp(ring, 0, capH.Length - 1)] / VrLevels.K;
+                };
+            }
             var free = new Dictionary<Zone, List<Block>>();
             foreach (var z in zones) free[z] = rng.Shuffle(Blocks(z));
             var ground = zones.FindAll(z => free[z].Count > 0);
@@ -296,6 +315,16 @@ namespace Monster
                 int i = prefer != null ? l.FindIndex(prefer) : 0; if (i < 0) i = 0;
                 var b = l[i]; l.RemoveAt(i); return b;
             }
+            // 手工布局：按街区坐标取（街区格子 gx = 1 + 3bx、gy = 1 + 3by）
+            Block TakeAt(Zone z, Vector2Int at)
+            {
+                var l = free[z]; int i = l.FindIndex(b => (b.gx - 1) / 3 == at.x && (b.gy - 1) / 3 == at.y);
+                if (i < 0) { Debug.LogWarning($"[怪兽] 手工布局：街区 {at} 不存在或已被占用"); return null; }
+                var bk = l[i]; l.RemoveAt(i); return bk;
+            }
+            // VR：离玩家（城区正中）的距离
+            float ToCenter(Zone z, float a, float b) => new Vector2(a - z.w / 2, b - z.h / 2).sqrMagnitude;
+            int stationAt = 0;
 
             var partial = new List<(Zone z, Block blk, List<Lot> rest)>();   // 塔 / 电站所在街区里剩下的地块
             // 空间小的时候（安全区小）塔 + 电站最多占全部街区的四成，剩下的留给普通楼：塔数自动减少
@@ -307,34 +336,52 @@ namespace Monster
             { var east = rockOrder.Find(z0 => z0.id == "east"); if (east != null && rockOrder.Count > 2) { rockOrder.Remove(east); rockOrder.Insert(1, east); } }
             for (int i = 0; i < towers; i++)
             {
-                Zone z = null;
-                // 12-08：现实入侵的几块城区轮着放塔（主城 → 右翼 → 左翼），放满了就顺延到下一块
-                for (int kk = 0; kk < rockOrder.Count && z == null; kk++) { var cz = rockOrder[(i + kk) % rockOrder.Count]; if (HasFree(cz)) z = cz; }
-                if (rockOrder.Count == 0) z = PickZone(TowerOrder[i % TowerOrder.Length]);
-                var blk = z != null ? Take(z, z.kind == ZoneKind.Table ? b => !IsFront(z, b) : null) : null;
+                Zone z = null; Block blk;
+                if (level.towerBlocks != null)
+                {
+                    if (i >= level.towerBlocks.Length) break;
+                    z = zones[0]; blk = TakeAt(z, level.towerBlocks[i]);
+                }
+                else
+                {
+                    // 12-08：现实入侵的几块城区轮着放塔（主城 → 右翼 → 左翼），放满了就顺延到下一块
+                    for (int kk = 0; kk < rockOrder.Count && z == null; kk++) { var cz = rockOrder[(i + kk) % rockOrder.Count]; if (HasFree(cz)) z = cz; }
+                    if (rockOrder.Count == 0) z = PickZone(TowerOrder[i % TowerOrder.Length]);
+                    blk = z != null ? Take(z, z.kind == ZoneKind.Table ? b => !IsFront(z, b) : null) : null;
+                }
                 if (blk == null) break;
                 // 11-11 用户：塔 / 电站的地基范围太大、周围太空 —— 原来各占一整个街区（20×20cm，塔才 8.5cm 宽，四周全是空广场）。
                 // 现在塔只占街区四块地里的一块（靠玩家那排、左右随机），其余三块照常盖矮楼（见下面 partial）
                 var tl = Lots(blk, "four"); int ti = 0;
+                if (level.vr) { for (int k = 1; k < tl.Count; k++) if (ToCenter(z, blk.a + tl[k].da, blk.b + tl[k].db) < ToCenter(z, blk.a + tl[ti].da, blk.b + tl[ti].db)) ti = k; }
+                else
                 for (int k = 1; k < tl.Count; k++) if (tl[k].db > tl[ti].db + 1e-4f || (Mathf.Abs(tl[k].db - tl[ti].db) < 1e-4f && rng.Chance(0.5f))) ti = k;
                 var tlot = tl[ti]; tl.RemoveAt(ti); partial.Add((z, blk, tl));
                 float tfw = Mathf.Min(0.078f, Mathf.Min(tlot.w, tlot.d) - 0.006f);
-                var t = c.Make(z, blk.a + tlot.da, blk.b + tlot.db, BuildingKind.Tower, Style.Tower, 6, 0.05f, tfw, tfw, rng);
+                var t = c.Make(z, blk.a + tlot.da, blk.b + tlot.db, BuildingKind.Tower, Style.Tower, level.vr ? 9 : 6, 0.05f, tfw, tfw, rng);   // VR：塔加高，比中圈的楼高出一截
                 t.lotW = tlot.w; t.lotD = tlot.d;
                 ColorUtility.TryParseHtmlString(TowerColors[i % TowerColors.Length], out t.color);
                 c.towers.Add(t);
             }
             Building AddStation(Building tower, bool backup)
             {
-                Zone z;
-                var table = ground.Find(x => x.kind == ZoneKind.Table && HasFree(x));
-                if (level.near && table != null) z = table;
+                Zone z; Block blk;
+                if (level.stationBlocks != null)
+                {
+                    if (stationAt >= level.stationBlocks.Length) return null;
+                    z = zones[0]; blk = TakeAt(z, level.stationBlocks[stationAt++]);
+                }
                 else
                 {
-                    var others = ground.FindAll(x => x != tower.zone && HasFree(x));
-                    z = others.Count > 0 && (rng.Chance(0.7f) || !HasFree(tower.zone)) ? rng.Pick(others) : (HasFree(tower.zone) ? tower.zone : ground.Find(HasFree));
+                    var table = ground.Find(x => x.kind == ZoneKind.Table && HasFree(x));
+                    if (level.near && table != null) z = table;
+                    else
+                    {
+                        var others = ground.FindAll(x => x != tower.zone && HasFree(x));
+                        z = others.Count > 0 && (rng.Chance(0.7f) || !HasFree(tower.zone)) ? rng.Pick(others) : (HasFree(tower.zone) ? tower.zone : ground.Find(HasFree));
+                    }
+                    blk = z != null ? Take(z, level.near && z.kind == ZoneKind.Table ? b => IsFront(z, b) : null) : null;
                 }
-                var blk = z != null ? Take(z, level.near && z.kind == ZoneKind.Table ? b => IsFront(z, b) : null) : null;
                 if (blk == null) return null;
                 // 电站：2×2 的街区只占靠玩家的半边（两格宽一格深），另外半边两块地盖矮楼；本来就只有一格深 / 宽的街区占整块。
                 // 电站等比缩到地块里（原来固定 12×9cm，最前排一格深的街区只有 7.6cm 深，电站和广场都铺到了人行道和马路上）
@@ -342,8 +389,16 @@ namespace Monster
                 if (blk.wc >= 2 && blk.hc >= 2)
                 {
                     var halves = Lots(blk, "twoV"); int hi = halves[0].db > halves[1].db ? 0 : 1;
-                    sl = halves[hi];
-                    foreach (var q in Lots(blk, "four")) if (Mathf.Sign(q.db) != Mathf.Sign(sl.db)) rest.Add(q);
+                    bool alongU = false;
+                    if (level.vr)
+                    {
+                        // 12-10 VR：前后分半、左右分半的四个半块里，取离玩家最近的那块（街区在玩家正侧方时就按左右分半），站着伸手就能拍到
+                        var cand = new List<(Lot l, bool u)>(); foreach (var q in halves) cand.Add((q, false)); foreach (var q in Lots(blk, "twoU")) cand.Add((q, true));
+                        int bi = 0; for (int k = 1; k < cand.Count; k++) if (ToCenter(z, blk.a + cand[k].l.da, blk.b + cand[k].l.db) < ToCenter(z, blk.a + cand[bi].l.da, blk.b + cand[bi].l.db)) bi = k;
+                        sl = cand[bi].l; alongU = cand[bi].u;
+                    }
+                    else sl = halves[hi];
+                    foreach (var q in Lots(blk, "four")) if (alongU ? Mathf.Sign(q.da) != Mathf.Sign(sl.da) : Mathf.Sign(q.db) != Mathf.Sign(sl.db)) rest.Add(q);
                 }
                 else sl = Lots(blk, "one")[0];
                 partial.Add((z, blk, rest));

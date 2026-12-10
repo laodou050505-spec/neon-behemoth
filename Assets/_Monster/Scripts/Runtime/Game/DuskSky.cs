@@ -47,7 +47,7 @@ namespace Monster.Game
             foreach (var n in Names)
             {
                 if (n == "_Sun") continue;
-                var c = mat.GetColor(n); c.a *= n == "_Ground" ? 0.38f : 0.68f; mat.SetColor(n, c);
+                var c = mat.GetColor(n); c.a = VrLevels.On ? 1 : c.a * (n == "_Ground" ? 0.38f : 0.68f); mat.SetColor(n, c);   // 12-10 VR：全不透明的天
             }
             // 城市本身的受光也压下来（太阳光 ×0.4；环境光 ×0.48、偏冷）：楼体变成深蓝灰，暖黄的窗才跳得出来（现场对比过两组，见 editor_checks/lights.cs）。场景重新加载时这些值会还原
             {

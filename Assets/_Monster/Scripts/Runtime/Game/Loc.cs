@@ -79,6 +79,7 @@ namespace Monster.Game
             ["教学"] = "Tutorial",
             // 标题 / 结算 / 剧情
             ["开始游戏"] = "Start",
+            ["全境沉浸（VR）"] = "Full Immersion (VR)",
             ["继续"] = "Continue",
             ["选关"] = "Levels",
             ["返回"] = "Back",

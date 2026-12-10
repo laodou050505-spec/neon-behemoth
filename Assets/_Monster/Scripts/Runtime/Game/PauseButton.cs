@@ -23,7 +23,17 @@ namespace Monster.Game
             var pad = view && view.builder != null ? view.builder.pausePad : null;
             bool fur = zone.furniture;
             float D = fur ? 0.052f : 0.035f, WX = fur ? 0.078f : 0.07f, H0 = CityBuilder.PadTop;
-            if (pad.HasValue) root.position = pad.Value;
+            float vrTop = 0;
+            if (VrLevels.On)
+            {
+                // 12-10 VR：城市围着玩家一圈，城区的边在 3 米外 —— 暂停台立在玩家脚边广场的左前方，
+                // 一根柱子把它托到腰的高度（不用弯腰去按），离身体 0.3m 左右，伸手就到
+                var hd = Camera.main ? Camera.main.transform.position : zone.Center;
+                var foot = new Vector3(hd.x, zone.origin.y, hd.z) + zone.v * 0.3f - zone.u * 0.26f;
+                vrTop = Mathf.Clamp(hd.y - 0.72f - zone.origin.y, 0.35f, 0.75f);
+                root.position = foot + Vector3.up * vrTop;
+            }
+            else if (pad.HasValue) root.position = pad.Value;
             else if (view && view.builder != null && view.builder.IsRock(zone))
             {
                 // 12-08 现实入侵（岩石城区，没有路沿预留位）：用户说暂停钮别悬空 —— 放在玩家正前方、主城近边草地上的一块空地上
@@ -51,8 +61,14 @@ namespace Monster.Game
                 root.position = zone.Point(a0, zone.h + 0.036f, 0);
             }
             root.rotation = Quaternion.LookRotation(-zone.v, Vector3.up);   // 本地 −z 朝玩家
+            if (VrLevels.On) root.rotation = Quaternion.LookRotation(zone.v, Vector3.up);   // VR 的城区 v 朝玩家前方（MR 是朝玩家）
             float zc = -(0.0005f + D * 0.5f);
             var dark = CityMaterials.Solid("#231f30"); var rim = CityMaterials.Solid("#6a6f88");
+            if (vrTop > 0)
+            {
+                Part(CityMeshes.Box(), dark, new Vector3(0, -vrTop, zc), new Vector3(0.03f, vrTop, 0.03f));   // 立柱
+                Part(CityMeshes.Box(), rim, new Vector3(0, -vrTop, zc), new Vector3(0.07f, 0.006f, 0.07f));   // 柱脚
+            }
             Part(CityMeshes.Box(), dark, new Vector3(0, 0, zc), new Vector3(WX, H0, D));
             Part(CityMeshes.Box(), rim, new Vector3(0, H0, zc), new Vector3(WX - 0.008f, 0.002f, D - 0.007f));
             capM = new Material(CityMaterials.Glow("#ff4fb8", 1.2f)) { name = "pauseCap" };

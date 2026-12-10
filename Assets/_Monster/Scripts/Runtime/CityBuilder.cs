@@ -298,6 +298,7 @@ namespace Monster
             float zOff = Mathf.Max(0, b.fd - set.size.y * sz) * 0.5f;   // 变浅了就贴着临街一侧（本地 +Z），空地留在楼后
             // 底座、楼顶各算一“层”（倒塌也是一层一层拆）：标准层数 = 总层数 - 2，至少 1
             int mids = Mathf.Max(set.minMids, b.maxH - set.midOffset);
+            if (b.capH > 0) mids = Mathf.Max(set.minMids, Mathf.Min(mids, Mathf.FloorToInt((b.capH - (set.baseH + set.crownH) * sy) / Mathf.Max(1e-4f, set.storeyH * sy))));   // 12-10 VR 限高
             var storeys = new List<Transform>(); var storeyMeshes = new List<Mesh>(); var tops = new List<float> { 0 };
             float y = 0;
             Transform Add(Mesh mesh, float h, string name)

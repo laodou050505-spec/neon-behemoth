@@ -140,8 +140,8 @@ namespace Monster.Game
             mainItems.Add(new NoticeItem(paper, "玩法", P(0.04f), H, 0.16f, () => Choose(0), 1.6f));
             mainItems.Add(new NoticeItem(paper, "选关", P(-0.025f), H, 0.16f, ShowLevels, 1.6f));
             // 11-10 用户：开局先提一下桌子，并能直接跳到系统的房间扫描（扫完回来自动重读，城市摆到真桌上）
-            var scan = new NoticeItem(paper, RoomScanLabel(), P(-0.09f), H * 0.8f, 0.24f, () => { RoomTable.Instance?.Scan(); Relabel(); }, 1.6f);
-            dyn.Add((scan, RoomScanLabel)); mainItems.Add(scan);
+            // 12-10 改版：现实入侵已不识别真桌子（12-08），这一格改成 VR「全境沉浸」的入口（设置页里仍能扫描房间）
+            mainItems.Add(new NoticeItem(paper, "全境沉浸（VR）", P(-0.09f), H * 0.8f, 0.26f, () => { if (chosen < 0) { VrLevels.On = true; VrLevels.Current = 0; Choose(0); } }, 1.6f));
             // 11-09 用户：外面别堆一排按钮 → 音乐 / 语言等收进“设置”
             mainItems.Add(new NoticeItem(paper, "设置", P(-0.155f), H * 0.9f, 0.16f, ShowSettings, 1.6f));
             mainItems.Add(new NoticeItem(paper, "退出游戏", P(-0.22f), H * 0.8f, 0.2f, Quit, 1.6f));

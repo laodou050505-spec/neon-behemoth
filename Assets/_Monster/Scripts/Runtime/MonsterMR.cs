@@ -34,6 +34,7 @@ namespace Monster
 
         void Start()
         {
+            if (PendingLevel < 0 && showTitle && level >= 0) VrLevels.On = false;   // 标题在真实房间里（MR）；选了「全境沉浸」才切 VR
             ApplyPassthrough();
             if (showStats) MakeStats();
             StartCoroutine(BuildWhenReady());
@@ -63,6 +64,15 @@ namespace Monster
 
         void ApplyPassthrough()
         {
+            if (VrLevels.On)
+            {
+                // 12-10 VR「全境沉浸」：关透视、全不透明，远景要看到地平线（远裁剪面 200m）；系统边界照常显示（保留安全提示）
+                if (cam) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.02f, 0.02f, 0.05f, 1); cam.nearClipPlane = 0.06f; cam.farClipPlane = 200f; }
+                if (Application.isEditor || !XRSettings.isDeviceActive) return;
+                ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = false;
+                ByteDance.PICO.XR.PXR_Boundary.SetVisible(true);
+                return;
+            }
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
             ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = true;
             // 12-10 用户同意：MR 下玩家看得见真实房间，隐藏系统边界线（不画网格挡城市）；VR「全境沉浸」进场时要 SetVisible(true) 恢复
@@ -169,6 +179,7 @@ namespace Monster
                 }
                 handView.hidden = true;   // 11-12 用户：选关后要加载城市，加载彻底结束（城市出场完）之前不画手
                 lvIdx = ts.chosen; Destroy(ts);
+                if (VrLevels.On) ApplyPassthrough();   // 选了「全境沉浸」：从这里起是 VR
                 yield return null;
             }
             PendingLevel = -1; level = lvIdx;
@@ -187,22 +198,37 @@ namespace Monster
             // 12-08 改版「现实入侵」（PICO 反馈 + 用户定）：不再找真实桌子、不再摆虚拟桌柜 / 地板河 ——
             // 一座连成一片的城悬在玩家面前，底下是岩石：主城 + 左翼（小海湾）总有，sides ≥ 2 再加右翼；全部在安全区内、伸手够得到
             var headNow = cam ? cam.transform.position : new Vector3(0, 1.6f, 0);
-            var zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset, out float layoutK);
+            System.Collections.Generic.List<Zone> zones; float layoutK;
+            if (VrLevels.On)
+            {
+                // 12-10 VR「全境沉浸」：手工布局的整圈城市，玩家在正中（VrLevels）
+                zones = VrLevels.Zones(headNow, cam ? cam.transform.forward : Vector3.forward, VrLevels.Ground(headNow.y) + Monster.Game.GameSettings.CityHeightOffset);
+                layoutK = VrLevels.K;
+            }
+            else zones = CityLayout.Invasion(inside, player, headNow.y, stationary, lv != null ? lv.sides : 2, Monster.Game.GameSettings.CityHeightOffset, out layoutK);
             cityScale = layoutK;   // 布局按这个比例对齐格子（马路、桥），生成也必须用同一个比例
             // 暂停钮的位置：玩家正前方落在主城区近边上的哪一段（城市边界生成时在那一段留出位置，不挂串灯、不立牌子）
             CityBuilder.Player = player;   // 山脚往外放宽时躲开玩家
-            CityBuilder.PauseA = lv != null && zones.Count > 0 ? Vector3.Dot(headNow - zones[0].origin, zones[0].u) : -1;
+            CityBuilder.PauseA = lv != null && zones.Count > 0 && !VrLevels.On ? Vector3.Dot(headNow - zones[0].origin, zones[0].u) : -1;   // VR 的暂停台立在广场上（PauseButton）
             TableY = zones.Count > 0 ? zones[0].origin.y : -1;
             // 小场地楼再缩小一点（同样面积放更多楼）
             float area = 0; foreach (var z in zones) area += z.w * z.h;
             // （12-08：小场地缩小一档改在 CityLayout.Invasion 里做 —— 布局按格对齐马路和桥，比例必须在摆之前定，不能摆完再改）
             // 按设计尺寸（真实尺寸 ÷ 比例）生成，生成完整体缩回真实尺寸：楼更小、街区更多
-            float k = Mathf.Clamp(cityScale, 0.4f, 1f);
+            float k = Mathf.Clamp(cityScale, 0.4f, VrLevels.On ? VrLevels.K : 1f);
             var design = new System.Collections.Generic.List<Zone>();
             foreach (var z in zones) design.Add(z.Resized(k));
             // 11-11 用户：每一关城市都一样 —— 每关用不同的随机种子（楼型、塔和电站的位置都不同；同一关每次进去一样，方便背板）
-            var city = CityLayout.Build(design, lv != null ? lv.Spec : new LevelSpec { towers = 3, power = 1 }, 7 + Mathf.Max(0, lvi) * 17);
+            var spec = lv != null ? lv.Spec : new LevelSpec { towers = 3, power = 1 };
+            if (VrLevels.On) VrLevels.Apply(spec);
+            var city = CityLayout.Build(design, spec, 7 + Mathf.Max(0, lvi) * 17 + (VrLevels.On ? 1000 + VrLevels.Current * 31 : 0));
             yield return null;
+            if (VrLevels.On)
+            {
+                // 可玩城区以外的城市一直铺到地平线；雾色 = 天幕地平线的颜色
+                var fog = lv != null && lv.time == "night" ? new Color(0.07f, 0.055f, 0.16f) : lv != null && lv.time == "rain" ? new Color(0.085f, 0.09f, 0.14f) : new Color(0.2f, 0.08f, 0.18f);
+                (GetComponent<Monster.Game.VrBackdrop>() ?? gameObject.AddComponent<Monster.Game.VrBackdrop>()).Build(zones[0], fog, 91 + VrLevels.Current);
+            }
             // ② 分帧生成城市；生成期间相机只画界面层（漫画 / 简报），看不到楼一块块冒出来
             int mask = cam ? cam.cullingMask : ~0;
             CityBuilder builder = null;
@@ -320,7 +346,7 @@ namespace Monster
             // （11-13：站着坐着都能玩，不再弹“请站起来”的提醒）
             {
                 // 黄昏天幕：落日在主城区的远侧（玩家面朝的方向）偏左、仰角约 7°
-                var mz = city.zones[0]; var away = -mz.v; var sky = gameObject.AddComponent<Monster.Game.DuskSky>();
+                var mz = city.zones[0]; var away = VrLevels.On ? mz.v : -mz.v; var sky = gameObject.AddComponent<Monster.Game.DuskSky>();
                 sky.cam = cam; sky.time = lv.time; sky.sunDir = (away * 1f - mz.u * 0.35f + Vector3.up * (lv.time == "dusk" ? -0.02f : 0.13f)).normalized;
             }
             gameObject.AddComponent<Monster.Game.CityHud>().Init(game, view, cam);
