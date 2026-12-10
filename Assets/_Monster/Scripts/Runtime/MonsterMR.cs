@@ -179,7 +179,13 @@ namespace Monster
                 }
                 handView.hidden = true;   // 11-12 用户：选关后要加载城市，加载彻底结束（城市出场完）之前不画手
                 lvIdx = ts.chosen; Destroy(ts);
-                if (VrLevels.On) ApplyPassthrough();   // 选了「全境沉浸」：从这里起是 VR
+                if (VrLevels.On)
+                {
+                    // 选了「全境沉浸」：透视画面上先合眼（VrEntry），眼皮全合上才关透视、切进 VR
+                    vrEntry = GetComponent<Monster.Game.VrEntry>() ?? gameObject.AddComponent<Monster.Game.VrEntry>(); vrEntry.cam = cam;
+                    yield return vrEntry.CloseEyes();
+                    ApplyPassthrough();
+                }
                 yield return null;
             }
             PendingLevel = -1; level = lvIdx;
@@ -187,7 +193,10 @@ namespace Monster
             int lvi = lv != null ? System.Array.IndexOf(Monster.Game.Level.All, lv) : -1;
             // ① 先出画面（11-09 用户：开始游戏转漫画时卡一下、头晕）：简报卡 / 漫画马上出来，不等城市
             introDone = false; Monster.Game.BriefCard bc = null; Monster.Game.ComicIntro ci = null;
-            if (lv != null && !lv.tutorial) { bc = gameObject.AddComponent<Monster.Game.BriefCard>(); bc.cam = cam; bc.input = inp; bc.level = lvi; bc.ready = false; bc.onDone = () => introDone = true; }
+            // VR：不出简报卡 / 漫画 —— 关名由睁眼后楼顶的灯箱亮出来（VrEntry）；从结算直接重进的，从闭眼开始
+            if (VrLevels.On && !vrEntry) { vrEntry = GetComponent<Monster.Game.VrEntry>() ?? gameObject.AddComponent<Monster.Game.VrEntry>(); vrEntry.cam = cam; vrEntry.StartClosed(); }
+            if (VrLevels.On) introDone = true;
+            else if (lv != null && !lv.tutorial) { bc = gameObject.AddComponent<Monster.Game.BriefCard>(); bc.cam = cam; bc.input = inp; bc.level = lvi; bc.ready = false; bc.onDone = () => introDone = true; }
             else if (lv != null && intro && Monster.Game.GameSettings.Intro) { ci = gameObject.AddComponent<Monster.Game.ComicIntro>(); ci.cam = cam; ci.input = inp; ci.onDone = () => introDone = true; }
             else introDone = true;
             yield return null;
@@ -267,7 +276,11 @@ namespace Monster
                 yield return null;
             }
             if (cam) cam.cullingMask = mask;
-            if (lv != null) yield return Reveal(builder, viewRef, city);
+            if (lv != null)
+            {
+                if (VrLevels.On && vrEntry) yield return vrEntry.Open(builder, viewRef, city, GetComponent<Monster.Game.VrBackdrop>(), Monster.Game.Loc.T(VrLevels.Cur.name), () => { if (handView) handView.hidden = false; });
+                else yield return Reveal(builder, viewRef, city);
+            }
         }
         const int UILayer = 5;
         static float markT = -1;
@@ -278,7 +291,7 @@ namespace Monster
             Debug.Log($"[怪兽][启动] {what}：+{(markT < 0 ? 0 : (now - markT) * 1000):0}ms（启动后 {now:0.0}s，第 {Time.frameCount} 帧）");
             markT = now;
         }
-        bool introDone; Monster.Game.GameView viewRef; RoomTable roomTable; Monster.Game.HandView handView;
+        bool introDone; Monster.Game.VrEntry vrEntry; Monster.Game.GameView viewRef; RoomTable roomTable; Monster.Game.HandView handView;
 
         /// <summary>
         /// 预热（11-11 用户：刚进游戏时虚拟手卡一下）。真机日志：城市出场的第一帧 85～90ms —— 整座城的网格、贴图、着色器都是那一帧第一次送进显卡。

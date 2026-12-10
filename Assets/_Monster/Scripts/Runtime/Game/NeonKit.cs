@@ -214,7 +214,7 @@ namespace Monster.Game
                 }
                 return;
             }
-            var ms = Mouse.current;
+            var ms = Mouse.current; if (!cam) cam = Camera.main; if (!cam) return;   // VR 下没手输入时（编辑器里）cam 可能没设
             ray = ms != null ? cam.ScreenPointToRay(ms.position.ReadValue()) : new Ray(cam.transform.position, cam.transform.forward);
             down = ms != null && ms.leftButton.wasPressedThisFrame;
         }

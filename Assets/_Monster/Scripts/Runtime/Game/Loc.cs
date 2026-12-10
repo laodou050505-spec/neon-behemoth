@@ -211,7 +211,7 @@ namespace Monster.Game
             ["先认识暂停钮：按住它别松手，就能暂停"] = "Meet the pause button: press and hold it to pause",
             ["按住城边的暂停钮不松手，就能暂停"] = "Press and hold the pause button at the city edge to pause",
             ["想暂停：捏一下城市近角的暂停钮"] = "To pause: pinch the button at the near corner of the city",
-            ["没撑住"] = "Out cold", ["眼皮越来越沉……无人军团重新拉起了封印。"] = "Your eyelids grow heavy... The drone army raises the seal again.",
+            ["没撑住"] = "Out cold", ["苏醒广场"] = "Awakening Plaza", ["眼皮越来越沉……无人军团重新拉起了封印。"] = "Your eyelids grow heavy... The drone army raises the seal again.",
             ["核打击"] = "Nuked", ["集团按下了按钮。白光吞没了霓湾，也吞没了你。"] = "The Corp pushed the button. White light swallowed Neon Bay, and you with it.",
             ["破绽！"] = "OPENING!", ["击毁！"] = "DESTROYED!", ["机甲空降！"] = "MECH INCOMING!",
             ["护盾挡住了！先断电"] = "SHIELDED! Cut the power first",
