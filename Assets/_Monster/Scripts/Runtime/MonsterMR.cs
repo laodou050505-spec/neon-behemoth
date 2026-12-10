@@ -65,6 +65,8 @@ namespace Monster
         {
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
             ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = true;
+            // 12-10 用户同意：MR 下玩家看得见真实房间，隐藏系统边界线（不画网格挡城市）；VR「全境沉浸」进场时要 SetVisible(true) 恢复
+            ByteDance.PICO.XR.PXR_Boundary.SetVisible(false);
             if (cam) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0, 0, 0, 0); }
             // 11-13 用户：城市地面不要闪 —— 深度精度和 近裁剪面 成正比：0.02 → 0.06（眼前 6cm 内本来就没有要画的东西），远裁剪面 30 → 12，贴地各层之间的深度余量大三倍
             if (cam) { cam.nearClipPlane = 0.06f; cam.farClipPlane = 12f; }
