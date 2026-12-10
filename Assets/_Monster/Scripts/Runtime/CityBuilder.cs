@@ -331,8 +331,8 @@ namespace Monster
         // ───────── 楼顶附件（Tools/blender_props.py，真实尺寸米）─────────
         // 坐标用 Blender 楼顶模块里的米：(bx, by) 平面位置、bz 楼顶表面高度；k 是附件放大倍数（真实楼顶设备比 1 米大）。
         // 附件挂在楼顶那一层下面，倒塌时一起掉；不投影子（小件，省性能）。
-        struct RoofProp { public string name; public float bx, by, bz, k; public RoofProp(string n, float x, float y, float z, float s) { name = n; bx = x; by = y; bz = z; k = s; } }
-        static readonly Dictionary<Style, RoofProp[]> RoofProps = new()
+        public struct RoofProp { public string name; public float bx, by, bz, k; public RoofProp(string n, float x, float y, float z, float s) { name = n; bx = x; by = y; bz = z; k = s; } }
+        public static readonly Dictionary<Style, RoofProp[]> RoofProps = new()
         {
             // 玻璃楼：女儿墙内、设备层外的一圈空地（|x| 或 |y| 在 9~13.6 米之间），设备层顶面 5.4 米处再放两台
             [Style.Glass] = new[]
@@ -394,13 +394,13 @@ namespace Monster
         // 坐标用 Blender 楼模块里的米：bx / by 平面位置（Blender 前端 -y = 楼本地 +Z 临街面），bz 离地高度。
         // face：Front 面朝本地 +Z，Right 面朝本地 +X。招牌按楼层切段挂在各层下面，倒塌时跟着那一层一起掉。
         // roof = false 的招牌不会伸进楼顶层（层数少的楼自动截短）。
-        readonly struct SignBox
+        public readonly struct SignBox
         {
             public readonly string n, face; public readonly float bx, by, bz, w, h, t; public readonly bool roof;
             public SignBox(string n, float bx, float by, float bz, float w, float h, float t, string face, bool roof = false)
             { this.n = n; this.bx = bx; this.by = by; this.bz = bz; this.w = w; this.h = h; this.t = t; this.face = face; this.roof = roof; }
         }
-        static readonly Dictionary<Style, SignBox[]> Signs = new()
+        public static readonly Dictionary<Style, SignBox[]> Signs = new()
         {
             [Style.Glass] = new[]
             {
