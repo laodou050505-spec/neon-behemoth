@@ -94,7 +94,7 @@ namespace Monster.Game
             ids.SetPixels32(px); ids.Apply(false, true);
 
             // 楼
-            float eyeTop = c.y + 1.35f;
+            float eyeTop = c.y + VrLevels.EyeAbove + 0.05f;   // 高过眼睛的楼顶面看不见，不画
             int nB = 0;
             foreach (var (ci, cj, m, k) in blocks)
             {

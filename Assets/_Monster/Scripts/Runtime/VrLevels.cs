@@ -18,7 +18,9 @@ namespace Monster
         public const float K = 2.0f;   // 12-10：2.4 时街区太大、广场半径近半米，近圈伸手够不到（离肩 0.8～0.95m）；2.0 → 近圈前沿离玩家 0.4m
         /// <summary>城区地面离真实地板的高度（米）：跟着玩家眼高走（眼高 − 0.95m）—— 站着约 0.65m，和 MR 的桌面高度相近（PICO 实测舒服）；
         /// 坐着玩自动变低。近圈楼顶在腰到胸，街上的电站站着伸手就能拍到</summary>
-        public static float Ground(float eyeY) => Mathf.Clamp(eyeY - 0.95f, 0.2f, 0.8f);
+        // 12-10 伸手巡检：街面在眼下 0.95m 时近处的车全要弯腰才够得到（离肩 0.72～1.2m）→ 抬到眼下 0.85m（1.6m 眼高 = 0.75m，和 MR 桌面一样高）
+        public const float EyeAbove = 0.85f;
+        public static float Ground(float eyeY) => Mathf.Clamp(eyeY - EyeAbove, 0.2f, 0.9f);
 
         public class Def
         {
