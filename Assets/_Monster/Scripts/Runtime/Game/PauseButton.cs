@@ -29,7 +29,8 @@ namespace Monster.Game
                 // 12-10 VR：城市围着玩家一圈，城区的边在 3 米外 —— 暂停台立在玩家脚边广场的左前方，
                 // 一根柱子把它托到腰的高度（不用弯腰去按），离身体 0.3m 左右，伸手就到
                 var hd = Camera.main ? Camera.main.transform.position : zone.Center;
-                var foot = new Vector3(hd.x, zone.origin.y, hd.z) + zone.v * 0.3f - zone.u * 0.26f;
+                // 12-10：脚下街区成了塌楼、四周的路照常通车 —— 暂停台挪进废墟街区里面（城区中心左前方各 0.15m，VrRuin 在这里让出位置），不再立在路口上
+                var foot = zone.Center + zone.v * VrRuin.PostV - zone.u * VrRuin.PostU;
                 vrTop = Mathf.Clamp(hd.y - 0.72f - zone.origin.y, 0.35f, 0.75f);
                 root.position = foot + Vector3.up * vrTop;
             }

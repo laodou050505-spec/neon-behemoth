@@ -99,12 +99,14 @@ Shader "Monster/VrSkyline"
                 half3 col = alb * (main.color * band + SampleSH(n) * 0.35) * 0.42;
                 float dd = distance(i.wp.xz, _WorldSpaceCameraPos.xz);
                 col *= lerp(1.0, 0.45, smoothstep(4, 30, dd));
+                // 夜里朝上的面（屋顶、女儿墙压顶）不能是最亮的面：月光从上面来，原来屋顶一圈都发白
+                col *= lerp(1.0, 0.5, saturate(n.y));
                 //   ② 亮度集中在街面：楼底被店面、路灯照亮（暖色），越往上越暗；
                 float above = max(0, i.wp.y - _GroundY);
                 col += alb * half3(1.0, 0.62, 0.32) * 0.55 * exp(-above / 0.09) * (1 - smoothstep(10, 35, dd) * 0.6);
-                //   ③ 只有少数地标楼的楼冠被泛光灯打亮（楼顶那一段，约三成的楼）
+                //   ③ 只有少数地标楼的楼冠被泛光灯打亮（12-10 用户：屋顶一圈白光 —— 原来三成的楼都打，平顶楼的女儿墙就成了一圈亮边；现在只打地标楼）
                 float seed = i.info.w;
-                if (i.fl.y > 499 && H1(seed * 2.9) < 0.3) col += alb * lerp(half3(0.75, 0.85, 1.0), half3(1.0, 0.8, 0.55), step(0.5, H1(seed * 4.1))) * 0.75;
+                if (i.fl.y > 500.5 && H1(seed * 2.9) < 0.6) col += alb * lerp(half3(0.75, 0.85, 1.0), half3(1.0, 0.8, 0.55), step(0.5, H1(seed * 4.1))) * 0.75;
 
                 //   ④ 窗灯只亮两成多，冷暖分开（写字楼冷白、住宅暖黄、偶尔青绿日光灯）
                 float d = dd;
@@ -135,7 +137,7 @@ Shader "Monster/VrSkyline"
                 col += em;
 
                 float fg = saturate((d - _FogNear) / (_FogFar - _FogNear)); fg = fg * fg * (3 - 2 * fg);
-                col = lerp(col, _Fog.rgb, fg * 0.9);
+                col = lerp(col, _Fog.rgb, fg);
                 return half4(col, 1);
             }
             ENDHLSL

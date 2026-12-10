@@ -191,6 +191,25 @@ namespace Monster
                 // 街区内部先铺一层地坪（地块之间的缝、院子没覆盖到的地方都不再露空），地块 / 院子再画在上面
                 R(bx0 + wk, by0 + wk, bw0 - wk * 2, bh0 - wk * 2, H_("#bdb3a2"));
             }
+            // 12-10 VR：塌楼街区 —— 一圈人行道 + 里面灰土碎石地坪（废墟模型 VrRuin 摆在上面）
+            if (z.ruins != null)
+            {
+                var dust = H_("#55555a"); var dustL = H_("#6e6c6e"); var dustD = H_("#3e3d42");
+                var rr0 = new System.Random(5);
+                for (int bx = 0; bx < z.ruins.GetLength(0); bx++) for (int by = 0; by < z.ruins.GetLength(1); by++)
+                {
+                    if (!z.Ruin(bx, by)) continue;
+                    int bx0 = (1 + 3 * bx) * px, by0 = (1 + 3 * by) * px, bw0 = 2 * px;
+                    R(bx0, by0, bw0, bw0, curbC);
+                    R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
+                    R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, dust);
+                    for (int k = 0; k < 700; k++)
+                    {
+                        int sx = bx0 + rr0.Next(2, bw0 - 4), sy = by0 + rr0.Next(2, bw0 - 4), sz = rr0.Next(1, 3);
+                        R(sx, sy, sz, sz, rr0.NextDouble() < 0.5 ? dustL : dustD);
+                    }
+                }
+            }
             // 不盖楼的地块：地面直接画出来（草地 / 停车场 / 广场地砖 / 球场 / 工地黄土）
             foreach (var o in city.opens) if (o.zone == z) PaintOpen(o, R, ppm);
             PaintYards(z, R, ppm);

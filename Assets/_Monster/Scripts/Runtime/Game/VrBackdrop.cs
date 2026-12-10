@@ -46,14 +46,14 @@ namespace Monster.Game
             var albT = Resources.Load<Texture2DArray>("VrImpostor/albedo"); var emiT = Resources.Load<Texture2DArray>("VrImpostor/emission");
             var sh = Shader.Find("Monster/VrSkyline");
             mat = new Material(sh) { name = "VrSkyline" };
-            mat.SetTexture("_Alb", albT); mat.SetTexture("_Emi", emiT); mat.SetColor("_Fog", fog); mat.SetFloat("_GroundY", zone.Center.y);
+            mat.SetTexture("_Alb", albT); mat.SetTexture("_Emi", emiT); mat.SetColor("_Fog", fog); mat.SetFloat("_GroundY", zone.Center.y); mat.SetFloat("_FogFar", 42);
             cutMat = new Material(mat) { name = "VrSkylineCut" }; cutMat.SetFloat("_Cut", 1); cutMat.EnableKeyword("_CUT");
             root = new GameObject("VrBackdrop").transform;
 
             var c = zone.Center; var R = zone.u; var F = zone.v;
             float P = 3 * CityConst.Cell * VrLevels.K, road = CityConst.Cell * VrLevels.K;
             int nh = Mathf.RoundToInt((zone.w - road) / P / 2 - 0.5f);   // 城区占的小街区：|i|、|j| ≤ nh
-            const float Rmax = 72;
+            const float Rmax = 45;   // 12-10 用户：远处不该比我们这里高 → 远景都是和城里差不多高的楼，看得更远，雾在 42 米收满
             int NN = Mathf.CeilToInt(Rmax / P) + 8, size = 2 * NN + 1;
             var owner = new int[size, size]; var kind = new byte[size, size];
             var rnd = new System.Random(seed);
@@ -62,7 +62,7 @@ namespace Monster.Game
             int nextId = 2;
             var blocks = new List<(int ci, int cj, int m, byte k)>();
             // 大街区先占（外圈七合一 → 中圈三合一），剩下的格子再按小街区填
-            foreach (var (m, r0) in new[] { (7, 28f), (3, 9f), (1, 0f) })
+            foreach (var (m, r0) in new[] { (7, 22f), (3, 9f), (1, 0f) })
             {
                 int hm = m / 2, lim = NN / m + 1;
                 for (int I = -lim; I <= lim; I++)
@@ -101,10 +101,11 @@ namespace Monster.Game
                 if (k != 1) continue;
                 float ext = m * P - road - 0.04f;   // 大街区里能盖楼的边长（留人行道）
                 var bc = new Vector2(ci, cj) * P;
-                int g = m == 1 ? (rnd.NextDouble() < 0.5 ? 1 : 2) : m == 3 ? (rnd.NextDouble() < 0.5 ? 1 : 2) : (rnd.NextDouble() < 0.4 ? 2 : 3);
+                // 大街区切成和城里尺度接近的小地块（同一个模块放大好几倍会层高巨大，远处的楼就像巨人）
+                int g = m == 1 ? (rnd.NextDouble() < 0.5 ? 1 : 2) : m == 3 ? (rnd.NextDouble() < 0.5 ? 2 : 3) : (rnd.NextDouble() < 0.5 ? 3 : 4);   // 最远一圈看不清单栋，地块少一点省面数
                 int gx = g, gz = m == 1 && g == 2 ? 1 : g;
                 if (m == 1 && g == 2 && rnd.NextDouble() < 0.5) { gx = 1; gz = 2; }
-                float gap = 0.035f * Mathf.Min(m, 3);
+                float gap = m == 1 ? 0.035f : 0.05f;
                 float lw = (ext - gap * (gx - 1)) / gx, ld = (ext - gap * (gz - 1)) / gz;
                 for (int a = 0; a < gx; a++)
                     for (int b = 0; b < gz; b++)
@@ -113,16 +114,19 @@ namespace Monster.Game
                         float rr = lc.magnitude;
                         // 目标高度（米）
                         float h;
-                        if (m == 1) h = Mathf.Lerp(0.45f, 1.0f, Mathf.InverseLerp(3, 9, rr)) * Rf(0.6f, 1.25f);   // 城边那圈和城里一样高（城里外圈限高 1.15m），不压过可玩城区
-                        else if (m == 3) h = Mathf.Lerp(0.9f, 2.4f, Mathf.InverseLerp(9, 28, rr)) * Rf(0.5f, 1.4f);
-                        else h = Mathf.Lerp(2.6f, 7.5f, Mathf.InverseLerp(28, 72, rr)) * Rf(0.5f, 1.5f);
-                        if (m > 1)
-                        {
-                            float ahead = Vector2.Dot(lc.normalized, Vector2.up);   // 正前方（F）是市中心
-                            h *= ahead > 0.64f ? 1.5f : ahead < -0.5f ? 0.75f : 1f;
-                            if (rnd.NextDouble() < 0.04) h *= 1.7f;
-                        }
-                        var list = h < 1.0f ? Low : h < 2.6f ? Mid : Tall;
+                        // 12-10 用户：①我们就在市中心，远处不该整体比我们这儿高 ②但整座城都是市中心，要有高楼、不能一样高。
+                        // → 高度不随距离变（远近同一个分布），楼和楼之间拉开：约 55% 矮 / 中层（0.2～0.5m）、30% 0.5～0.85m、
+                        //   高楼 0.9～1.6m（比例随一张低频噪声在 5%～30% 之间起伏：有的片区高楼扎堆，有的稀，远近都有 → 天际线起伏，不是一堵墙）、
+                        //   3% 地标 1.6～1.9m（只有它们楼冠打泛光）
+                        float cl = Mathf.PerlinNoise(lc.x * 0.09f + seed * 0.37f, lc.y * 0.09f + 11.3f);
+                        float pTall = Mathf.Lerp(0.05f, 0.3f, Mathf.SmoothStep(0.25f, 0.75f, cl));
+                        double roll = rnd.NextDouble();
+                        bool landmark = rr > 6 && roll < 0.03;
+                        if (landmark) h = Rf(1.6f, 1.9f);
+                        else if (roll < 0.03 + pTall) h = Rf(0.9f, 1.6f);
+                        else if (roll < 0.33 + pTall) h = Rf(0.5f, 0.85f);
+                        else h = Rf(0.2f, 0.5f);
+                        var list = h < 0.45f ? Low : h < 0.85f ? Mid : Tall;
                         if (!byName.TryGetValue(list[rnd.Next(list.Length)], out var so)) continue;
                         // 正面朝玩家（四个正交方向里最朝向广场中心的那个）
                         var toC = -lc; Vector2 f2 = Mathf.Abs(toC.x) > Mathf.Abs(toC.y) ? new Vector2(Mathf.Sign(toC.x), 0) : new Vector2(0, Mathf.Sign(toC.y));
@@ -131,7 +135,7 @@ namespace Monster.Game
                         float s = Mathf.Min(fw / Mathf.Max(so.W, so.bW), fd / Mathf.Max(so.D, so.bD)) * Rf(0.86f, 1f);
                         var fW = (R * f2.x + F * f2.y).normalized;
                         var pos = c + R * lc.x + F * lc.y;
-                        House(so, pos, fW, s, h, m, rnd, eyeTop, c);
+                        House(so, pos, fW, s, h, m, rnd, eyeTop, c, landmark);
                         nB++;
                     }
             }
@@ -147,7 +151,7 @@ namespace Monster.Game
             // 地面
             streetMat = new Material(Shader.Find("Monster/VrStreet")) { name = "VrStreet" };
             streetMat.SetTexture("_Ids", ids); streetMat.SetFloat("_IdsN", size); streetMat.SetFloat("_P", P); streetMat.SetFloat("_Road", road);
-            streetMat.SetColor("_Fog", fog); streetMat.SetVector("_Org", c); streetMat.SetVector("_AxR", R); streetMat.SetVector("_AxF", F);
+            streetMat.SetColor("_Fog", fog); streetMat.SetFloat("_FogFar", 42); streetMat.SetVector("_Org", c); streetMat.SetVector("_AxR", R); streetMat.SetVector("_AxF", F);
             {
                 float G = 95; var gp = c + Vector3.down * 0.003f;
                 var gm = new Mesh { name = "vr_ground" };
@@ -163,9 +167,10 @@ namespace Monster.Game
 
         // ───────── 一栋楼 ─────────
         // 模块坐标 (mx, my, mz)：正面朝模块 -Z。楼本地 = 模块转 180°（正面朝 +Z = 朝玩家 f）→ 世界 = pos + s·(-mx·r + my·up - mz·f)
-        void House(StyleOut so, Vector3 pos, Vector3 f, float s, float h, int m, System.Random rnd, float eyeTop, Vector3 center)
+        void House(StyleOut so, Vector3 pos, Vector3 f, float s, float h, int m, System.Random rnd, float eyeTop, Vector3 center, bool landmark)
         {
             var r = Vector3.Cross(Vector3.up, f);
+            { float hMin = s * ((m >= 7 ? 0 : so.bH) + so.minMids * so.sH + so.cH); if (hMin > h * 1.2f) s *= Mathf.Max(0.6f, h * 1.2f / hMin); }   // 最矮也超高（大地块、大楼冠）：整栋缩小，地块里留空地
             Vector3 W(float mx, float my, float mz) => pos + s * (-mx * r + my * Vector3.up - mz * f);
             float seed = (float)rnd.NextDouble() * 97;
             int alb = so.alb[rnd.Next(so.alb.Count)];
@@ -173,10 +178,12 @@ namespace Monster.Game
             var col = new Color(tint, tint, tint * (0.96f + (float)rnd.NextDouble() * 0.08f), 1);
             bool far = m >= 7;
             float bH = far ? 0 : so.bH;
-            int mids = Mathf.Max(so.minMids, Mathf.RoundToInt((h / s - bH - so.cH * 0.5f) / so.sH));
+            // 12-10：原来只扣半个楼冠、奇数层再往上凑 → 实际平均比目标高 45%，城外一圈比城里高一截。现在扣整个楼冠、往下取，实际不超过目标
+            int mids = Mathf.Max(so.minMids, Mathf.FloorToInt((h / s - bH - so.cH) / so.sH));
             mids = Mathf.Min(mids, 90);
-            if (mids % 2 == 1 && mids > 2) mids++;   // 两层一节：取偶数，顶上那层不被截半
+            if (mids % 2 == 1 && mids > 2) mids--;   // 两层一节：取偶数，顶上那层不被截半
             float yc = bH + mids * so.sH;
+            float cf = landmark ? 501 : 500;
 
             // 一个面：四个角（模块坐标，从外面看 左下 右下 右上 左上）
             // kind：0 正 / 背面（u 取 x，正视图）、1 侧面（u 取 -z，侧视图）、2 顶面（顶视图）
@@ -232,13 +239,13 @@ namespace Monster.Game
                     float y0 = yc + lo, y1 = yc + hi, t0 = lo / 32, t1 = hi / 32;
                     if (axis == 0)
                     {
-                        if (sg > 0) Face(new(co, y0, a0), new(co, y0, a1), new(co, y1, a1), new(co, y1, a0), 1, 0.25f, 0.5f, t0, t1, false, 0, 500, true);
-                        else Face(new(co, y0, a1), new(co, y0, a0), new(co, y1, a0), new(co, y1, a1), 1, 0.25f, 0.5f, t0, t1, false, 0, 500, true);
+                        if (sg > 0) Face(new(co, y0, a0), new(co, y0, a1), new(co, y1, a1), new(co, y1, a0), 1, 0.25f, 0.5f, t0, t1, false, 0, cf, true);
+                        else Face(new(co, y0, a1), new(co, y0, a0), new(co, y1, a0), new(co, y1, a1), 1, 0.25f, 0.5f, t0, t1, false, 0, cf, true);
                     }
                     else
                     {
-                        if (sg > 0) Face(new(a1, y0, co), new(a0, y0, co), new(a0, y1, co), new(a1, y1, co), 0, 0.25f, 0.5f, t0, t1, false, 0, 500, true);
-                        else Face(new(a0, y0, co), new(a1, y0, co), new(a1, y1, co), new(a0, y1, co), 0, 0.25f, 0.5f, t0, t1, false, 0, 500, true);
+                        if (sg > 0) Face(new(a1, y0, co), new(a0, y0, co), new(a0, y1, co), new(a1, y1, co), 0, 0.25f, 0.5f, t0, t1, false, 0, cf, true);
+                        else Face(new(a0, y0, co), new(a1, y0, co), new(a1, y1, co), new(a0, y1, co), 0, 0.25f, 0.5f, t0, t1, false, 0, cf, true);
                     }
                 }
             }
@@ -247,7 +254,7 @@ namespace Monster.Game
                 float x0 = 99, x1 = -99, z0 = 99, z1 = -99, hm = 0;
                 for (int q = 0; q + 4 < hl.tops.Count; q += 5)
                 { x0 = Mathf.Min(x0, hl.tops[q]); z0 = Mathf.Min(z0, hl.tops[q + 1]); x1 = Mathf.Max(x1, hl.tops[q + 2]); z1 = Mathf.Max(z1, hl.tops[q + 3]); hm = Mathf.Max(hm, hl.tops[q + 4]); }
-                if (hm > 0) Box(x0, x1, z0, z1, yc, yc + hm, 0.25f, 0.5f, 0, hm / 32, false, 0, 500, true, true);
+                if (hm > 0) Box(x0, x1, z0, z1, yc, yc + hm, 0.25f, 0.5f, 0, hm / 32, false, 0, cf, true, true);
             }
             // 航空障碍灯：高过 2.5 米的楼约三成，楼顶外壳最高处放一盏（朝玩家的小方片，进镂空那组以便丢掉方角）
             float topY = yc + so.cH;

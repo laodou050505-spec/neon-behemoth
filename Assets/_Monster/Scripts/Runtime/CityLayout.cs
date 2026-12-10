@@ -44,7 +44,7 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
         // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
         public bool[,] lots;
         public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
@@ -69,8 +69,11 @@ namespace Monster
             if (x >= BX) return Seam(sA1, y) && HasBlock(BX - 1, y);
             if (y < 0) return Seam(sB0, x) && HasBlock(x, 0);
             if (y >= BY) return Seam(sB1, x) && HasBlock(x, BY - 1);
-            return HasBlock(x, y);
+            return HasBlock(x, y) || Ruin(x, y);
         }
+        // 12-10 VR：玩家脚下那个街区是塌掉的楼（VrRuin）—— 不盖楼，但它四周那圈路照常是路（路连通、车照常绕着开），不再是一块专门留出来的空地
+        public bool[,] ruins;
+        public bool Ruin(int bx, int by) => ruins != null && bx >= 0 && by >= 0 && bx < ruins.GetLength(0) && by < ruins.GetLength(1) && ruins[bx, by];
         public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
         public int BY => Mathf.Max(0, (LandRows - 1 + 2) / 3);
         public bool HasBlock(int bx, int by)
@@ -295,7 +298,8 @@ namespace Monster
             {
                 // 12-10 VR：楼到腰到胸（城区地面约在眼高 − 0.95m）—— 近圈（第 1 圈）楼高不超过 0.45m、中圈 0.6m（塔要比它们高出一截）、外两圈 0.85 / 1.15m（往外渐高，衬出纵深）。
                 // 圈数 = 到玩家所在街区的切比雪夫距离（街区间距设计尺寸 0.3m）；高度按真实尺寸（× VrLevels.K）算
-                float[] capH = { 0.45f, 0.45f, 0.6f, 0.85f, 1.15f };
+                // 12-10 用户：整座城都是市中心，要有高楼、不能一样高 → 近圈不动（伸手拆），往外三圈放宽到 0.75 / 1.0 / 1.35m
+                float[] capH = { 0.45f, 0.45f, 0.75f, 1.0f, 1.35f };
                 // 真实层高要等搭模块时才知道（还随占地缩放），这里只记“最高多高”（设计尺寸），CityBuilder.BuildFromModules 按它减标准层
                 c.floorCap = (z, a, b) =>
                 {
@@ -457,13 +461,14 @@ namespace Monster
                         var S = Styles[style];
                         int h = rng.Int(S.hMin, S.hMax);
                         // 摩天楼越靠中心越高，形成天际线
-                        if (style == Style.Glass || style == Style.Spire || style == Style.Modern || style == Style.Condo)
+                        // （12-10 VR：玩家就站在中心、城市一直铺到地平线 —— 不按中心 / 边缘排高矮，摩天楼在自己的层数范围里随机，只受分圈限高）
+                        if (!level.vr && (style == Style.Glass || style == Style.Spire || style == Style.Modern || style == Style.Condo))
                         {
                             float cc = 1 - Mathf.Min(1, Mathf.Max(Mathf.Abs(blk.a / z.w - 0.5f), Mathf.Abs(blk.b / z.h - 0.5f)) * 2.0f);
                             h = Mathf.RoundToInt(S.hMin + (S.hMax - S.hMin) * (0.35f + 0.65f * cc) * rng.Range(0.85f, 1.05f));
                         }
                         // 边缘过渡：离城区边缘越近越矮，天际线从中间往外落下来
-                        float ek = Mathf.Lerp(0.3f, 1f, e);
+                        float ek = level.vr ? 1f : Mathf.Lerp(0.3f, 1f, e);
                         if (ek < 1) h = Mathf.Max(S.hMin, Mathf.RoundToInt(h * ek));
                         float f = S.fill * rng.Range(0.9f, 1f);
                         float fd = lot.d * (style == Style.Glass || style == Style.Spire ? S.fill * rng.Range(0.85f, 1f) : f);

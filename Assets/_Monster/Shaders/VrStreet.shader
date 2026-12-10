@@ -137,7 +137,7 @@ Shader "Monster/VrStreet"
                 }
                 col += em * glowK;
                 float fg = saturate((d - _FogNear) / (_FogFar - _FogNear)); fg = fg * fg * (3 - 2 * fg);
-                col = lerp(col, _Fog.rgb, fg * 0.94);
+                col = lerp(col, _Fog.rgb, fg);
                 return half4(col, 1);
             }
             ENDHLSL

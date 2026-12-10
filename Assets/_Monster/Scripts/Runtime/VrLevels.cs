@@ -56,6 +56,7 @@ namespace Monster
             for (int x = 0; x < d.blocks; x++) for (int y = 0; y < d.blocks; y++) mask[x, y] = true;
             if (d.holes != null) foreach (var h in d.holes) mask[h.x, h.y] = false;
             z.mask = mask;
+            if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
             return new List<Zone> { z };
         }
 

@@ -228,6 +228,7 @@ namespace Monster
                 // 可玩城区以外的城市一直铺到地平线；雾色 = 天幕地平线的颜色
                 var fog = lv != null && lv.time == "night" ? new Color(0.07f, 0.055f, 0.16f) : lv != null && lv.time == "rain" ? new Color(0.085f, 0.09f, 0.14f) : new Color(0.2f, 0.08f, 0.18f);
                 (GetComponent<Monster.Game.VrBackdrop>() ?? gameObject.AddComponent<Monster.Game.VrBackdrop>()).Build(zones[0], fog, 91 + VrLevels.Current);
+                (GetComponent<Monster.Game.VrRuin>() ?? gameObject.AddComponent<Monster.Game.VrRuin>()).Build(zones[0], 77 + VrLevels.Current);   // 12-10：脚下是塌掉的砖楼，不是专门留的空地
             }
             // ② 分帧生成城市；生成期间相机只画界面层（漫画 / 简报），看不到楼一块块冒出来
             int mask = cam ? cam.cullingMask : ~0;
