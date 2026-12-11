@@ -36,6 +36,7 @@ namespace Monster
             public float seal;               // 核打击时限秒（0 = 用借来那关的）
             public int armor;                // 电站护甲（0 = 用借来那关的）
             public string tip;
+            public bool market;              // 12-11：夜市布局（矮而密的老街楼 + 能拔的招牌，见 CityLayout / VrMarket）
             public string opening;           // 专属开场事件：null / "police"（警车四路封街）/ "market"（夜市招牌成片通电）
         }
 
@@ -69,7 +70,7 @@ namespace Monster
                 towers = new[] { new Vector2Int(2, 6), new Vector2Int(6, 6), new Vector2Int(6, 2) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
                 rules = 3, time = "night", seal = 105, armor = 4, tip = "招牌和灯箱能拔下来扔：砸电站最快",
-                opening = "market",
+                market = true, opening = "market",
             },
         };
 
@@ -104,7 +105,7 @@ namespace Monster
             if (d.holes != null) foreach (var h in d.holes) mask[h.x, h.y] = false;
             int mid = d.blocks / 2;
             if (d.avenues != null) { z.avenue = new int[d.blocks, d.blocks]; foreach (var a in d.avenues) { mask[a.x, a.y] = false; z.avenue[a.x, a.y] = a.x == mid ? 1 : 2; } }
-            z.mask = mask;
+            z.mask = mask; z.market = d.market;
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
             return new List<Zone> { z };
         }

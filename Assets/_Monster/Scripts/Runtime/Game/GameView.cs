@@ -1627,10 +1627,18 @@ namespace Monster.Game
 
         // ═══════════ 捏起来的民用车 / 树（11-11）：从场景里摘下来复制一份，跟手 → 飞 → 落地变残骸碎掉 ═══════════
         readonly Dictionary<object, Transform> props = new();
+        /// <summary>
+        /// 12-11 除了路上的车，别的东西也能捏起来扔（1-3 夜市楼上的招牌 / 灯箱）：实现这个接口、加进 propSources 即可。
+        /// Peek 只看不摘（给吸附预选用），Take 把它从原处摘下来、交出一个独立的物体（之后跟手 / 飞 / 落地变残骸都走车的那一套）
+        /// </summary>
+        public interface IPropSource { bool Peek(Vector3 p, float r, out Vector3 at); Transform Take(Vector3 p, float r); }
+        public readonly List<IPropSource> propSources = new();
         Vector3? PeekProp(Vector3 p, float r)
         {
-            foreach (var tr in Traffics) if (tr && tr.Peek(p, r, out _, out _, out var m)) return (Vector3)m.GetColumn(3);
-            return null;
+            Vector3? best = null; float bd = float.MaxValue;
+            foreach (var tr in Traffics) if (tr && tr.Peek(p, r, out _, out _, out var m)) { var q = (Vector3)m.GetColumn(3); float d = (q - p).sqrMagnitude; if (d < bd) { bd = d; best = q; } break; }
+            foreach (var src in propSources) if (src != null && src.Peek(p, r, out var at)) { float d = (at - p).sqrMagnitude; if (d < bd) { bd = d; best = at; } }
+            return best;
         }
         // 12-09：手正伸向一辆车、快合上了（MonsterGame.grabHint）→ 这辆车套一圈青白描边，告诉玩家“合手就抓它”。
         // 车是合批画的，单辆改不了属性块：用一份描边加粗、换色的材质，按它的矩阵再画一遍（本体和原来重合，只多出外面一圈描边）
@@ -1699,6 +1707,19 @@ namespace Monster.Game
 
         object TakeProp(Vector3 p, float r)
         {
+            // 别的来源（招牌）比最近的车更近：先摘它
+            IPropSource near = null; float nd = float.MaxValue;
+            foreach (var src in propSources) if (src != null && src.Peek(p, r, out var at)) { float d = (at - p).sqrMagnitude; if (d < nd) { nd = d; near = src; } }
+            if (near != null)
+            {
+                bool carCloser = false;
+                foreach (var tr in Traffics) if (tr && tr.Peek(p, r, out _, out _, out var m) && ((Vector3)m.GetColumn(3) - p).sqrMagnitude < nd) { carCloser = true; break; }
+                if (!carCloser)
+                {
+                    var t = near.Take(p, r);
+                    if (t) { t.SetParent(fxRoot, true); var key = new object(); props[key] = t; return key; }
+                }
+            }
             foreach (var tr in Traffics)
                 if (tr && tr.TryTake(p, r, out var mesh, out var mat, out var m))
                 {

@@ -119,7 +119,7 @@ namespace Monster.Game
                         //   高楼 0.9～1.6m（比例随一张低频噪声在 5%～30% 之间起伏：有的片区高楼扎堆，有的稀，远近都有 → 天际线起伏，不是一堵墙）、
                         //   3% 地标 1.6～1.9m（只有它们楼冠打泛光）
                         float cl = Mathf.PerlinNoise(lc.x * 0.09f + seed * 0.37f, lc.y * 0.09f + 11.3f);
-                        float pTall = Mathf.Lerp(0.05f, 0.3f, Mathf.SmoothStep(0.25f, 0.75f, cl));
+                        float pTall = Mathf.Lerp(0.05f, 0.3f, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.25f, 0.75f, cl)));   // 12-11 修：Mathf.SmoothStep 是插值不是阈值，原来只在 11%～24% 间起伏
                         double roll = rnd.NextDouble();
                         bool landmark = rr > 6 && roll < 0.03;
                         if (landmark) h = Rf(1.6f, 1.9f);
@@ -162,6 +162,8 @@ namespace Monster.Game
                 var gr = gg.AddComponent<MeshRenderer>(); gr.sharedMaterial = streetMat;
                 gr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; gr.receiveShadows = false;
             }
+            // 12-11 串关：拆过的关留在身后地平线上（冒烟的废墟）
+            if (VrLevels.On && VrLevels.Current > 0) VrRemnants.Build(root, c, R, F, VrLevels.Current);
             Debug.Log($"[怪兽][VR] 远景楼群 {nB} 栋（{blocks.Count} 个街区），{V.Count} 顶点 / {(T0.Count + T1.Count) / 3} 三角面（镂空 {T1.Count / 3}）");
         }
 

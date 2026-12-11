@@ -44,7 +44,7 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, market = market, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
         // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
         public bool[,] lots;
         public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
@@ -76,6 +76,8 @@ namespace Monster
         public bool Ruin(int bx, int by) => ruins != null && bx >= 0 && by >= 0 && bx < ruins.GetLength(0) && by < ruins.GetLength(1) && ruins[bx, by];
         // 12-11 VR 1-2 十字大街：整块街区铺成大街路面（1 = 沿 v 前后走向，2 = 沿 u 左右走向）—— 同废墟一样算进路网、不盖楼，地面画成柏油 + 车道线
         public int[,] avenue;
+        // 12-11 VR 1-3 霓虹夜市：近三圈盖矮而密的老街楼（砖楼 / 底商住宅 / 商铺），空地少；楼上挂满能拔的招牌（VrMarket）
+        public bool market;
         public int Avenue(int bx, int by) => avenue != null && bx >= 0 && by >= 0 && bx < avenue.GetLength(0) && by < avenue.GetLength(1) ? avenue[bx, by] : 0;
         public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
         public int BY => Mathf.Max(0, (LandRows - 1 + 2) / 3);
@@ -253,7 +255,10 @@ namespace Monster
             bool front = blk.gy + blk.hc >= z.LandRows - 1;   // 靠玩家（或靠水）的一排
             var G = Style.Glass; var O = Style.Office; var D = Style.Deco; var A = Style.Apt; var P = Style.Garage; var S = Style.Shop;
             var V = Style.Villa; var W = Style.Warehouse; var C = Style.Condo; var B = Style.Brick; var M = Style.Modern; var X = Style.Spire; var Q = Style.Mixed;
-            if (z.kind == ZoneKind.Cabinet)
+            if (z.market && rad < 0.8f)
+                // 夜市：一个街区切成四块（或两块）的老街楼，砖楼 / 底商住宅 / 公寓 / 一层商铺混着，楼挨楼
+                opts = new[] { (4, "four", new[] { B, Q, S, A }), (3, "four", new[] { Q, B, Q, S }), (2, "twoU", new[] { Q, B }), (2, "twoV", new[] { B, Q }), (1, "four", new[] { S, Q, B, Q }) };
+            else if (z.kind == ZoneKind.Cabinet)
                 opts = new[] { (3, "twoU", new[] { B, Q }), (2, "four", new[] { B, A, Q, S }), (2, "one", new[] { Q }), (1, "twoU", new[] { V, B }), (1, "one", new[] { D }) };
             else if (z.harbor && front)
                 opts = new[] { (4, "twoU", new[] { W, W }), (2, "one", new[] { W }), (1, "twoU", new[] { W, P }) };
@@ -303,6 +308,7 @@ namespace Monster
                 // 圈数 = 到玩家所在街区的切比雪夫距离（街区间距设计尺寸 0.3m）；高度按真实尺寸（× VrLevels.K）算
                 // 12-10 用户：整座城都是市中心，要有高楼、不能一样高 → 近圈不动（伸手拆），往外三圈放宽到 0.75 / 1.0 / 1.35m
                 float[] capH = { 0.45f, 0.45f, 0.75f, 1.0f, 1.35f };
+                if (zones.Count > 0 && zones[0].market) capH = new[] { 0.36f, 0.36f, 0.48f, 0.62f, 1.1f };   // 夜市：老街矮楼，越往外才慢慢高起来
                 // 真实层高要等搭模块时才知道（还随占地缩放），这里只记“最高多高”（设计尺寸），CityBuilder.BuildFromModules 按它减标准层
                 c.floorCap = (z, a, b) =>
                 {
@@ -453,7 +459,7 @@ namespace Monster
                         // 11-09：边缘不再“渐稀”成空地（用户：边缘一排红绿灯、空着不合理，应该摆楼）——边缘照样盖楼，只是更矮（见下面 ek）
                         // 不是每块地都盖楼：一部分做成停车场 / 街心公园 / 广场 / 球场 / 工地（中心少、往外多；柜顶和码头不做）
                         float rad0 = Mathf.Max(Mathf.Abs(la / z.w - 0.5f), Mathf.Abs(lb / z.h - 0.5f)) * 2;
-                        if (!dock && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f) * (z.rock ? 0.45f : 1f))   // 12-08 现实入侵：用户要多放楼，空地少一半
+                        if (!dock && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f) * (z.rock ? 0.45f : 1f) * (z.market && rad0 < 0.8f ? 0.25f : 1f))   // 12-08 现实入侵：用户要多放楼，空地少一半
                         {
                             bool big = lot.w > 0.12f && lot.d > 0.12f;
                             string[] kinds = big ? new[] { "park", "parking", "construction", "plaza", "park", "parking" } : new[] { "parking", "park", "plaza", "court", "parking" };

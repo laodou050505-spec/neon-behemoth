@@ -12,6 +12,7 @@ namespace Monster.Game
         public static VrEntry.IOpening For(string kind) => kind switch
         {
             "police" => new PoliceBlock(),
+            "market" => new MarketOpen(),
             _ => null,
         };
     }
@@ -147,5 +148,19 @@ namespace Monster.Game
             m.SetColor("_Color", c * (0.75f * a));
         }
         void OnDestroy() { if (m) Destroy(m); }
+    }
+
+    /// <summary>1-3：夜市招牌从脚边往外一条街一条街通电（城里的灯从地平线往里亮完以后，招牌再从近往远亮回去）</summary>
+    public class MarketOpen : VrEntry.IOpening
+    {
+        VrMarket m;
+        public void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f) { m = VrMarket.Build(city, builder, view, c, false); }
+        public void Tick(float t, bool quick)
+        {
+            if (!m) return;
+            float t0 = quick ? 0.9f : 5.4f, dur = quick ? 1.5f : 2.6f;
+            if (t > t0) m.PowerWave(Mathf.Lerp(0.3f, 2.3f, (t - t0) / dur));
+        }
+        public void End() { if (m) m.PowerAll(); }
     }
 }
