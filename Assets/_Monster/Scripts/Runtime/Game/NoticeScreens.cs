@@ -333,14 +333,18 @@ namespace Monster.Game
     public class ResultScreen : NoticeScreen
     {
         public MonsterGame game; public int level; public Action<int> onLevel; public Action onTitle;
+        public Action<int> onVr;   // 12-11 VR：按 VR 关的下标跳（下一关 / 再来一次）
         readonly List<(Transform t, Vector3 s)> pops = new();
         void Start()
         {
             Setup("ResultScreen", NearD, EyeDrop, 0.58f);
             MonsterAudio.Music("music_title"); MonsterAudio.Ambience(false);
             bool win = game.result == "win"; int rating = game.Rating();
-            if (win) { Progress.Unlocked = level + 1; Progress.SetStars(level, rating); }
-            Card card = level == 0 ? new Card("学会了！", "玩法都会了，去真的城市吧。") : win ? new Card("拆光了！", "封印塔一座不剩。") : StoryText.Lose(game.result);
+            bool vr = VrLevels.On; int vi = VrLevels.Current;
+            if (win && !vr) { Progress.Unlocked = level + 1; Progress.SetStars(level, rating); }
+            if (win && vr) { VrLevels.Unlocked = vi + 1; VrLevels.SetStars(vi, rating); }
+            Card card = vr ? (win ? (vi + 1 < VrLevels.All.Length ? new Card("拆光了！", "这条街清空了。") : new Card("拆光了！", "这一片都清空了。")) : StoryText.Lose(game.result))
+                : level == 0 ? new Card("学会了！", "玩法都会了，去真的城市吧。") : win ? new Card("拆光了！", "封印塔一座不剩。") : StoryText.Lose(game.result);
             var paper = NewSheet("Paper", 3100);
             // 11-11 用户：纸面左边的字离纸边太近 —— 同标题菜单，按纸上印的版心排：“通缉令”、照片、选项都从左版心线往里起
             var pc = new Vector2(-0.02f, -0.02f); const float PH = 0.64f, PW = PH * 1175f / 1600f, PR = -1.5f;
@@ -373,7 +377,12 @@ namespace Monster.Game
             // 选项
             var row = new List<(string, Action)>();
             // 11-10 用户：玩法（教学）结束后还有“再来一次”，玩家会误点 —— 玩法只给“开始第一夜 / 回到标题”
-            if (level == 0) row.Add(("开始第一区", () => onLevel?.Invoke(1)));
+            if (vr)
+            {
+                if (win && vi + 1 < VrLevels.All.Length) row.Add(("下一关", () => onVr?.Invoke(vi + 1)));
+                row.Add(("再来一次", () => onVr?.Invoke(vi)));
+            }
+            else if (level == 0) row.Add(("开始第一区", () => onLevel?.Invoke(1)));
             else
             {
                 if (win && level + 1 < Level.All.Length) row.Add(("下一区", () => onLevel?.Invoke(level + 1)));

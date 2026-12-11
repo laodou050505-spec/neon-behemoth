@@ -210,6 +210,36 @@ namespace Monster
                     }
                 }
             }
+            // 12-11 VR 大街街区：整块柏油，和两头的马路接成一条宽路；中间双黄线、两侧白色虚线分车道、靠路口一端画斑马线
+            if (z.avenue != null)
+            {
+                var white = H_("#e8e8e8");
+                for (int bx = 0; bx < z.avenue.GetLength(0); bx++) for (int by = 0; by < z.avenue.GetLength(1); by++)
+                {
+                    int dir = z.Avenue(bx, by); if (dir == 0) continue;
+                    int x0 = (1 + 3 * bx) * px, y0 = (1 + 3 * by) * px, bw = 2 * px;
+                    R(x0, y0, bw, bw, asphalt);
+                    bool alongV = dir == 1; int mid = bw / 2;
+                    // 两头和横街交叉的那段马路是路口：抹掉横街的中线虚线，只留纯柏油
+                    if (alongV) { R(x0, y0 - px, bw, px, asphalt); R(x0, y0 + bw, bw, px, asphalt); }
+                    else { R(x0 - px, y0, px, bw, asphalt); R(x0 + bw, y0, px, bw, asphalt); }
+                    for (int t = 0; t < bw; t++)
+                    {
+                        // 双黄线（中间留 3px 缝）
+                        if (alongV) { R(x0 + mid - 4, y0 + t, 2, 1, line); R(x0 + mid + 2, y0 + t, 2, 1, line); }
+                        else { R(x0 + t, y0 + mid - 4, 1, 2, line); R(x0 + t, y0 + mid + 2, 1, 2, line); }
+                        // 车道虚线：12px 画 10px 空
+                        if (t % 22 < 12)
+                        {
+                            if (alongV) { R(x0 + bw / 4 - 1, y0 + t, 2, 1, white); R(x0 + bw * 3 / 4 - 1, y0 + t, 2, 1, white); }
+                            else { R(x0 + t, y0 + bw / 4 - 1, 1, 2, white); R(x0 + t, y0 + bw * 3 / 4 - 1, 1, 2, white); }
+                        }
+                    }
+                    // 两头的停止线（实白线）
+                    if (alongV) { R(x0 + 2, y0 + 2, bw - 4, 3, white); R(x0 + 2, y0 + bw - 5, bw - 4, 3, white); }
+                    else { R(x0 + 2, y0 + 2, 3, bw - 4, white); R(x0 + bw - 5, y0 + 2, 3, bw - 4, white); }
+                }
+            }
             // 不盖楼的地块：地面直接画出来（草地 / 停车场 / 广场地砖 / 球场 / 工地黄土）
             foreach (var o in city.opens) if (o.zone == z) PaintOpen(o, R, ppm);
             PaintYards(z, R, ppm);

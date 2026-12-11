@@ -74,6 +74,7 @@ namespace Monster.Game
             new Level { id = 8, goals = "mech:1:hp,chain:6:rage,swat:4:hp", name = "总部前庭", maxStars = 5, towers = 4, power = 1, seal = 100, stars = 2, time = "night", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 3, mechStars = 4, tip = "四星时机甲空降：把它推到楼上，撞出破绽" },
             new Level { id = 9, goals = "mech:2:hp,nohurt:1:rage,parry:3:hp", name = "决战之夜", maxStars = 5, towers = 5, power = 1, seal = 115, stars = 2, time = "rain", repair = true, backup = true, armor = 3, restart = 28, dmg = 0.38f, sides = 3, mechStars = 4, mechs = 2, tip = "两台机甲守着最后五座塔，拆完力量就都回来了" },
         };
+        public Level Clone() => (Level)MemberwiseClone();   // 12-11 VR 关借 MR 关的规则，改几项再用（不能改 All 里的原件）
         public LevelSpec Spec => new LevelSpec { towers = towers, power = power, backup = backup, near = near };
     }
 

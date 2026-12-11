@@ -44,7 +44,7 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
         // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
         public bool[,] lots;
         public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
@@ -69,11 +69,14 @@ namespace Monster
             if (x >= BX) return Seam(sA1, y) && HasBlock(BX - 1, y);
             if (y < 0) return Seam(sB0, x) && HasBlock(x, 0);
             if (y >= BY) return Seam(sB1, x) && HasBlock(x, BY - 1);
-            return HasBlock(x, y) || Ruin(x, y);
+            return HasBlock(x, y) || Ruin(x, y) || Avenue(x, y) > 0;
         }
         // 12-10 VR：玩家脚下那个街区是塌掉的楼（VrRuin）—— 不盖楼，但它四周那圈路照常是路（路连通、车照常绕着开），不再是一块专门留出来的空地
         public bool[,] ruins;
         public bool Ruin(int bx, int by) => ruins != null && bx >= 0 && by >= 0 && bx < ruins.GetLength(0) && by < ruins.GetLength(1) && ruins[bx, by];
+        // 12-11 VR 1-2 十字大街：整块街区铺成大街路面（1 = 沿 v 前后走向，2 = 沿 u 左右走向）—— 同废墟一样算进路网、不盖楼，地面画成柏油 + 车道线
+        public int[,] avenue;
+        public int Avenue(int bx, int by) => avenue != null && bx >= 0 && by >= 0 && bx < avenue.GetLength(0) && by < avenue.GetLength(1) ? avenue[bx, by] : 0;
         public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
         public int BY => Mathf.Max(0, (LandRows - 1 + 2) / 3);
         public bool HasBlock(int bx, int by)

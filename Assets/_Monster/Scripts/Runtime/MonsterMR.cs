@@ -35,7 +35,10 @@ namespace Monster
         void Start()
         {
             if (PendingLevel < 0 && showTitle && level >= 0) VrLevels.On = false;   // 标题在真实房间里（MR）；选了「全境沉浸」才切 VR
+            inst = this;
             ApplyPassthrough();
+            // VR 关之间重进（下一关 / 再来一次）：第一帧就闭着眼，等城市生成好再睁开
+            if (VrLevels.On && PendingLevel >= 0 && cam) { vrEntry = GetComponent<Monster.Game.VrEntry>() ?? gameObject.AddComponent<Monster.Game.VrEntry>(); vrEntry.cam = cam; vrEntry.StartClosed(); }
             if (showStats) MakeStats();
             StartCoroutine(BuildWhenReady());
         }
@@ -189,8 +192,9 @@ namespace Monster
                 yield return null;
             }
             PendingLevel = -1; level = lvIdx;
-            var lv = level >= 0 ? Monster.Game.Level.All[Mathf.Clamp(level, 0, Monster.Game.Level.All.Length - 1)] : null;
-            int lvi = lv != null ? System.Array.IndexOf(Monster.Game.Level.All, lv) : -1;
+            // VR 关：规则从 MR 的某一关复制一份再改（VrLevels.MakeLevel），下标记借来的那关（暂停菜单“重来”、随机种子用）
+            var lv = VrLevels.On && level >= 0 ? VrLevels.MakeLevel() : level >= 0 ? Monster.Game.Level.All[Mathf.Clamp(level, 0, Monster.Game.Level.All.Length - 1)] : null;
+            int lvi = lv == null ? -1 : VrLevels.On ? VrLevels.Cur.rules : System.Array.IndexOf(Monster.Game.Level.All, lv);
             // ① 先出画面（11-09 用户：开始游戏转漫画时卡一下、头晕）：简报卡 / 漫画马上出来，不等城市
             introDone = false; Monster.Game.BriefCard bc = null; Monster.Game.ComicIntro ci = null;
             // VR：不出简报卡 / 漫画 —— 关名由睁眼后楼顶的灯箱亮出来（VrEntry）；从结算直接重进的，从闭眼开始
@@ -254,7 +258,7 @@ namespace Monster
             foreach (var bv in builder.root.GetComponentsInChildren<BuildingView>(true))
                 foreach (var r in bv.GetComponentsInChildren<Renderer>(true)) CityTopY = Mathf.Max(CityTopY, r.bounds.max.y);
             Debug.Log($"[怪兽] 城市生成完：{Time.realtimeSinceStartup - t0:0.0} 秒，楼 {city.buildings.Count} 栋");
-            if (lv != null) StartGame(lv, city, builder);   // 城市保持激活（教学牌 / 警灯牌要按城市包围盒摆位），只是相机还看不到
+            if (lv != null) StartGame(lv, lvi, city, builder);   // 城市保持激活（教学牌 / 警灯牌要按城市包围盒摆位），只是相机还看不到
             yield return null;
             {
                 // 预热期间相机仍然只画界面层
@@ -278,7 +282,7 @@ namespace Monster
             if (cam) cam.cullingMask = mask;
             if (lv != null)
             {
-                if (VrLevels.On && vrEntry) yield return vrEntry.Open(builder, viewRef, city, GetComponent<Monster.Game.VrBackdrop>(), Monster.Game.Loc.T(VrLevels.Cur.name), () => { if (handView) handView.hidden = false; });
+                if (VrLevels.On && vrEntry) yield return vrEntry.Open(builder, viewRef, city, GetComponent<Monster.Game.VrBackdrop>(), Monster.Game.Loc.T(VrLevels.Cur.name), () => { if (handView) handView.hidden = false; }, VrLevels.Seen(VrLevels.Current));   // 看过的关走短版进场
                 else yield return Reveal(builder, viewRef, city);
             }
         }
@@ -339,13 +343,13 @@ namespace Monster
         static void SetLayer(Transform t, int layer) { if (!t) return; t.gameObject.layer = layer; foreach (Transform c in t) SetLayer(c, layer); }
 
         /// <summary>接玩法：逻辑层 + 表现层；头显用手眼输入，编辑器用鼠标试玩</summary>
-        void StartGame(Monster.Game.Level lv, CityLayout city, CityBuilder builder)
+        void StartGame(Monster.Game.Level lv, int lvi, CityLayout city, CityBuilder builder)
         {
             game = new Monster.Game.MonsterGame(lv, city, 7) { S = builder.scale };   // 必须在 CityBuilder.Build 之后：楼高由模块决定，生成时同步回逻辑层
             Monster.Game.Enemies.Scale = builder.scale;
             var view = gameObject.AddComponent<Monster.Game.GameView>();
             view.Init(game, builder);
-            view.input = inp; builderRef = builder; curLevel = System.Array.IndexOf(Monster.Game.Level.All, lv);
+            view.input = inp; builderRef = builder; curLevel = lvi;
             if (!XRSettings.isDeviceActive)
             {
                 var sim = gameObject.AddComponent<Monster.Game.DeskSim>();
@@ -438,7 +442,7 @@ namespace Monster
             resultT += Time.deltaTime;
             if (resultT < (game.result == "win" ? 0.5f : 3.0f)) return;   // 赢了：胜利过程（Cfg.WinShow 秒）已经在 result 之前放完，这里只再等半秒   // 输了：先闭眼（约 2.6 秒），再出结算纸   // 先让最后一座塔倒完、爆炸放完；倒下时先让画面黑下来、看到“巨兽倒下”
             resultShown = true;
-            if (game.result == "win" && curLevel == Monster.Game.Level.All.Length - 1)
+            if (game.result == "win" && curLevel == Monster.Game.Level.All.Length - 1 && !VrLevels.On)
             {
                 // 最后一区打赢：不出普通的结算纸，接结局（熄灯 → 力量回来 → 涨潮 → 天亮 → 最后一份公告）
                 var en = gameObject.AddComponent<Monster.Game.Ending>();
@@ -449,10 +453,25 @@ namespace Monster
             var rs = gameObject.AddComponent<Monster.Game.ResultScreen>();
             rs.cam = cam; rs.input = inp; rs.game = game; rs.level = curLevel;
             rs.onLevel = l => { PendingLevel = l; Reload(); };
-            rs.onTitle = () => { PendingLevel = -1; Reload(); };
+            rs.onTitle = () => { if (VrLevels.On) StartCoroutine(VrGo(-1)); else { PendingLevel = -1; Reload(); } };
+            rs.onVr = i => StartCoroutine(VrGo(i));
         }
-        /// <summary>局内菜单用：重开某一关（-1 = 回标题）</summary>
-        public static void Restart(int level) { PendingLevel = level; Reload(); }
+        static MonsterMR inst;
+        /// <summary>局内菜单用：重开某一关（-1 = 回标题）。VR 里先合眼再走</summary>
+        public static void Restart(int level)
+        {
+            if (VrLevels.On && inst) { inst.StartCoroutine(inst.VrGo(level < 0 ? -1 : VrLevels.Current)); return; }
+            PendingLevel = level; Reload();
+        }
+        /// <summary>VR：眼皮合上 → 换到第 i 个 VR 关（−1 = 回标题）重新加载；新场景第一帧就闭着眼（Start 里 StartClosed）</summary>
+        System.Collections.IEnumerator VrGo(int i)
+        {
+            if (!vrEntry) { vrEntry = GetComponent<Monster.Game.VrEntry>() ?? gameObject.AddComponent<Monster.Game.VrEntry>(); vrEntry.cam = cam; }
+            if (handView) handView.hidden = true;
+            yield return vrEntry.CloseEyes();
+            if (i < 0) { PendingLevel = -1; Reload(); yield break; }
+            VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); PendingLevel = VrLevels.Cur.rules; Reload();
+        }
         public int CurrentLevel => curLevel;
         static void Reload() => UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
 

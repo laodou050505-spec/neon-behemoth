@@ -52,9 +52,28 @@ namespace Monster.Game
         public void StartClosed() { EnsureLid(); lid = 1; }
 
         // ───────── 睁眼到开打 ─────────
-        public IEnumerator Open(CityBuilder builder, GameView view, CityLayout city, VrBackdrop backdrop, string levelName, System.Action showHands)
+        /// <summary>进场时间线（秒，从开始睁眼算）。看过的关走短版（约 3 秒，不放雾和探照灯，灯一口气亮、关名一次亮全、护盾几乎一起升）</summary>
+        class Tl
         {
-            EnsureLid(); lid = 1;
+            public float slitEnd = 1.2f, slitHold = 1.8f, openDur = 1.2f;   // 眼皮：开一条缝 → 停一下 → 全开
+            public float mist0 = 3.0f, mistDur = 3.0f, mistFade = 5.4f;    // 雾从脚下退
+            public float wave0 = 2.4f, waveDur = 3.2f;                     // 亮灯波
+            public float hands = 4.0f, sign = 5.2f, letter = 0.35f;        // 手出现 / 灯箱通电 / 每个字的间隔
+            public float shield0 = 6.4f, shieldGap = 0.4f, shieldDur = 0.6f, siren = 6.6f, end = 8.2f;
+            public bool fx = true;                                          // 雾 + 探照灯
+            public static readonly Tl Full = new(), Quick = new()
+            {
+                slitEnd = 0.35f, slitHold = 0.45f, openDur = 0.7f, wave0 = 0.25f, waveDur = 1.3f, hands = 0.9f, sign = 1.2f, letter = 0.07f,
+                shield0 = 1.7f, shieldGap = 0.12f, shieldDur = 0.45f, siren = 1.8f, end = 3.0f, fx = false,
+            };
+        }
+        /// <summary>每关专属的开场事件（12-11：1-2 警车四路封街、1-3 夜市招牌成片通电）：Begin 在睁眼前搭好，Tick(t, tl) 每帧推进，End 开打时收尾</summary>
+        public interface IOpening { void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f); void Tick(float t, bool quick); void End(); }
+        public IOpening opening;
+
+        public IEnumerator Open(CityBuilder builder, GameView view, CityLayout city, VrBackdrop backdrop, string levelName, System.Action showHands, bool quick = false)
+        {
+            EnsureLid(); lid = 1; var T = quick ? Tl.Quick : Tl.Full;
             var z = city.zones[0]; var C = z.Center; var R = z.u; var F = z.v;
             var head = cam ? cam.transform.position : C + Vector3.up * VrLevels.EyeAbove;
             // 全黑的城：窗灯 / 霓虹 / 路灯全灭（_Blackout 半径以内熄灯），远景同样；月光压到三成半；车流停住
@@ -75,8 +94,10 @@ namespace Monster.Game
             builder.BeginReveal();
             int k = 0; foreach (var b in city.buildings) { var v = builder.View(b.id); if (v) builder.RevealShow(v); if (++k % 40 == 0) yield return null; }
             yield return builder.EndReveal();
-            var mist = BuildMist(C); var beam = BuildBeam(city, builder, C, F);
+            var mist = T.fx ? BuildMist(C) : (null, null); var beam = T.fx ? BuildBeam(city, builder, C, F) : (null, null, null);
             var sign = BuildSign(city, builder, C, F, head, levelName);
+            if (opening == null && VrLevels.On) opening = VrOpenings.For(VrLevels.Cur.opening);
+            opening?.Begin(city, builder, view, C, R, F);
             yield return null;
 
             float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
@@ -85,14 +106,15 @@ namespace Monster.Game
             {
                 float t = Time.time - t0;
                 // 眼皮：0～1.2 秒睁开一条缝（停在 0.72），1.8～3.0 秒完全睁开
-                lid = t < 1.2f ? Mathf.Lerp(1, 0.72f, Ease(t / 1.2f)) : t < 1.8f ? 0.72f : Mathf.Lerp(0.72f, 0, Ease((t - 1.8f) / 1.2f));
+                lid = t < T.slitEnd ? Mathf.Lerp(1, 0.72f, Ease(t / T.slitEnd)) : t < T.slitHold ? 0.72f : Mathf.Lerp(0.72f, 0, Ease((t - T.slitHold) / T.openDur));
+                opening?.Tick(t, quick);
                 if (!rumble && t > 0.3f) { rumble = true; MonsterAudio.Play("sfx_land", null, 0.5f, 0.55f); MonsterAudio.Play("sfx_breath", null, 0.4f, 0.8f); }
                 // 雾：眼睛全睁开（3 秒）后才退，3.0～6.0 秒从脚边往外退（清空半径 0.25 → 16m，城边 2.8m 大约在 4.6 秒）；亮灯波先在雾里亮起来，5.4～6.6 秒整体淡掉
                 if (mist.m)
                 {
-                    float mk = Ease((t - 3.0f) / 3.0f);   // 清空半径从脚下 25cm 开始
+                    float mk = Ease((t - T.mist0) / T.mistDur);   // 清空半径从脚下 25cm 开始
                     mist.m.SetFloat("_R", Mathf.Lerp(0.25f, 16, mk * mk));
-                    mist.m.SetFloat("_Alpha", 1 - Ease((t - 5.4f) / 1.2f));
+                    mist.m.SetFloat("_Alpha", 1 - Ease((t - T.mistFade) / 1.2f));
                 }
                 // 探照灯：前方城边一栋高楼楼顶射向夜空（在找怪兽），0.5 秒亮起，从右往左慢慢扫过去再回一点，5 秒后熄
                 if (beam.t)
@@ -103,27 +125,27 @@ namespace Monster.Game
                     beam.m.SetFloat("_K", bk); if (beam.head) beam.head.SetColor("_Color", new Color(1.6f, 1.8f, 2.4f) * bk);
                 }
                 // 亮灯波：2.4～5.6 秒，半径 60m → 0（外圈先亮，越到近处越慢）；月光一起回来
-                float wk = Mathf.Clamp01((t - 2.4f) / 3.2f);
+                float wk = Mathf.Clamp01((t - T.wave0) / T.waveDur);
                 float wr = 60 * Mathf.Pow(1 - wk, 2.2f) - 0.3f * wk;
                 Shader.SetGlobalVector("_Blackout", new Vector4(C.x, C.y, C.z, Mathf.Max(0, wr)));
                 if (backdrop) backdrop.SetLights(1, wr);
                 if (moon) moon.intensity = moon0 * Mathf.Lerp(0.35f, 1, Ease(wk));
                 if (wk > 0 && wk < 1 && wr < 5 && Time.time > nextBuzz) { nextBuzz = Time.time + 0.35f; MonsterAudio.Play("sfx_neon", null, 0.18f, Random.Range(0.85f, 1.15f)); }
-                if (!hands && t > 4.0f) { hands = true; showHands?.Invoke(); }
+                if (!hands && t > T.hands) { hands = true; showHands?.Invoke(); }
                 // 灯箱：5.2 秒起灯管通电，然后逐字点亮（每字 0.35 秒，刚通电的字闪两下）
                 if (sign != null)
                 {
-                    float st = t - 5.2f;
+                    float st = t - T.sign, lead = quick ? 0.15f : 0.4f;
                     sign.TubeK(Ease(st / 0.35f) * (st > 0.12f && st < 0.2f ? 0.3f : 1));
-                    int want = st < 0.4f ? 0 : Mathf.Min(sign.N, 1 + Mathf.FloorToInt((st - 0.4f) / 0.35f));
-                    while (litN < want) { litN++; MonsterAudio.Play("sfx_neon", sign.root.position, 0.5f, 0.9f + litN * 0.05f); }
-                    float since = st - 0.4f - (litN - 1) * 0.35f;
+                    int want = st < lead ? 0 : Mathf.Min(sign.N, 1 + Mathf.FloorToInt((st - lead) / T.letter));
+                    while (litN < want) { litN++; if (!quick || litN == 1) MonsterAudio.Play("sfx_neon", sign.root.position, 0.5f, 0.9f + litN * 0.05f); }
+                    float since = quick ? 1 : st - lead - (litN - 1) * T.letter;
                     sign.Lit(litN - (litN > 0 && since < 0.22f && Mathf.Repeat(since, 0.1f) < 0.05f ? 1 : 0));
                 }
                 // 护盾：6.4 秒起依次从地面升起（每座 0.6 秒，间隔 0.4 秒）
                 for (int i = 0; i < shields.Count; i++)
                 {
-                    var s = shields[i]; float x = (t - 6.4f - i * 0.4f) / 0.6f; if (x <= 0 || !s.t) continue;
+                    var s = shields[i]; float x = (t - T.shield0 - i * T.shieldGap) / T.shieldDur; if (x <= 0 || !s.t) continue;
                     if (!s.t.gameObject.activeSelf) { s.t.gameObject.SetActive(true); shieldN++; MonsterAudio.Play("sfx_shield", s.b.Base, 0.7f, 1); }
                     float e = Ease(x); float bottom = s.p0.y - s.s0.y * 0.5f;
                     s.t.localScale = new Vector3(s.s0.x * Mathf.Lerp(0.6f, 1, e), Mathf.Max(0.001f, s.s0.y * e), s.s0.z * Mathf.Lerp(0.6f, 1, e));
@@ -131,13 +153,13 @@ namespace Monster.Game
                     if (s.m) s.m.SetFloat("_Alpha", e);
                 }
                 // 警报：6.6 秒起由远及近（音量渐强），开打后两秒退掉
-                if (t > 6.6f && siren == null)
+                if (t > T.siren && siren == null)
                 {
                     siren = gameObject.AddComponent<AudioSource>(); siren.clip = Resources.Load<AudioClip>("Audio/loop_siren"); siren.loop = true; siren.spatialBlend = 0; siren.volume = 0;
                     if (siren.clip) siren.Play();
                 }
-                if (siren) siren.volume = MonsterAudio.SfxVol * 0.4f * Ease((t - 6.6f) / 1.4f) * (1 - Ease((t - 8.6f) / 1.8f));
-                if (t > 8.2f) break;
+                if (siren) siren.volume = MonsterAudio.SfxVol * 0.4f * Ease((t - T.siren) / 1.4f) * (1 - Ease((t - T.end - 0.4f) / 1.8f));
+                if (t > T.end) break;
                 yield return null;
             }
             // 开打：一切归位
@@ -148,6 +170,8 @@ namespace Monster.Game
             if (!hands) showHands?.Invoke();
             if (mist.go) Destroy(mist.go); if (mist.m) Destroy(mist.m); if (beam.t) Destroy(beam.t.gameObject); if (beam.m) Destroy(beam.m); if (beam.head) Destroy(beam.head);
             if (sign != null) sign.StartPlay(view);
+            opening?.End();
+            VrLevels.MarkSeen(VrLevels.Current);
             view.paused = false;
             // 警报再响两秒退掉
             for (float t = 0; siren && t < 2.0f; t += Time.deltaTime) { siren.volume = MonsterAudio.SfxVol * 0.4f * (1 - Ease((t + 0.4f) / 1.8f)); yield return null; }

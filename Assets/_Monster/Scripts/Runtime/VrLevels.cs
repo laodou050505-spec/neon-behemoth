@@ -27,8 +27,16 @@ namespace Monster
             public string id, name;
             public int blocks = 9;           // 每边几个街区（奇数：玩家在正中那个）
             public Vector2Int[] holes;       // 挖掉的街区（广场）
+            public Vector2Int[] avenues;     // 12-11：铺成大街路面的街区（和正中街区同一列 = 前后走向，同一行 = 左右走向）
             public Vector2Int[] towers;      // 封印塔所在街区
             public Vector2Int[] stations;    // 电站所在街区（按塔的顺序，每座塔 power 个）
+            // 12-11：规则借 MR 的某一关（时限 / 电站护甲 / 重启 / 维修车 / 副目标），下面几项覆盖它
+            public int rules;                // Level.All 下标
+            public string time;              // 天色（null = 用借来那关的）
+            public float seal;               // 核打击时限秒（0 = 用借来那关的）
+            public int armor;                // 电站护甲（0 = 用借来那关的）
+            public string tip;
+            public string opening;           // 专属开场事件：null / "police"（警车四路封街）/ "market"（夜市招牌成片通电）
         }
 
         public static readonly Def[] All =
@@ -40,10 +48,47 @@ namespace Monster
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4) },   // 正前方 / 正右方的近圈街区，电站占离玩家最近的半块（约 0.5m）
+                rules = 0,
+            },
+            // 1-2 十字大街：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
+            new Def
+            {
+                id = "1-2", name = "十字大街",
+                holes = new[] { new Vector2Int(4, 4) },
+                avenues = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3), new Vector2Int(3, 4) },   // 近圈正前 / 右 / 后 / 左四块铺成大街：三格宽的十字路口，四条街各通到一座塔
+                towers = new[] { new Vector2Int(4, 6), new Vector2Int(6, 4), new Vector2Int(4, 2), new Vector2Int(2, 4) },
+                stations = new[] { new Vector2Int(5, 5), new Vector2Int(5, 3), new Vector2Int(3, 3), new Vector2Int(3, 5) },
+                rules = 2, seal = 110, tip = "四座塔分在四条大街尽头：转过身去找",
+                opening = "police",
+            },
+            // 1-3 霓虹夜市：入夜、维修车会来修电站；电站加厚（拳头拆得慢），楼上的招牌 / 灯箱能拔下来当弹药砸
+            new Def
+            {
+                id = "1-3", name = "霓虹夜市",
+                holes = new[] { new Vector2Int(4, 4) },
+                towers = new[] { new Vector2Int(2, 6), new Vector2Int(6, 6), new Vector2Int(6, 2) },
+                stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
+                rules = 3, time = "night", seal = 105, armor = 4, tip = "招牌和灯箱能拔下来扔：砸电站最快",
+                opening = "market",
             },
         };
 
         public static int Current;
+        /// <summary>这一关的规则：借来的 MR 关复制一份，再按 Def 改（塔数 / 电站数以手工布局为准）</summary>
+        public static Monster.Game.Level MakeLevel()
+        {
+            var d = Cur; var lv = Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].Clone();
+            lv.name = d.name; if (d.time != null) lv.time = d.time; if (d.seal > 0) lv.seal = d.seal; if (d.armor > 0) lv.armor = d.armor; if (d.tip != null) lv.tip = d.tip;
+            lv.towers = d.towers.Length; lv.power = Mathf.Max(1, d.stations.Length / Mathf.Max(1, d.towers.Length));
+            return lv;
+        }
+        // VR 自己的进度（和 MR 的区分开）：解锁到第几关、每关星数、进场演出看没看过（看过的再进走短版）
+        static string Key(string k, int i) => "monster.vr." + k + "." + All[Mathf.Clamp(i, 0, All.Length - 1)].id;
+        public static int Unlocked { get => PlayerPrefs.GetInt("monster.vr.unlocked", 0); set { PlayerPrefs.SetInt("monster.vr.unlocked", Mathf.Max(Unlocked, value)); PlayerPrefs.Save(); } }
+        public static int Stars(int i) => PlayerPrefs.GetInt(Key("stars", i), 0);
+        public static void SetStars(int i, int s) { if (s > Stars(i)) { PlayerPrefs.SetInt(Key("stars", i), s); PlayerPrefs.Save(); } }
+        public static bool Seen(int i) => PlayerPrefs.GetInt(Key("seen", i), 0) == 1;
+        public static void MarkSeen(int i) { PlayerPrefs.SetInt(Key("seen", i), 1); PlayerPrefs.Save(); }
         public static Def Cur => All[Mathf.Clamp(Current, 0, All.Length - 1)];
 
         /// <summary>按玩家此刻的位置 / 朝向摆城区（真实尺寸）：一整块方城，玩家在正中</summary>
@@ -57,6 +102,8 @@ namespace Monster
             var mask = new bool[d.blocks, d.blocks];
             for (int x = 0; x < d.blocks; x++) for (int y = 0; y < d.blocks; y++) mask[x, y] = true;
             if (d.holes != null) foreach (var h in d.holes) mask[h.x, h.y] = false;
+            int mid = d.blocks / 2;
+            if (d.avenues != null) { z.avenue = new int[d.blocks, d.blocks]; foreach (var a in d.avenues) { mask[a.x, a.y] = false; z.avenue[a.x, a.y] = a.x == mid ? 1 : 2; } }
             z.mask = mask;
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
             return new List<Zone> { z };
