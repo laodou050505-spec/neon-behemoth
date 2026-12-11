@@ -126,6 +126,9 @@ namespace Monster
                 if (z.harbor) { BuildHarbor(z); yield return null; }
                 StackThin(z, props);   // 贴地薄片拉开层间距（防深度闪烁）
                 yield return null;
+                // 12-11 用户：所有车都要能抓 —— 停车场 / 院子里停着的车不跟路灯、长椅一起合成一块死网格（合了就摘不下来），
+                // 单独放到 “Parked” 下面；之后由 CityBatch 按区块合批（DetachPart 能单独剔出来），抓取见 Game/StaticCars
+                if (!AuditMode) { var parked = ZoneRoot(z, "Parked"); foreach (var t in props.GetComponentsInChildren<Transform>(true).Where(x => x.name == "ParkedCar" || x.name == "YardCar").ToList()) t.SetParent(parked, true); }
                 if (!AuditMode) { var trees = SplitTrees(props, z); CombineStatic(props); CombineTreeCells(trees); }
                 yield return null;
                 if (z.kind != ZoneKind.Cabinet) BuildTraffic(z);
@@ -907,11 +910,13 @@ namespace Monster
         // 一辆车 = 一个网格 + 一个材质 = 一次绘制，几百辆车也扛得住。
         static readonly string[] CarColors = { "#f4f4f2", "#1e1f24", "#d2333a", "#2fb5a8", "#f2c53a", "#ff6fb0", "#a9b3bd", "#2f6fd6", "#7a3fbf" };
         const int PGlass = 9, PTyre = 10, PHead = 11, PTail = 12, PTaxi = 13, PTrim = 14, PChrome = 15;
-                Material carMat;
+        Material carMat;
 
-        Material CarMat()
+        /// <summary>车的色板 + 自发光色板（16×1，点采样）；城里的车（CarMat）和 VR 远景车流（VrTraffic）共用一份</summary>
+        static Texture2D palTex, emiTex;
+        public static (Texture2D pal, Texture2D emi) CarPalette()
         {
-            if (carMat) return carMat;
+            if (palTex && emiTex) return (palTex, emiTex);
             var pal = new Texture2D(16, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "car_palette" };
             var emi = new Texture2D(16, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "car_palette_emis" };
             for (int i = 0; i < 16; i++) { pal.SetPixel(i, 0, Color.gray); emi.SetPixel(i, 0, Color.black); }
@@ -921,6 +926,30 @@ namespace Monster
             pal.SetPixel(PTaxi, 0, CityMaterials.Hex("#fff6c0")); pal.SetPixel(PTrim, 0, CityMaterials.Hex("#2a2a30")); pal.SetPixel(PChrome, 0, CityMaterials.Hex("#c9ccd2"));
             emi.SetPixel(PHead, 0, CityMaterials.Hex("#fff4c8")); emi.SetPixel(PTail, 0, CityMaterials.Hex("#ff2a2a")); emi.SetPixel(PTaxi, 0, CityMaterials.Hex("#fff2a0"));
             pal.Apply(); emi.Apply();
+            palTex = pal; emiTex = emi;
+            return (pal, emi);
+        }
+        /// <summary>
+        /// 12-11 VR 远景车流用：做一份车网格（和 CarMesh 同样的处理：转 180°、按城市比例缩放、车身格换成这辆车的颜色），再乘 extra（VR 城市整体放大倍数）。
+        /// 不进缓存、不烘平滑法线（远景车不画描边）；调用方自己管销毁
+        /// </summary>
+        public static Mesh BakeCarMesh(string kind, int color, bool lod1, float extra)
+        {
+            var go = (lod1 ? Resources.Load<GameObject>($"Modules/vehicles/{kind}_lod1") : null) ?? Resources.Load<GameObject>($"Modules/vehicles/{kind}");
+            var src = go ? go.GetComponentInChildren<MeshFilter>().sharedMesh : null;
+            if (!src) return null;
+            var cm = Object.Instantiate(src); cm.name = $"vrcar_{kind}_{color}";
+            var rot = Quaternion.Euler(0, 180, 0); float ks = K * (kind == "bus" ? BusS : CarS) * extra;
+            var v = cm.vertices; var n = cm.normals; var uv = cm.uv;
+            for (int i = 0; i < v.Length; i++) { v[i] = rot * v[i] * ks; n[i] = rot * n[i]; if (uv[i].x < 1f / 16f) uv[i].x = (color + 0.5f) / 16f; }
+            cm.vertices = v; cm.normals = n; cm.uv = uv; cm.RecalculateBounds(); cm.UploadMeshData(true);
+            return cm;
+        }
+
+        Material CarMat()
+        {
+            if (carMat) return carMat;
+            var (pal, emi) = CarPalette();
             carMat = new Material(CityMaterials.Toon) { name = "cars", enableInstancing = true };
             carMat.SetTexture("_BaseMap", pal); carMat.SetTexture("_EmissionMap", emi);
             carMat.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f));
@@ -971,6 +1000,15 @@ namespace Monster
             return cm;
         }
 
+        /// <summary>12-11：路上跑的车（完整版）—— VR 远景的车开进城时换成城里同一种车型 / 颜色</summary>
+        public Mesh TrafficCarMesh(string kind, int color) => CarMesh(kind, color);
+        /// <summary>12-11：停着的车用的是简化版（_lod1）；被抓到眼前时换回完整版。传进来的不是停车简化版就原样返回</summary>
+        public Mesh FullCarMesh(Mesh m)
+        {
+            foreach (var kv in carMeshes)
+                if (kv.Value == m && kv.Key.Item1.EndsWith("_lod1")) return CarMesh(kv.Key.Item1.Substring(0, kv.Key.Item1.Length - 5), kv.Key.Item2) ?? m;
+            return m;
+        }
         float CarLen(string kind) { var m = CarMesh(kind, 0); return m ? m.bounds.size.z : 4.5f * K * CarS; }
 
         // ───────── 树（11-11 用户：要能捏起树）：从静态小件合并里分出来，按 0.4m 区块单独合并；

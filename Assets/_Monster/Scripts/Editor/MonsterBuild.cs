@@ -21,7 +21,7 @@ namespace Monster.EditorTools
         const string PicoSettingPath = "Assets/Resources/PXR_ProjectSetting.asset";
         const string ResultFile = "/tmp/monster_build.txt";
         // 运行时用 Shader.Find 找的着色器：不被任何资源引用，必须手动加进“总是打包”
-        static readonly string[] RuntimeShaders = { "Monster/VrSkyline", "Monster/VrStreet", "Monster/VrMist", "Monster/VrBeam", "Monster/HandGhost", "Monster/CityToon", "Monster/CityGlow", "Monster/CityGlowAdd", "Monster/CityGround", "Monster/CityWater", "Monster/CityFade", "Monster/SealShield", "Monster/FxPuff", "Monster/ComicCard", "Monster/CreatureSkin", "Monster/SignCut", "Monster/SignGlow", "Monster/MonsterHand", "Monster/ComicNeon", "Monster/HurtVignette", "Monster/StationShield", "Monster/DuskSky", "Monster/CityFall" };
+        static readonly string[] RuntimeShaders = { "Monster/VrSkyline", "Monster/VrStreet", "Monster/VrCar", "Monster/VrMist", "Monster/VrBeam", "Monster/HandGhost", "Monster/CityToon", "Monster/CityGlow", "Monster/CityGlowAdd", "Monster/CityGround", "Monster/CityWater", "Monster/CityFade", "Monster/SealShield", "Monster/FxPuff", "Monster/ComicCard", "Monster/CreatureSkin", "Monster/SignCut", "Monster/SignGlow", "Monster/MonsterHand", "Monster/ComicNeon", "Monster/HurtVignette", "Monster/StationShield", "Monster/DuskSky", "Monster/CityFall" };
 
         public static string Prepare()
         {

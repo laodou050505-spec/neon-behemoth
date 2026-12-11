@@ -54,7 +54,7 @@ namespace Monster
             foreach (var z in city.zones)
             {
                 var zr = root.Find(z.id); if (!zr) continue;
-                foreach (var name in new[] { "Harbor", "Furniture" })
+                foreach (var name in new[] { "Harbor", "Furniture", "Parked" })   // Parked：停着的车（12-11，能被单独摘走）
                 {
                     var t = zr.Find(name) ?? (name == "Furniture" ? root.Find("Furniture_" + z.id) : null); if (!t) continue;
                     foreach (var r in t.GetComponentsInChildren<MeshRenderer>())
@@ -298,6 +298,18 @@ namespace Monster
                 if (Immediate) Rebuild(c); else if (dirty.Add(c)) dirtyQ.Enqueue(c);
             }
             chunkOf.Remove(view);
+        }
+        /// <summary>12-11：单独一个零件（停着的车）要被抓走 / 压扁：从它所在的合批网格里剔掉，打开它自己的渲染器</summary>
+        public void DetachPart(MeshRenderer r)
+        {
+            if (!r) return;
+            foreach (var c in chunks)
+            {
+                if (c.parts.RemoveAll(p => p.r == r) == 0) continue;
+                for (int s = 0; s < 8; s++) { baked.Remove((r, s, false)); baked.Remove((r, s, true)); }
+                if (Immediate) Rebuild(c); else if (dirty.Add(c)) dirtyQ.Enqueue(c);
+            }
+            r.enabled = true;
         }
     }
 

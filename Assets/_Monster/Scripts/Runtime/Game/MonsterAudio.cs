@@ -107,6 +107,7 @@ namespace Monster.Game
             return true;
         }
         public static bool Speaking => I.voice && I.voice.isPlaying;
+        public static string CurMusic => I.curMusic;
 
         /// <summary>换背景乐（交叉淡变 1.5 秒）；null = 淡出</summary>
         public static void Music(string name)

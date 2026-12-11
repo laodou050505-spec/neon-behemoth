@@ -1,7 +1,7 @@
 // 12-10 VR「全境沉浸」远景地面：接着可玩城区的马路网一直铺到地平线（不是一张黑地皮）。
 //  街区网格和城区一致（街区间距 _P、路宽 _Road，城区正中那个街区在 (0, 0)）；_Ids 是每个小街区一格的编号图（点采样）：
 //    RG = 所属大街区的编号（同一个大街区里的小街区之间不出路），B = 地块类型（0 城区 / 无，0.33 楼，0.66 公园，1 广场）
-//  路上：沥青 + 黄色中线 + 两条车道的车灯流（一边白色车头灯、一边红色尾灯，按 _Time 流动）+ 路边路灯光斑；
+//  路上：沥青 + 黄色中线 + 路边路灯光斑（12-11 起路上的车是真车模型 VrTraffic，不再画流动的车灯光点）；
 //  所有细线和亮点都按屏幕像素大小做盒式过滤（远处自然变成一条均匀的光带，不闪）
 Shader "Monster/VrStreet"
 {
@@ -109,25 +109,7 @@ Shader "Monster/VrStreet"
                         float lineId = (k == 0 ? c.x + sg.x * 0.5 : c.y + sg.y * 0.5) * 13.7 + k * 71.3;
                         // 黄色虚线中线
                         em += half3(0.55, 0.42, 0.08) * 0.35 * Box(across, 0.004, fa) * saturate(Box(frac(along / 0.09) - 0.25, 0.25, fl / 0.09) );
-                        // 两条车道的车灯
-                        for (int ln = -1; ln <= 1; ln += 2)
-                        {
-                            float spacing = lerp(0.5, 1.1, H1(lineId + ln));
-                            float speed = lerp(0.25, 0.5, H1(lineId * 1.7 + ln)) * ln;
-                            float s = along - _Time.y * speed;
-                            float idc = floor(s / spacing);
-                            float exist = step(H1(idc * 3.1 + lineId + ln * 5), 0.6);
-                            float pos = s - (idc + 0.5) * spacing;
-                            // 一辆车 = 一对小圆灯（间距 2cm）+ 一圈淡淡的光晕
-                            float lc = across - ln * 0.045;
-                            float dot2 = (Box(lc - 0.01, 0.0045, fa) + Box(lc + 0.01, 0.0045, fa)) * Box(pos, 0.0045, fl);
-                            dot2 += exp(-(lc * lc + pos * pos) / 0.0006) * 0.25;
-                            // 远处：按出现概率平均成一条淡光带（不靠逐个点，避免闪）
-                            float avg = Box(across - ln * 0.045, 0.012, fa) * 0.06 / spacing * 0.6;
-                            float farK = smoothstep(0.02, 0.06, fl);
-                            float v = lerp(dot2 * exist, avg, farK);
-                            em += (ln > 0 ? half3(1.0, 0.92, 0.78) * 2.2 : half3(1.0, 0.12, 0.08) * 1.8) * v;
-                        }
+                        // 12-11：原来这里画两条车道流动的车灯光点（贴图车流），已换成真车模型（VrTraffic），这里不再画
                         // 路灯光斑：两侧路沿，每 0.3 米一盏
                         float la = frac(along / 0.3 + 0.5) - 0.5;
                         float r2 = (la * 0.3) * (la * 0.3) + pow(abs(across) - 0.085, 2);

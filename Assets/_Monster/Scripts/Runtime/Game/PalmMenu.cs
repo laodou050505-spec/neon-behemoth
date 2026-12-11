@@ -73,6 +73,8 @@ namespace Monster.Game
 
         void Tick()
         {
+            // 打开时中途出错（或场景重建把纸页销毁）：菜单不完整就复位，别每帧报错把游戏卡在暂停里
+            if (menu == null || !page) { open = false; view.paused = false; if (page) Destroy(page.gameObject); return; }
             float dt = Time.deltaTime; openT += dt;
             float x = Mathf.Clamp01(openT / 0.3f); const float c = 1.7f;
             float e = Mathf.Max(0.001f, 1 + (c + 1) * Mathf.Pow(x - 1, 3) + c * Mathf.Pow(x - 1, 2));

@@ -37,6 +37,7 @@ namespace Monster
             public int armor;                // 电站护甲（0 = 用借来那关的）
             public string tip;
             public bool market;              // 12-11：夜市布局（矮而密的老街楼 + 能拔的招牌，见 CityLayout / VrMarket）
+            public string voice;             // 12-11 开局广播（Resources/Audio/vo_<zh|en>_<voice>.wav，台词表 Tools/voice_lines.json）；null = 通用的 "start"
             public string opening;           // 专属开场事件：null / "police"（警车四路封街）/ "market"（夜市招牌成片通电）
         }
 
@@ -49,7 +50,7 @@ namespace Monster
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4) },   // 正前方 / 正右方的近圈街区，电站占离玩家最近的半块（约 0.5m）
-                rules = 0,
+                rules = 0, voice = "vr1_start",
             },
             // 1-2 十字大街：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
             new Def
@@ -60,7 +61,7 @@ namespace Monster
                 towers = new[] { new Vector2Int(4, 6), new Vector2Int(6, 4), new Vector2Int(4, 2), new Vector2Int(2, 4) },
                 stations = new[] { new Vector2Int(5, 5), new Vector2Int(5, 3), new Vector2Int(3, 3), new Vector2Int(3, 5) },
                 rules = 2, seal = 110, tip = "四座塔分在四条大街尽头：转过身去找",
-                opening = "police",
+                opening = "police", voice = "vr2_start",
             },
             // 1-3 霓虹夜市：入夜、维修车会来修电站；电站加厚（拳头拆得慢），楼上的招牌 / 灯箱能拔下来当弹药砸
             new Def
@@ -70,7 +71,7 @@ namespace Monster
                 towers = new[] { new Vector2Int(2, 6), new Vector2Int(6, 6), new Vector2Int(6, 2) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
                 rules = 3, time = "night", seal = 105, armor = 4, tip = "招牌和灯箱能拔下来扔：砸电站最快",
-                market = true, opening = "market",
+                market = true, opening = "market", voice = "vr3_start",
             },
         };
 

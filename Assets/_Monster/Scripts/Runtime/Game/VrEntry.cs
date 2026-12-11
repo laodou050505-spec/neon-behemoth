@@ -44,6 +44,7 @@ namespace Monster.Game
         {
             EnsureLid();
             MonsterAudio.Play("sfx_breath", null, 0.55f, 0.85f);
+            // 12-11 用户：音效和音乐要跟上 —— 封面音乐不在这里掐：合眼后要建城（几秒黑屏），掐了就是一段死寂；等 Open 开始睁眼时再淡出
             for (float t = 0; t < 1.4f; t += Time.unscaledDeltaTime) { lid = Ease(t / 1.4f); yield return null; }
             lid = 1;
             yield return new WaitForSecondsRealtime(0.25f);
@@ -79,7 +80,7 @@ namespace Monster.Game
             // 全黑的城：窗灯 / 霓虹 / 路灯全灭（_Blackout 半径以内熄灯），远景同样；月光压到三成半；车流停住
             Shader.SetGlobalVector("_Blackout", new Vector4(C.x, C.y, C.z, 80));
             if (backdrop) backdrop.SetLights(1, 200);
-            var traffic = builder.root.GetComponentsInChildren<Traffic>(true); foreach (var tr in traffic) tr.enabled = false;
+            var traffic = builder.root.GetComponentsInChildren<Traffic>(true); foreach (var tr in traffic) tr.enabled = false; VrTraffic.Frozen = true;   // 远景车流跟着一起停（不然城里不动、城外在动，一眼看出边界）
             Light moon = null; foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude)) if (l.type == LightType.Directional && (moon == null || l.intensity > moon.intensity)) moon = l;
             float moon0 = moon ? moon.intensity : 0; if (moon) moon.intensity = moon0 * 0.35f;
             // 护盾先收起来（暂停期间 GameView 不更新它们，开打后它自己接管）
@@ -100,7 +101,9 @@ namespace Monster.Game
             opening?.Begin(city, builder, view, C, R, F);
             yield return null;
 
-            float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
+            // 睁眼这一刻封面音乐淡出（1.5 秒），亮灯波时城市环境声进来、灯箱通电时游戏音乐进来；结算后重进本来就是游戏音乐 / 静音，不打断
+            if (MonsterAudio.CurMusic != "music_game") MonsterAudio.Music(null);
+            float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false, amb = false, mus = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
             AudioSource siren = null;
             while (true)
             {
@@ -109,6 +112,9 @@ namespace Monster.Game
                 lid = t < T.slitEnd ? Mathf.Lerp(1, 0.72f, Ease(t / T.slitEnd)) : t < T.slitHold ? 0.72f : Mathf.Lerp(0.72f, 0, Ease((t - T.slitHold) / T.openDur));
                 opening?.Tick(t, quick);
                 if (!rumble && t > 0.3f) { rumble = true; MonsterAudio.Play("sfx_land", null, 0.5f, 0.55f); MonsterAudio.Play("sfx_breath", null, 0.4f, 0.8f); }
+                // 声音跟着城一起醒：亮灯波一起城市环境声进来，灯箱通电（关名亮起）时游戏音乐进来（交叉淡入 1.5 秒）
+                if (!amb && t > T.wave0) { amb = true; MonsterAudio.Ambience(true); }
+                if (!mus && t > T.sign) { mus = true; MonsterAudio.Music("music_game"); }
                 // 雾：眼睛全睁开（3 秒）后才退，3.0～6.0 秒从脚边往外退（清空半径 0.25 → 16m，城边 2.8m 大约在 4.6 秒）；亮灯波先在雾里亮起来，5.4～6.6 秒整体淡掉
                 if (mist.m)
                 {
@@ -167,10 +173,12 @@ namespace Monster.Game
             if (moon) moon.intensity = moon0;
             foreach (var s in shields) if (s.t) { s.t.localScale = s.s0; s.t.localPosition = s.p0; if (s.m) s.m.SetFloat("_Alpha", 1); }
             foreach (var tr in traffic) if (tr) tr.enabled = true;
+            VrTraffic.Frozen = false;
             if (!hands) showHands?.Invoke();
             if (mist.go) Destroy(mist.go); if (mist.m) Destroy(mist.m); if (beam.t) Destroy(beam.t.gameObject); if (beam.m) Destroy(beam.m); if (beam.head) Destroy(beam.head);
             if (sign != null) sign.StartPlay(view);
             opening?.End();
+            if (!mus) MonsterAudio.Music("music_game"); if (!amb) MonsterAudio.Ambience(true);
             VrLevels.MarkSeen(VrLevels.Current);
             view.paused = false;
             // 警报再响两秒退掉

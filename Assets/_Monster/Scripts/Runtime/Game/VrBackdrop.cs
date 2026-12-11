@@ -6,7 +6,8 @@
 // 街区：接着可玩城区的街区网格往外（同样的街区 + 马路间距），越往外几个小街区并成一个大街区（只能 1 / 3 / 7 这样的奇数倍，马路才对得上）：
 //   9 米内 = 城里同样的小街区、楼比城区略高、7 米内楼顶用完整外壳；9～28 米 = 三合一；28 米外 = 七合一的摩天楼，正前方是最高的“市中心”。
 // 省面：玩家只在广场中间小范围走动 → 背对玩家的墙、高过眼睛的楼顶都不出面；远圈楼不要底座、楼顶退成一个镂空盒子。
-// 地面（Monster/VrStreet）：按同一张街区编号图画路网、黄线、路灯光斑和流动的车灯，城区外不是一张黑地皮。
+// 地面（Monster/VrStreet）：按同一张街区编号图画路网、黄线、路灯光斑，城区外不是一张黑地皮。
+// 路上的车（12-11）：真车模型（VrTraffic），不再是地面上画的流动光点。
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -15,6 +16,7 @@ namespace Monster.Game
     public class VrBackdrop : MonoBehaviour
     {
         public Material mat, cutMat, streetMat;
+        VrTraffic traffic;
         Transform root;
         Texture2D ids;
 
@@ -162,6 +164,9 @@ namespace Monster.Game
                 var gr = gg.AddComponent<MeshRenderer>(); gr.sharedMaterial = streetMat;
                 gr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; gr.receiveShadows = false;
             }
+            // 12-11 用户：路上的车肉眼看得到的都要是真车 —— 同一张街区图铺车道，真车模型跑车流（VrTraffic）
+            traffic = root.gameObject.AddComponent<VrTraffic>();
+            traffic.Build(c, R, F, P, road, NN, owner, fog, 42, seed);
             // 12-11 串关：拆过的关留在身后地平线上（冒烟的废墟）
             if (VrLevels.On && VrLevels.Current > 0) VrRemnants.Build(root, c, R, F, VrLevels.Current);
             Debug.Log($"[怪兽][VR] 远景楼群 {nB} 栋（{blocks.Count} 个街区），{V.Count} 顶点 / {(T0.Count + T1.Count) / 3} 三角面（镂空 {T1.Count / 3}）");
@@ -301,7 +306,7 @@ namespace Monster.Game
         /// <summary>亮灯波（进场用）：lit = 整体亮灯程度，radius = 灯已经亮到离玩家多近（米）</summary>
         public void SetLights(float lit, float radius)
         {
-            foreach (var m in new[] { mat, cutMat, streetMat }) if (m) { m.SetFloat("_Lit", lit); m.SetFloat("_LitR", radius); }
+            foreach (var m in new[] { mat, cutMat, streetMat, traffic ? traffic.mat : null }) if (m) { m.SetFloat("_Lit", lit); m.SetFloat("_LitR", radius); }
         }
 
         void OnDestroy() { if (root) Destroy(root.gameObject); if (mat) Destroy(mat); if (cutMat) Destroy(cutMat); if (streetMat) Destroy(streetMat); if (ids) Destroy(ids); }

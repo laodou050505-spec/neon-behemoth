@@ -80,6 +80,10 @@ namespace Monster.Game
             // 标题 / 结算 / 剧情
             ["开始游戏"] = "Start",
             ["全境沉浸（VR）"] = "Full Immersion (VR)",
+            ["现实入侵 · MR"] = "Reality Invasion · MR", ["全境沉浸 · VR"] = "Full Immersion · VR",
+            ["现实入侵"] = "Reality Invasion", ["全境沉浸"] = "Full Immersion",
+            ["城市摆进你的房间"] = "The city comes to your room", ["你站在城市正中"] = "You stand inside the city",
+            ["1-1  苏醒广场"] = "1-1  Awakening Plaza", ["1-2  十字大街"] = "1-2  Crossroads Avenue", ["1-3  霓虹夜市"] = "1-3  Neon Night Market",
             ["继续"] = "Continue",
             ["选关"] = "Levels",
             ["返回"] = "Back",

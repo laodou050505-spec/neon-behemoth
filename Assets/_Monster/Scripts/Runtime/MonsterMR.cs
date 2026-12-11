@@ -161,6 +161,10 @@ namespace Monster
             CityMeshes.ClearCache(); CityMaterials.ClearCache(); ModuleSet.ClearCache();
             // 头显输入（标题、漫画、玩法共用一个）
             inp = gameObject.AddComponent<Monster.Game.MonsterInput>(); inp.cam = cam; inp.origin = transform;
+#if UNITY_EDITOR
+            // 12-11 用户：编辑器里按住 Option 拖鼠标转头 / 抬头（只在编辑器、没连头显时；包里没有这个组件）
+            if (!gameObject.GetComponent<Monster.Game.EditorLook>()) gameObject.AddComponent<Monster.Game.EditorLook>().cam = cam;
+#endif
             Mark("输入");
             roomTable = gameObject.AddComponent<RoomTable>();   // 后台读系统空间扫描里的桌子（选关时就读好了）
             // 标题招牌：选关 / 语言；从结算“再来一次 / 下一夜”回来的直接进关

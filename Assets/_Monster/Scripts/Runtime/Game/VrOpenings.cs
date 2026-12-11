@@ -23,7 +23,7 @@ namespace Monster.Game
         class Car { public Enemy e; public Vector3 from, to, dir, side; public int ia, jb; public float delay; }
         readonly List<Car> cars = new();
         MonsterGame game; Zone z; List<float> na, nb;
-        readonly List<PoliceGlow> glows = new();
+        readonly List<PoliceGlow> glows = new(); bool said;
 
         public void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f)
         {
@@ -58,6 +58,7 @@ namespace Monster.Game
                 cars.Add(new Car { e = e, from = from, to = to, dir = inward, side = right, ia = alongB ? lane : far, jb = alongB ? far : lane, delay = k * 0.22f });
                 k++;
                 // 沿途停着的民用车先悄悄挪走（闭眼期间做，玩家看不到；它们过一会儿会自己从城边重新开进来）
+                Object.FindAnyObjectByType<VrTraffic>()?.Clear(from - inward * z.cell * 2.5f, from + inward * z.cell, z.cell * 0.6f);   // 城外起点那段路上的远景车也拿掉
                 float len = Vector3.Distance(from, to); var trs = builder.root.GetComponentsInChildren<Traffic>(true);
                 for (float s = 0; s <= len + z.cell; s += z.cell * 0.5f)
                 {
@@ -72,6 +73,8 @@ namespace Monster.Game
         {
             // 全版：2.8 秒起步（城里灯开始一圈圈亮起来时），3.4 秒冲到路口；最后 0.55 秒甩尾横过来挡住街口
             float t0 = quick ? 0.3f : 2.8f, dur = quick ? 1.2f : 3.4f, swing = 0.55f;
+            // 12-11：警车起步前半秒，无线电喊封街（看过的关走短版，不喊：紧接着就是开局广播）
+            if (!said && !quick && t > t0 - 0.5f && cars.Count > 0) { said = true; MonsterAudio.Voice("vr2_police", true); }
             foreach (var c in cars)
             {
                 if (c.e == null || c.e.dead) continue;
@@ -113,7 +116,7 @@ namespace Monster.Game
     public class PoliceGlow : MonoBehaviour
     {
         static Texture2D tex;
-        Enemy e; Material m; float r, phase, fade = -1, fadeDur = 1, a = 1;
+        Enemy e; Material m; AudioSource au; float r, phase, fade = -1, fadeDur = 1, a = 1, born = -1;
         public static PoliceGlow Make(Enemy e, float r, int k)
         {
             if (!tex)
@@ -132,6 +135,10 @@ namespace Monster.Game
             g.m = new Material(sh) { name = "police_glow" }; g.m.SetTexture("_BaseMap", tex); g.m.SetVector("_Blackout", Vector4.zero);
             var mr = go.GetComponent<MeshRenderer>(); mr.sharedMaterial = g.m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
             go.transform.localScale = Vector3.one * r * 2;
+            // 12-11：每辆警车一个跟着车走的警笛（3D 声，近的响、远的轻），开打后随警灯一起淡掉
+            var au = go.AddComponent<AudioSource>(); au.clip = Resources.Load<AudioClip>("Audio/loop_siren"); au.loop = true; au.spatialBlend = 1; au.rolloffMode = AudioRolloffMode.Linear;
+            au.minDistance = 0.4f; au.maxDistance = 7; au.dopplerLevel = 0; au.pitch = 0.94f + k * 0.04f; au.volume = 0; g.au = au;
+            if (au.clip) { au.time = (k * 0.37f) % au.clip.length; au.Play(); }
             g.Update();
             return g;
         }
@@ -146,6 +153,7 @@ namespace Monster.Game
             var red = new Color(1f, 0.12f, 0.18f); var blue = new Color(0.18f, 0.38f, 1f);
             var c = Color.Lerp(blue, red, Mathf.SmoothStep(0, 1, w * 0.5f + 0.5f));
             m.SetColor("_Color", c * (0.75f * a));
+            if (au) { if (born < 0) born = Time.time; au.volume = MonsterAudio.SfxVol * 0.3f * a * Mathf.Clamp01((Time.time - born) / 0.8f); }
         }
         void OnDestroy() { if (m) Destroy(m); }
     }
@@ -153,13 +161,14 @@ namespace Monster.Game
     /// <summary>1-3：夜市招牌从脚边往外一条街一条街通电（城里的灯从地平线往里亮完以后，招牌再从近往远亮回去）</summary>
     public class MarketOpen : VrEntry.IOpening
     {
-        VrMarket m;
+        VrMarket m; bool said;
         public void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f) { m = VrMarket.Build(city, builder, view, c, false); }
         public void Tick(float t, bool quick)
         {
             if (!m) return;
             float t0 = quick ? 0.9f : 5.4f, dur = quick ? 1.5f : 2.6f;
             if (t > t0) m.PowerWave(Mathf.Lerp(0.3f, 2.3f, (t - t0) / dur));
+            if (!said && !quick && t > t0 - 0.3f) { said = true; MonsterAudio.Voice("vr3_power", true); }   // 12-11：电力调度喊“夜市恢复供电”，招牌跟着一条街一条街亮
         }
         public void End() { if (m) m.PowerAll(); }
     }

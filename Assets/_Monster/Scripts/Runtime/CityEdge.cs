@@ -18,7 +18,8 @@ namespace Monster
 
         void BuildEdges()
         {
-            foreach (var z in city.zones) if (!z.rock) BuildEdge(z);   // 12-08 现实入侵：不要路沿 / 步行道 / 串灯那一圈方框（沙盘味的来源），城区外沿就是地块的岩石边
+            foreach (var z in city.zones) if (!z.rock && !VrLevels.On) BuildEdge(z);   // 12-08 现实入侵：不要路沿 / 步行道 / 串灯那一圈方框（沙盘味的来源），城区外沿就是地块的岩石边
+            // 12-11 用户：VR 里可攻击范围内外不能让人觉得有边界 —— VR 城区不是岩石边，但这一圈方框同样不要（车要从城里的街直接开到城外的路上）
         }
 
         void BuildEdge(Zone z)

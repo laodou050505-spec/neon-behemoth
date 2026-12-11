@@ -90,9 +90,9 @@ namespace Monster.Game
     public class TitleScreen : NoticeScreen
     {
         public int chosen = -1;
-        TitleSign sign; readonly List<NoticeItem> mainItems = new(), levelItems = new(), setItems = new();
+        TitleSign sign; readonly List<NoticeItem> mainItems = new(), levelItems = new(), setItems = new(), mrItems = new(), vrItems = new(), vrLevelItems = new();
         readonly List<(NoticeItem it, Func<string> label)> dyn = new();   // 设置页上文字会变的选项
-        readonly List<GameObject> levelDeco = new(), mainDeco = new(), rightDeco = new(); bool resetArmed; Shout titleShout;
+        readonly List<GameObject> levelDeco = new(), mainDeco = new(), rightDeco = new(), mrDeco = new(), vrDeco = new(), vrLevelDeco = new(); bool resetArmed; Shout titleShout;
         void Start()
         {
             // 标题招牌：立在房间地板上的 3D 霓虹广告牌（砸下来 → 通电），纸质菜单等它亮到一半再弹到胸前
@@ -132,20 +132,42 @@ namespace Monster.Game
             footY = fx => Sheet.PaperY(pc, PH, PR, FootF, fx); footCx = XL(pc.y + PH / 2 - FootF * PH);
             LayoutFoot();
             // ── 选项（公文字，看着 / 手指靠近时喷漆带刷出来）──
-            // 11-10 用户：封面上要有“玩法”按钮（玩中学）；“开始游戏”直接进第一夜（第 0 关 = 玩法）
-            // 从没玩过（玩法也没过）的新玩家点“开始游戏”先进玩法，不然第一夜不知道怎么玩
-            int next = Progress.Unlocked <= 0 ? 0 : Mathf.Clamp(Progress.Unlocked, 1, Level.All.Length - 1);
-            const float H = 0.044f;
-            mainItems.Add(new NoticeItem(paper, next <= 1 ? "开始游戏" : "继续", P(0.105f), H, 0.22f, () => Choose(next), 1.6f));
-            mainItems.Add(new NoticeItem(paper, "玩法", P(0.04f), H, 0.16f, () => Choose(0), 1.6f));
-            mainItems.Add(new NoticeItem(paper, "选关", P(-0.025f), H, 0.16f, ShowLevels, 1.6f));
-            // 11-10 用户：开局先提一下桌子，并能直接跳到系统的房间扫描（扫完回来自动重读，城市摆到真桌上）
-            // 12-10 改版：现实入侵已不识别真桌子（12-08），这一格改成 VR「全境沉浸」的入口（设置页里仍能扫描房间）
-            mainItems.Add(new NoticeItem(paper, "全境沉浸（VR）", P(-0.09f), H * 0.8f, 0.26f, () => { if (chosen < 0) { VrLevels.On = true; VrLevels.Current = 0; Choose(0); } }, 1.6f));
+            // 12-11 用户：游戏一共两种形态 —— 现实入侵（MR）和全境沉浸（VR），封面上要讲清楚，VR 不是附带的小玩法。
+            // → 主页最上面是两个一样大的形态入口（各带一行手写副标题），下面只剩 设置 / 退出；
+            //   点进某个形态，同一张纸换成它自己的一页：开始 / 继续、选关（各自的关卡和星星）、返回（MR 页多一个“玩法”）。
+            const float H = 0.044f, HM = 0.05f;
+            mainItems.Add(new NoticeItem(paper, "现实入侵", P(0.11f), HM, 0.2f, () => ShowPage(mrItems, mrDeco), 1.6f));
+            mainItems.Add(new NoticeItem(paper, "全境沉浸", P(0.005f), HM, 0.2f, () => ShowPage(vrItems, vrDeco), 1.6f));
+            // 形态标签：形态名右边一块黑底白字的“MR / VR”（和纸上公文的涂黑块同一种做法），副标题手写在名字下面说一句它是什么。
+            // 不把“· MR”直接接在名字后面：一行太长会压到右边的“拆！”，而且手写体里的英文字母太小不显眼
+            void Tag(float y, string t, NoticeItem it)
+            {
+                var r = paper.Rect(P(y), new Vector2(0.05f, 0.033f), Ink.Black, 1.6f); var tx = paper.Text(t, Ink.Face.Corp, P(y), 0.024f, Ink.Paper, 1.6f, TextAlignmentOptions.Center);
+                mainDeco.Add(r.gameObject); mainDeco.Add(tx.gameObject); tags.Add((it, r, tx.transform, P(y)));
+            }
+            Tag(0.11f, "MR", mainItems[0]); Tag(0.005f, "VR", mainItems[1]); LayoutTags();
+            mainDeco.Add(paper.Text("城市摆进你的房间", Ink.Face.Note, P(0.064f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
+            mainDeco.Add(paper.Text("你站在城市正中", Ink.Face.Note, P(-0.041f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
             // 11-09 用户：外面别堆一排按钮 → 音乐 / 语言等收进“设置”
-            mainItems.Add(new NoticeItem(paper, "设置", P(-0.155f), H * 0.9f, 0.16f, ShowSettings, 1.6f));
-            mainItems.Add(new NoticeItem(paper, "退出游戏", P(-0.22f), H * 0.8f, 0.2f, Quit, 1.6f));
+            mainItems.Add(new NoticeItem(paper, "设置", P(-0.12f), H * 0.85f, 0.16f, ShowSettings, 1.6f));
+            mainItems.Add(new NoticeItem(paper, "退出游戏", P(-0.18f), H * 0.75f, 0.2f, Quit, 1.6f));
             menu.items.AddRange(mainItems);
+            // ── 两个形态各自的一页：页眉是形态名（灰字，不能点），下面是选项 ──
+            void Head(List<GameObject> deco, string zh) => deco.Add(paper.Fit(paper.Text(zh, Ink.Face.Corp, P(0.115f), 0.03f, Ink.Gray, 1.6f), 0.3f).gameObject);
+            void Add(List<NoticeItem> list, NoticeItem it) { list.Add(it); menu.items.Add(it); }
+            // 现实入侵：11-10 用户：封面上要有“玩法”按钮（玩中学）；“开始游戏”直接进第一夜（第 0 关 = 玩法），没玩过的新玩家先进玩法
+            Head(mrDeco, "现实入侵 · MR");
+            int next = Progress.Unlocked <= 0 ? 0 : Mathf.Clamp(Progress.Unlocked, 1, Level.All.Length - 1);
+            Add(mrItems, new NoticeItem(paper, next <= 1 ? "开始游戏" : "继续", P(0.055f), H, 0.22f, () => { VrLevels.On = false; Choose(next); }, 1.6f));
+            Add(mrItems, new NoticeItem(paper, "玩法", P(-0.01f), H, 0.16f, () => { VrLevels.On = false; Choose(0); }, 1.6f));
+            Add(mrItems, new NoticeItem(paper, "选关", P(-0.075f), H, 0.16f, ShowLevels, 1.6f));
+            Add(mrItems, new NoticeItem(paper, "返回", P(-0.155f), H * 0.75f, 0.1f, ShowMain, 1.6f));
+            // 全境沉浸：继续 = 下一个没通的 VR 关
+            Head(vrDeco, "全境沉浸 · VR");
+            int vnext = Mathf.Clamp(VrLevels.Unlocked, 0, VrLevels.All.Length - 1);
+            Add(vrItems, new NoticeItem(paper, vnext == 0 && VrLevels.Stars(0) == 0 ? "开始游戏" : "继续", P(0.055f), H, 0.22f, () => GoVr(vnext), 1.6f));
+            Add(vrItems, new NoticeItem(paper, "选关", P(-0.01f), H, 0.16f, ShowVrLevels, 1.6f));
+            Add(vrItems, new NoticeItem(paper, "返回", P(-0.085f), H * 0.75f, 0.1f, ShowMain, 1.6f));
             // 设置页（同一张纸上替换选项）：点一下切到下一档
             float sy = 0.11f; const float SH = 0.03f, SS = 0.047f;
             void Opt(Func<string> label, Action act) { var it = new NoticeItem(paper, label(), P(sy), SH, 0.24f, () => { act(); Relabel(); }, 1.6f); dyn.Add((it, label)); setItems.Add(it); menu.items.Add(it); sy -= SS; }
@@ -158,21 +180,35 @@ namespace Monster.Game
             Opt(() => resetArmed ? "再点一次确认清除" : "清除进度", () => { if (resetArmed) { GameSettings.ResetProgress(); resetArmed = false; Shake(); } else resetArmed = true; });
             var sback = new NoticeItem(paper, "返回", P(sy - 0.01f), SH, 0.1f, () => { resetArmed = false; ShowMain(); }, 1.6f);
             setItems.Add(sback); menu.items.Add(sback);
-            // 关卡列表：同一张纸上替换选项（没解锁的被涂黑）。
+            // MR 关卡列表：同一张纸上替换选项（没解锁的被涂黑）。
             // 11-14：加到 9 个区后一列排不下 —— 排两列：左列 玩法、1～4 区，右列 5～9 区；行距 5cm（比原来的 4.2cm 松）。
             // 右列压着右半边的涂鸦（爪印、“拆！”），选关页显示时把它们藏掉（见 Show）
             for (int i = 0; i < Level.All.Length; i++)
             {
                 int li = i; int col = i < 5 ? 0 : 1, row = i < 5 ? i : i - 5; float y = 0.1f - row * 0.05f, x = XL(y) + col * 0.225f;
-                var it = new NoticeItem(paper, i == 0 ? "玩法" : $"第 {i} 区", new Vector2(x, y), 0.03f, 0.11f, () => Choose(li), 1.6f);
+                var it = new NoticeItem(paper, i == 0 ? "玩法" : $"第 {i} 区", new Vector2(x, y), 0.03f, 0.11f, () => { VrLevels.On = false; Choose(li); }, 1.6f);
                 it.enabled = i <= Mathf.Max(1, Progress.Unlocked);
                 levelItems.Add(it); menu.items.Add(it);
                 // 11-14 用户：没解锁的关不要用实心黑块盖住，用涂鸦 —— 字还在（灰色），上面一团乱线划掉，每行的角度和长短不一样
-                if (!it.enabled) levelDeco.Add(paper.Img("doodle_scribble", new Vector2(x + 0.05f, y + 0.001f), 0.03f + (i % 3) * 0.003f, 1.6f + (i % 2 == 0 ? 3 : -4), new Color(1, 1, 1, 0.95f), 0.125f + (i % 2) * 0.012f).gameObject);
+                if (!it.enabled) levelDeco.Add(Scribble(paper, x, y, i));
                 for (int st = 0; st < Progress.Stars(i); st++) levelDeco.Add(paper.Img("doodle_star", new Vector2(x + 0.122f + st * 0.023f, y), 0.021f, st * 12 - 10).gameObject);
             }
-            var back = new NoticeItem(paper, "返回", P(-0.19f), 0.03f, 0.1f, ShowMain, 1.6f);
+            var back = new NoticeItem(paper, "返回", P(-0.19f), 0.03f, 0.1f, () => ShowPage(mrItems, mrDeco), 1.6f);
             levelItems.Add(back); menu.items.Add(back);
+            // VR 关卡列表：一列（关号 + 关名），星星排在后面
+            Head(vrLevelDeco, "全境沉浸 · VR");
+            for (int i = 0; i < VrLevels.All.Length; i++)
+            {
+                int vi = i; float y = 0.055f - i * 0.055f, x = XL(y);
+                var d = VrLevels.All[i];
+                var it = new NoticeItem(paper, d.id + "  " + d.name, new Vector2(x, y), 0.032f, 0.2f, () => GoVr(vi), 1.6f);
+                it.enabled = i <= VrLevels.Unlocked;
+                vrLevelItems.Add(it); menu.items.Add(it);
+                if (!it.enabled) vrLevelDeco.Add(Scribble(paper, x + 0.03f, y, i));
+                for (int st = 0; st < VrLevels.Stars(i); st++) vrLevelDeco.Add(paper.Img("doodle_star", new Vector2(x + 0.215f + st * 0.023f, y), 0.021f, st * 12 - 10).gameObject);
+            }
+            var vback = new NoticeItem(paper, "返回", P(-0.19f), 0.03f, 0.1f, () => ShowPage(vrItems, vrDeco), 1.6f);
+            vrLevelItems.Add(vback); menu.items.Add(vback);
             MonsterMR.Mark("标题.纸和选项");
             // ── 纸顶上两条胶带 ──
             var deco = NewSheet("Deco", 3200);
@@ -193,7 +229,7 @@ namespace Monster.Game
             // 右列手写提示：左边的菜单往里挪了 5cm，提示跟着收窄，夹在菜单和右版心线之间（宽 25cm，超了自动缩小），不顶到纸的右边
             const float NoteX = 0.105f, NoteW = 0.25f;
             roomNote = graf.Fit(graf.Text(RoomNote(), Ink.Face.Note, new Vector2(NoteX, -0.13f), 0.023f, Ink.Pink, -2, TextAlignmentOptions.Center), NoteW);
-            mainDeco.Add(roomNote.gameObject);
+            roomNote.gameObject.SetActive(false);   // 12-11：现实入侵已不识别真桌子（12-08），“没认出你的桌子”这句提示不再显示（设置里仍能扫描房间）
             mainDeco.Add(graf.Fit(graf.Text("伸手点，或看着捏一下", Ink.Face.Note, new Vector2(NoteX, -0.175f), 0.024f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("站着坐着都能玩，面前留块空地", Ink.Face.Note, new Vector2(NoteX, -0.215f), 0.024f, Ink.Cyan, 3, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("按住城边的暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
@@ -206,15 +242,23 @@ namespace Monster.Game
             MonsterMR.Mark("标题.排字");
         }
         static void Set(NoticeItem it, bool on) { it.text.gameObject.SetActive(on); it.spray.gameObject.SetActive(on); it.arrow.gameObject.SetActive(on); it.claw.gameObject.SetActive(on); }
-        void Show(List<NoticeItem> on, bool levelsDeco, bool mainNotes)
+        /// <summary>同一张纸上换一页：on = 这一页的选项，deco = 这一页专有的字 / 涂鸦（其余页的全藏掉）；levels = MR 选关页（右半边让给第二列）</summary>
+        void Show(List<NoticeItem> on, List<GameObject> deco, bool levels = false)
         {
-            foreach (var l in new[] { mainItems, levelItems, setItems }) foreach (var i in l) Set(i, l == on);
-            foreach (var d in levelDeco) d.SetActive(levelsDeco); foreach (var d in mainDeco) d.SetActive(mainNotes);
-            foreach (var d in rightDeco) d.SetActive(!levelsDeco); titleShout?.SetActive(!levelsDeco);   // 选关页：右半边让给第二列
+            foreach (var l in new[] { mainItems, levelItems, setItems, mrItems, vrItems, vrLevelItems }) foreach (var i in l) Set(i, l == on);
+            foreach (var l in new[] { levelDeco, mainDeco, mrDeco, vrDeco, vrLevelDeco }) foreach (var d in l) d.SetActive(l == deco);
+            foreach (var d in rightDeco) d.SetActive(!levels); titleShout?.SetActive(!levels);   // 选关页：右半边让给第二列
         }
-        public void ShowMain() => Show(mainItems, false, true);   // 公开：编辑器截图验收要切页
-        public void ShowLevels() { Show(levelItems, true, false); Shake(); }
-        public void ShowSettings() { Show(setItems, false, false); Shake(); }
+        static GameObject Scribble(Sheet paper, float x, float y, int i) =>
+            paper.Img("doodle_scribble", new Vector2(x + 0.05f, y + 0.001f), 0.03f + (i % 3) * 0.003f, 1.6f + (i % 2 == 0 ? 3 : -4), new Color(1, 1, 1, 0.95f), 0.125f + (i % 2) * 0.012f).gameObject;
+        void ShowPage(List<NoticeItem> on, List<GameObject> deco) { Show(on, deco); Shake(); }
+        public void ShowMain() => Show(mainItems, mainDeco);   // 公开：编辑器截图验收要切页
+        public void ShowMr() => ShowPage(mrItems, mrDeco);
+        public void ShowVr() => ShowPage(vrItems, vrDeco);
+        public void ShowLevels() { Show(levelItems, levelDeco, true); Shake(); }
+        public void ShowVrLevels() => ShowPage(vrLevelItems, vrLevelDeco);
+        public void ShowSettings() => ShowPage(setItems, null);
+        void GoVr(int i) { if (chosen >= 0) return; VrLevels.On = true; VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); Choose(VrLevels.Cur.rules); }
         void Choose(int lv) { if (chosen < 0) { chosen = lv; Shake(); } }
 
         // ── 真实桌子提示 ──
@@ -256,6 +300,23 @@ namespace Monster.Game
         protected override void OnDestroy() { base.OnDestroy(); if (sign) Destroy(sign.gameObject); }
         // 页脚“标志 + Tripo XR 出品”：footCx = 这一组的左边缘（和菜单文字左对齐）；标志在前、文字跟在后面
         const float FootMarkH = 0.033f, FootGap = 0.009f, FootF = 0.897f;   // FootF：页脚在纸高的什么位置 —— 纸上底部两条横线（84.4% 和 95.0%，从贴图量的）的正中（11-17 用户）
+        // 形态标签跟在形态名后面：按名字实际排出来的宽度放（中英文名字长短不一样）
+        readonly List<(NoticeItem it, Transform rect, Transform text, Vector2 at)> tags = new(); string tagKey; readonly Dictionary<NoticeItem, float> tagSize = new();
+        void LayoutTags()
+        {
+            if (tags.Count == 0) return;
+            string key = tags[0].it.text.text + tags[1].it.text.text; if (key == tagKey) return; tagKey = key;
+            foreach (var (it, rect, text, at) in tags)
+            {
+                // 名字超过 24cm（英文 “Reality Invasion” 之类）就缩小字号，标签和名字都不压到右边的“拆！”
+                if (!tagSize.ContainsKey(it)) tagSize[it] = it.text.fontSize;
+                it.text.fontSize = tagSize[it];
+                float w = it.text.GetPreferredValues(it.text.text, 9999, 0).x * it.text.transform.localScale.x;
+                if (w > 0.24f) { it.text.fontSize = tagSize[it] * 0.24f / w; w = 0.24f; }
+                var p = at + new Vector2(w + 0.012f + 0.025f, 0.001f);
+                rect.localPosition = new Vector3(p.x, p.y, rect.localPosition.z); text.localPosition = new Vector3(p.x, p.y, text.localPosition.z);
+            }
+        }
         Transform footMark; TextMeshPro footText; Func<float, float> footY; float footCx; string footKey;
         void LayoutFoot()
         {
@@ -272,7 +333,7 @@ namespace Monster.Game
             // 招牌通电到 60% 时纸才弹出来（先看招牌，再看菜单）
             if (delay > 90 && sign && sign.Lit > 0.6f) delay = t + 0.01f;
             base.Update();
-            LayoutFoot();
+            LayoutFoot(); LayoutTags();
             UpdateRoomNote();
         }
     }

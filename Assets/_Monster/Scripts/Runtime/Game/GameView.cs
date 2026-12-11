@@ -51,6 +51,10 @@ namespace Monster.Game
             g.PeekProp = PeekProp;   // 12-09：抓取吸附预选（只看不摘）
             g.TakeProp = TakeProp;   // 捏起路上的车
             g.CrushProp = CrushProps;   // 拍扁树 / 车
+            // 12-11 用户：所有车都能抓 —— 停车场 / 院子里停着的车、压扁的车也是道具来源（StaticCars）
+            staticCars = new StaticCars(b) { onTake = t => flats.RemoveAll(f => f.t == t) }; propSources.Add(staticCars);
+            // 12-11 用户：VR 里可攻击范围内外的车流要流通 —— 城里的车流和远景车流在城边路口交接
+            if (VrLevels.On) { var vt = FindAnyObjectByType<VrTraffic>(); if (vt) foreach (var t in b.root.GetComponentsInChildren<Traffic>(true)) if (t.vmax == Traffic.Vmax && t.lanes.Count > 0) { vt.Link(t, b); break; } }
             overlay = gameObject.GetComponent<HurtOverlay>() ?? gameObject.AddComponent<HurtOverlay>(); overlay.game = g; overlay.cam = Camera.main;
             overlay.onNearDeath = () =>
             {
@@ -1126,7 +1130,7 @@ namespace Monster.Game
         {
             if (game.tut != null || game.result != null || game.Winning) return;
             voLeaveCd -= dt; voMiscCd -= dt;
-            if (!voStart && game.time > 1.5f) { voStart = true; MonsterAudio.Voice("start", true); }
+            if (!voStart && game.time > 1.5f) { voStart = true; MonsterAudio.Voice(VrLevels.On && VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start", true); }   // VR 每关有自己的开局广播
             float left = game.sealMax - game.seal;
             foreach (var (th, key) in new[] { (60f, "nuke60"), (30f, "nuke30"), (10f, "nuke10") })
                 if (voLastLeft > th && left <= th && game.time > 13) MonsterAudio.Voice(key, true);   // 时限短的关开局就不到 60 秒：不让报时打断开场广播
@@ -1633,6 +1637,7 @@ namespace Monster.Game
         /// </summary>
         public interface IPropSource { bool Peek(Vector3 p, float r, out Vector3 at); Transform Take(Vector3 p, float r); }
         public readonly List<IPropSource> propSources = new();
+        StaticCars staticCars;
         Vector3? PeekProp(Vector3 p, float r)
         {
             Vector3? best = null; float bd = float.MaxValue;
@@ -1648,9 +1653,11 @@ namespace Monster.Game
             foreach (var kv in game.grabHint)
             {
                 var gh = kv.Value; if (!gh.hasProp) continue;
+                bool drawn = false;
                 foreach (var tr in Traffics)
                     if (tr && tr.Peek(gh.prop, 0.012f, out var mesh, out var mat, out var m))
                     {
+                        drawn = true;
                         if (!hintMats.TryGetValue(mat, out var hm)) { hm = new Material(mat) { name = mat.name + "_hint" }; hintMats[mat] = hm; }
                         float k = Mathf.Clamp01((game.time - gh.since) / 0.1f) * (0.8f + 0.2f * Mathf.Sin(Time.time * 18));
                         hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.55f, 1f, 0.95f), k));
@@ -1658,6 +1665,15 @@ namespace Monster.Game
                         Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = tr.gameObject.layer }, mesh, 0, m);
                         break;
                     }
+                // 停着的 / 压扁的车（StaticCars）：同样的描边
+                if (!drawn && staticCars != null && staticCars.PeekMesh(gh.prop, 0.012f, out var sm, out var smat, out var sxm))
+                {
+                    if (!hintMats.TryGetValue(smat, out var hm)) { hm = new Material(smat) { name = smat.name + "_hint" }; hintMats[smat] = hm; }
+                    float k = Mathf.Clamp01((game.time - gh.since) / 0.1f) * (0.8f + 0.2f * Mathf.Sin(Time.time * 18));
+                    hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.55f, 1f, 0.95f), k));
+                    hm.SetFloat("_OutlineWidth", Mathf.Lerp(0.0011f, 0.0078f, k));
+                    Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = builder.root.gameObject.layer }, sm, 0, sxm);
+                }
             }
         }
         // 12-09：拿在手里的楼 / 车的外形（给虚拟手贴着它握住用）：根物体的局部包围盒（第一次算好缓存）+ 根物体到世界的矩阵
@@ -1760,9 +1776,20 @@ namespace Monster.Game
                 {
                     var t = CarObject("FlatCar", mesh, mat, m); t.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
                     flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y });
+                    staticCars?.Add(t, true);   // 12-11：压扁的车也能抓
                     AddDust(t.position + Vector3.up * 0.003f, 0.016f);
                     n++;
                 }
+            // 12-11：停着的车（停车场 / 院子）也会被压扁：原地压扁、留着，压扁后照样能抓（StaticCars）
+            while (n < max && staticCars != null && staticCars.TakeForFlatten(p, r) is Transform st)
+            {
+                st.SetParent(fxRoot, true); st.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
+                var smf = st.GetComponent<MeshFilter>();
+                flats.Add(new FlatCar { t = st, s0 = st.localScale, p0 = st.position, minY = smf && smf.sharedMesh ? smf.sharedMesh.bounds.min.y : 0 });
+                staticCars.Add(st, true);
+                AddDust(st.position + Vector3.up * 0.003f, 0.016f);
+                n++;
+            }
             if (n > 0 && loud && Time.time > flatSfx) { flatSfx = Time.time + 0.3f; pow?.Show("smack", p + Vector3.up * 0.04f); MonsterAudio.Play("sfx_smash", p, 0.5f, 1.5f); }
             while (flats.Count > 80) { if (flats[0].t) Destroy(flats[0].t.gameObject); flats.RemoveAt(0); }
             return n;

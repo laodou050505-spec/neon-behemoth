@@ -78,6 +78,7 @@ namespace Monster.Game
 
         void Update()
         {
+            if (batch == null) return;   // 编辑器播放中重编译后不可序列化字段被清空
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             Step(dt);
             for (int i = 0; i < puffs.Count; i++)

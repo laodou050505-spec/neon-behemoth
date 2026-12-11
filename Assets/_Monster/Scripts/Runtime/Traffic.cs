@@ -28,6 +28,7 @@ namespace Monster
             public bool bold;                                         // 黄灯会冲过去
             public float stopAt = -1, stopT;                          // 临时靠边：停在哪（车道位置）、停多久
             public float rank = -1; public bool hidden;                                       // 开出去了，等着重新进场
+            public float tk = 1; public Vector3 fp; public Quaternion fr;                    // 12-11 VR：从城外拐进来，tk 0→1 从路口原来的位置 / 朝向平滑转过来
         }
         public class Lane
         {
@@ -36,6 +37,37 @@ namespace Monster
             public List<(float s, int g)> stopList = new();           // 停止线 + 该路口的相位组
             public float density = 1;
             public List<Car> cars = new();
+            /// <summary>12-11 VR：车道这头连着城边路口（路口中心的车道坐标）。≥ 0 = 这头和远景车流（Game.VrTraffic）交接：不缩放淡入淡出、不自己进场</summary>
+            public float enterS = -1, exitS = -1;
+        }
+        /// <summary>12-11 用户：VR 里可攻击范围内外的车流要流通 —— 城边路口两头交接（远景车流实现）</summary>
+        public interface IExchange
+        {
+            /// <summary>车开到城边路口停止线前：能不能过（远景那边这个路口的灯 + 有没有空位）</summary>
+            bool Pass(Lane L, Car c);
+            /// <summary>车开过城边路口中心：交给远景车流（这边随后藏起来，等远景的车开进来再用）</summary>
+            void Exit(Lane L, Car c);
+        }
+        public IExchange exchange;
+        /// <summary>VR：开打广播后不原地刹停（Halt 不生效）—— 城里城外一直流通，城里车多车少只按星级（Keep：开进城的车要序号 ≤ Keep，城里的车照常开出城）</summary>
+        public bool flowing;
+        /// <summary>远景的车开进城：在车道 L 上找一辆藏着的车，换成同一种车型 / 颜色放到 s（设计坐标）。没有空车 / 位置被占 / 已经在疏散 → null</summary>
+        public Car Enter(Lane L, Mesh mesh, float len, float s, float v)
+        {
+            if (Halt && !flowing) return null;
+            Car pick = null;
+            foreach (var c in L.cars)
+            {
+                if (!c.hidden) { if (Mathf.Abs(c.s - s) < (c.len + len) * 0.5f + Gap * 2) return null; continue; }
+                if (c.rank < 0) c.rank = R(0f, 1f);
+                if (pick == null && c.rank <= Keep) pick = c;
+            }
+            if (pick == null) return null;
+            var mf = pick.t.GetComponent<MeshFilter>(); var mr = pick.t.GetComponent<MeshRenderer>();
+            if (mesh && mf && mf.sharedMesh != mesh) { mf.sharedMesh = mesh; if (instanced && mr && !batchMat.ContainsKey(mesh)) batchMat[mesh] = mr.sharedMaterial; }
+            pick.len = len; pick.hidden = false; pick.s = s; pick.v = v; pick.stopAt = -1;
+            Place(L, pick);
+            return pick;
         }
 
         public List<Lane> lanes = new();
@@ -161,7 +193,7 @@ namespace Monster
         public void Step(float dt)
         {
             time += dt;
-            if (Halt) { haltT += dt; if (haltT > HaltSpread + 3.5f) { if (sigUs != null && Time.frameCount % 6 == 0) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); } return; } } else haltT = 0;   // 都停稳了：只让红绿灯接着变
+            if (Halt && !flowing) { haltT += dt; if (haltT > HaltSpread + 3.5f) { if (sigUs != null && Time.frameCount % 6 == 0) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); } return; } } else haltT = 0;   // 都停稳了：只让红绿灯接着变
             if (sigUs != null) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); }
             foreach (var L in lanes)
             {
@@ -177,7 +209,8 @@ namespace Monster
                         float tail = float.MaxValue; foreach (var o in L.cars) if (o != c && !o.hidden) tail = Mathf.Min(tail, o.s - o.len * 0.5f);
                         // 11-13 用户：星级越高，普通车越少（城里戒严了）—— 每辆车有个固定的序号，序号超过 Keep 的开出去以后就不再回来；星级降了再陆续回来
                         if (c.rank < 0) c.rank = R(0f, 1f);
-                        if (!Halt && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; }
+                        // VR 城边进来的车道（enterS）：不自己进场，只等远景的车开进来（Enter）
+                        if ((!Halt || flowing) && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3 && !(exchange != null && L.enterS >= 0)) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; }
                         else { c.t.localScale = Vector3.zero; continue; }
                     }
                     float limit = float.MaxValue;
@@ -192,6 +225,13 @@ namespace Monster
                         if (!go && c.bold && Yellowish(L.alongU, tg) && stop - c.s < 0.03f) go = true;   // 冲黄灯：离线很近才冲
                         if (!go) limit = Mathf.Min(limit, stop);
                         break;
+                    }
+                    // VR 城边路口：远景那边的灯 / 空位决定能不能开出城（过了停止线的照常开过去）
+                    bool gate = exchange != null && L.exitS >= 0;
+                    if (gate)
+                    {
+                        float stop = L.exitS - 0.11f / scale - c.len * 0.5f;
+                        if (c.s <= stop + 0.002f && stop - c.s < 0.15f && !exchange.Pass(L, c)) limit = Mathf.Min(limit, stop);
                     }
                     // 偶尔临时靠边停一会儿（不在路口里）
                     if (c.stopAt < 0 && R(0, 1) < dt * 0.012f)
@@ -208,11 +248,19 @@ namespace Monster
                     float want = c.cruise * vmax * (0.92f + 0.08f * Mathf.Sin(time * 0.7f + c.len * 97));   // 巡航时速度轻微起伏
                     float target = Mathf.Clamp((limit - c.s) * 3f, 0, want);
                     if (c.rank < 0) c.rank = R(0f, 1f);
-                    if (Halt && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
+                    if (Halt && !flowing && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
                     else
                     c.v = target < c.v ? target : Mathf.MoveTowards(c.v, target, c.accel * dt);
                     c.s = Mathf.Min(c.s + c.v * dt, Mathf.Max(c.s, limit));
-                    if (c.s > L.s1)
+                    if (c.tk < 1) c.tk = Mathf.Min(1, c.tk + c.v * scale * dt / 0.14f);
+                    if (gate && c.s >= L.exitS)
+                    {
+                        // 开过城边路口中心：交给远景车流（同一辆车接着开），这边藏起来等远景的车开进来再用
+                        exchange.Exit(L, c);
+                        c.hidden = true; c.wait = 0; c.t.localScale = Vector3.zero;
+                        continue;
+                    }
+                    if (!gate && c.s > L.s1)
                     {
                         // 开出去了：隔一段随机时间再进场（冷清的车道等得更久）
                         c.hidden = true; c.wait = R(0.5f, 6f) / Mathf.Max(0.2f, L.density); c.t.localScale = Vector3.zero;
@@ -226,8 +274,11 @@ namespace Monster
 
         void Place(Lane L, Car c)
         {
-            float k = Mathf.Clamp01((c.s - L.s0) / 0.04f) * Mathf.Clamp01((L.s1 - c.s) / 0.04f);
-            c.t.SetPositionAndRotation(pivot + (L.p0 + L.dir * c.s - pivot) * scale, Quaternion.LookRotation(L.dir, Vector3.up));
+            bool ex = exchange != null;   // 和远景交接的那头不缩放（车是从远景接过来 / 交出去的，不是凭空出现）
+            float k = (ex && L.enterS >= 0 ? 1 : Mathf.Clamp01((c.s - L.s0) / 0.04f)) * (ex && L.exitS >= 0 ? 1 : Mathf.Clamp01((L.s1 - c.s) / 0.04f));
+            var pos = pivot + (L.p0 + L.dir * c.s - pivot) * scale; var rot = Quaternion.LookRotation(L.dir, Vector3.up);
+            if (c.tk < 1) { float e = c.tk * c.tk * (3 - 2 * c.tk); pos = Vector3.Lerp(c.fp, pos, e); rot = Quaternion.Slerp(c.fr, rot, e); }
+            c.t.SetPositionAndRotation(pos, rot);
             c.t.localScale = Vector3.one * k;
         }
     }
