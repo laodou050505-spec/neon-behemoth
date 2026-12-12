@@ -107,13 +107,22 @@ namespace Monster.Game
             // 朝向只定一次：牌面朝开局时玩家站的方向，之后不再跟着转
             if (flat.sqrMagnitude > 1e-4f) wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
             float sc = Mathf.Clamp(flat.magnitude / 0.8f, 1f, 1.5f);
+            const float W = 0.38f, H = 0.16f, Y0 = 0.02f, Pad = 0.022f;
+            // 12-12 用户：VR 里也要看得到状态 —— 立在第二圈那块空地正中（VrLevels.BoardSpot），牌面中心在视线下 12°，按距离放大（不设上限，和 MR 看起来一样大）
+            if (VrLevels.On && VrLevels.BoardSpot(z, cam.transform.position, out var vg, out var vs, out var vch))
+            {
+                sc = vs; lift = Mathf.Max(0.05f, vch - (Y0 + H * 0.5f) * sc);
+                wanted.position = vg + Vector3.up * lift;
+                flat = wanted.position - cam.transform.position; flat.y = 0;
+                wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
+            }
             wanted.localScale = Vector3.one * sc;
             // 11-12 用户：通缉牌的质感要做好，像真的广告牌（原来是一块发光的平板）→ Billboard.Build：
             // 铁皮背盒 + 角钢边框 + 铆钉 + 印刷海报牌面 + 顶上三盏鹅颈射灯 + 底下检修走道 + 两根带斜撑的立柱。
             // 牌面 38×16cm：左边通缉令照片（胶带贴着），右边“通缉”+ 五盏星灯 + 体力条（11-11 用户：看不到血量在哪）。
             // 边距：内容离边框 2cm 以上；星灯常亮不闪，只在升星那 1.2 秒红蓝交替（好看但不抢眼）
-            const float W = 0.38f, H = 0.16f, Y0 = 0.02f, Pad = 0.022f;
-            Billboard.Build(wanted, W, H, Y0, lift / sc + Y0);
+            // VR：立柱收进空地里（柱中心离中线 ≤ 11cm，加上脚座也不出地坪）
+            Billboard.Build(wanted, W, H, Y0, lift / sc + Y0, VrLevels.On ? Mathf.Min(0.3f, 0.11f / (W * sc)) : 0.3f);
             float posterR = -W / 2 + Pad;
             var mug = NeonKit.Tex("mugshot");
             if (mug)

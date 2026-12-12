@@ -210,6 +210,19 @@ namespace Monster
                     }
                 }
             }
+            // 12-12 VR 状态立牌空地：一圈路沿 + 人行道，里面水泥地坪（浅灰、每 1/4 块一道伸缩缝、零星油渍），立牌的两根柱子扎在正中
+            if (z.board.x >= 0)
+            {
+                int bx0 = (1 + 3 * z.board.x) * px, by0 = (1 + 3 * z.board.y) * px, bw0 = 2 * px;
+                var slab = H_("#8d8a88"); var joint = H_("#6f6c6c"); var stain = H_("#7a7776");
+                R(bx0, by0, bw0, bw0, curbC);
+                R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
+                R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, slab);
+                int inner = bw0 - wk * 2;
+                for (int k = 1; k < 4; k++) { R(bx0 + wk + inner * k / 4, by0 + wk, 1, inner, joint); R(bx0 + wk, by0 + wk + inner * k / 4, inner, 1, joint); }
+                var rs = new System.Random(11);
+                for (int k = 0; k < 14; k++) { int sz = rs.Next(3, 7); R(bx0 + wk + rs.Next(2, inner - 8), by0 + wk + rs.Next(2, inner - 8), sz, sz - 1, stain); }
+            }
             // 12-11 VR 大街街区：整块柏油，和两头的马路接成一条宽路；中间双黄线、两侧白色虚线分车道、靠路口一端画斑马线
             if (z.avenue != null)
             {

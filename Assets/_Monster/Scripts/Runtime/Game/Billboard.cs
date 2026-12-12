@@ -33,7 +33,7 @@ namespace Monster.Game
         /// 牌面在本地 xy 平面、朝 −Z（朝玩家），宽 w 高 h，底边在 y0；立柱从 y0 往下伸 postLen（到桌面）。
         /// 返回牌面海报的材质（没有海报贴图时是深色铁皮底）。
         /// </summary>
-        public static Material Build(Transform p, float w, float h, float y0, float postLen)
+        public static Material Build(Transform p, float w, float h, float y0, float postLen, float postFrac = 0.3f)
         {
             var steel = CityMaterials.Solid("#6a6f88"); var dark = CityMaterials.Solid("#2a2838"); var rivet = CityMaterials.Solid("#b4b9d0");
             var grate = CityMaterials.Solid("#3c3f52"); var lampM = CityMaterials.Solid("#23212e");
@@ -78,7 +78,7 @@ namespace Monster.Game
             float top = y0 - 0.006f, bot = y0 - postLen;
             foreach (int sx in new[] { -1, 1 })
             {
-                float xc = sx * w * 0.3f; const float G = 0.011f;
+                float xc = sx * w * postFrac; const float G = 0.011f;   // postFrac：立柱离中线占牌宽的比例（VR 空地小，收窄让柱脚落在地坪里）
                 Strut(p, steel, new Vector3(xc - G, bot, 0.012f), new Vector3(xc - G, top, 0.012f), 0.0042f, "Post");
                 Strut(p, steel, new Vector3(xc + G, bot, 0.012f), new Vector3(xc + G, top, 0.012f), 0.0042f, "Post");
                 int nb = Mathf.Max(2, Mathf.RoundToInt((top - bot) / 0.03f));
@@ -89,7 +89,7 @@ namespace Monster.Game
                 }
                 Box(p, dark, new Vector3(xc, bot + 0.002f, 0.012f), new Vector3(0.04f, 0.004f, 0.022f), "Foot");
             }
-            if (top - bot > 0.06f) Strut(p, steel, new Vector3(-w * 0.3f, Mathf.Lerp(bot, top, 0.55f), 0.012f), new Vector3(w * 0.3f, Mathf.Lerp(bot, top, 0.55f), 0.012f), 0.003f, "Beam");
+            if (top - bot > 0.06f) Strut(p, steel, new Vector3(-w * postFrac, Mathf.Lerp(bot, top, 0.55f), 0.012f), new Vector3(w * postFrac, Mathf.Lerp(bot, top, 0.55f), 0.012f), 0.003f, "Beam");
             return face;
         }
 

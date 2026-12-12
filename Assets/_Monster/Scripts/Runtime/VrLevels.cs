@@ -39,6 +39,7 @@ namespace Monster
             public bool market;              // 12-11：夜市布局（矮而密的老街楼 + 能拔的招牌，见 CityLayout / VrMarket）
             public string voice;             // 12-11 开局广播（Resources/Audio/vo_<zh|en>_<voice>.wav，台词表 Tools/voice_lines.json）；null = 通用的 "start"
             public string opening;           // 专属开场事件：null / "police"（警车四路封街）/ "market"（夜市招牌成片通电）
+            public Vector2Int? board;        // 12-12：状态立牌所在街区（null = 自动挑，见 BoardBlock）
         }
 
         public static readonly Def[] All =
@@ -108,7 +109,55 @@ namespace Monster
             if (d.avenues != null) { z.avenue = new int[d.blocks, d.blocks]; foreach (var a in d.avenues) { mask[a.x, a.y] = false; z.avenue[a.x, a.y] = a.x == mid ? 1 : 2; } }
             z.mask = mask; z.market = d.market;
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
+            var bb = BoardBlock(d); mask[bb.x, bb.y] = false; z.board = bb;   // 12-12 状态立牌的空地：不盖楼
             return new List<Zone> { z };
+        }
+
+        // ───── 12-12 用户：VR 里也要像 MR 一样在场景里立一块牌子显示状态（体力 / 通缉 / 核打击倒计时）─────
+        // 以前沿用 MR 的“桌子远边”规则，VR 里落到了玩家身后 2.9m 的城边，看不到。
+        // 现在立在第二圈的一块空地上：离玩家 1.2～1.4m（伸手够不到，拍楼抓车不会穿过它），两边隔着马路（牌子不插进别的楼），
+        // 牌面中心在视线下约 12°（抬眼就扫到），按距离放大到和 MR 里看起来一样大。
+        // 自动挑地块：前方第二圈里，牌子左右张角不和塔（远近都算）/ 更远处的电站在水平方向上重叠（留 0.5° 余量）、不占塔 / 电站 / 大街 / 广场，挑最靠正前方的（平手取右边）
+        public const float BoardPitch = 12f;
+        static Vector2 BlockRel(int bx, int by, int mid) => new((bx - mid) * 3 * CityConst.Cell * K, (by - mid) * 3 * CityConst.Cell * K);
+        public static Vector2Int BoardBlock(Def d)
+        {
+            if (d.board.HasValue) return d.board.Value;
+            int mid = d.blocks / 2;
+            bool tut = Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
+            float half = Mathf.Atan((tut ? 0.30f : 0.19f) / 0.8f) * Mathf.Rad2Deg;   // 牌子按“距离 / 0.8m”放大 → 张角固定（教学牌宽 0.6m、状态牌 0.38m）
+            var used = new HashSet<Vector2Int>();
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes }) if (a != null) foreach (var p in a) used.Add(p);
+            Vector2Int best = new(mid, mid + 2); float bestS = float.MaxValue;
+            for (int bx = mid - 2; bx <= mid + 2; bx++) for (int by = mid - 2; by <= mid + 2; by++)
+            {
+                if (Mathf.Max(Mathf.Abs(bx - mid), Mathf.Abs(by - mid)) != 2 || used.Contains(new Vector2Int(bx, by))) continue;
+                var r = BlockRel(bx, by, mid); float th = Mathf.Atan2(r.x, r.y) * Mathf.Rad2Deg; if (Mathf.Abs(th) > 70) continue;
+                bool ok = true;
+                foreach (var a in new[] { d.towers, d.stations }) if (a != null) foreach (var p in a)
+                {
+                    // 塔又高又粗：不管远近都要错开（远的会被牌子挡住，近的会挡住牌子）；电站矮，只有比牌子远时才会被挡
+                    var q = BlockRel(p.x, p.y, mid); if (a == d.stations && q.magnitude < r.magnitude - 0.1f) continue;
+                    float tq = Mathf.Atan2(q.x, q.y) * Mathf.Rad2Deg, oh = Mathf.Atan(0.12f / q.magnitude) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(th, tq)) < half + oh + 0.5f) ok = false;
+                }
+                if (!ok) continue;
+                float s = Mathf.Abs(th) - (th > 0 ? 0.01f : 0);
+                if (s < bestS) { bestS = s; best = new Vector2Int(bx, by); }
+            }
+            return best;
+        }
+        /// <summary>状态立牌的落地点（空地中心）、按距离的放大倍数、牌面中心该在地面以上多高（视线下 BoardPitch 度）</summary>
+        public static bool BoardSpot(Zone z, Vector3 eye, out Vector3 ground, out float scale, out float centerH)
+        {
+            ground = default; scale = 1; centerH = 0;
+            if (z == null || z.board.x < 0) return false;
+            float cw = 3 * CityConst.Cell * K;
+            ground = z.Point((3 * z.board.x + 2) * CityConst.Cell * K, (3 * z.board.y + 2) * CityConst.Cell * K, 0);
+            var flat = ground - eye; flat.y = 0; float dist = flat.magnitude;
+            scale = dist / 0.8f;
+            centerH = Mathf.Max(0.3f, (eye.y - ground.y) - dist * Mathf.Tan(BoardPitch * Mathf.Deg2Rad));
+            return cw > 0;
         }
 
         /// <summary>把手工布局写进关卡规格（塔数以布局为准）</summary>

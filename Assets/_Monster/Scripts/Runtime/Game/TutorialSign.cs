@@ -42,6 +42,12 @@ namespace Monster.Game
             panel = new GameObject("Panel").transform; panel.SetParent(sign, false);
             var flat = anchor - head; flat.y = 0;
             baseScale = Mathf.Clamp(flat.magnitude / 0.8f, 1f, 1.4f);
+            // 12-12 VR：MR 的“桌子远边”在 VR 里是玩家身后的城边 —— 改立在第二圈那块空地上（和状态牌同一个位置，教学关只有这一块牌）
+            if (VrLevels.On && VrLevels.BoardSpot(z, head, out var vg, out var vs, out var vch))
+            {
+                baseScale = vs; lift = Mathf.Max(0.08f, vch - (0.03f + H * 0.5f) * baseScale + 0.03f);
+                anchor = vg + Vector3.up * (lift - 0.03f);
+            }
             // 两根细立柱 + 牌面（墨边 + 深色底）
             // 11-11：霓虹涂鸦面板（墨边 + 深底 + 粉青两圈灯管 + 喷漆 + 贴纸），替换原来的铁皮外壳
             var gp = NeonKit.GraffitiPanel(panel, W, H, 0.03f, 3151, 7, 1f, true);
@@ -74,8 +80,9 @@ namespace Monster.Game
                 var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder); Destroy(pole.GetComponent<Collider>());
                 pole.name = "Pole"; pole.transform.SetParent(sign, false);
                 float pb = 0.03f - lift, pt = 0.03f * baseScale + 0.006f;   // 托到牌面底边（牌面绕底边往后仰，不会压到立柱）   // 从桌面立到牌子中间（Cylinder 图元高 2、中心在中间）
-                pole.transform.localPosition = new Vector3(sx * W * 0.38f * baseScale, (pb + pt) * 0.5f, 0.006f);
-                pole.transform.localScale = new Vector3(0.006f, (pt - pb) * 0.5f, 0.006f);
+                pole.transform.localPosition = new Vector3(sx * (VrLevels.On ? Mathf.Min(W * 0.38f * baseScale, 0.12f) : W * 0.38f * baseScale), (pb + pt) * 0.5f, 0.006f);   // VR：柱脚落在空地地坪里
+                float pd = VrLevels.On ? 0.006f * baseScale : 0.006f;   // VR 牌子放大了，立柱跟着变粗（不然像两根细线托着一大块牌）
+                pole.transform.localScale = new Vector3(pd, (pt - pb) * 0.5f, pd);
                 var pr = pole.GetComponent<MeshRenderer>(); pr.sharedMaterial = poleM; pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 poles.Add(pole.transform);
             }
