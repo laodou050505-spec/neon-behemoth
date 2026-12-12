@@ -166,7 +166,7 @@ namespace Monster
             if (!gameObject.GetComponent<Monster.Game.EditorLook>()) gameObject.AddComponent<Monster.Game.EditorLook>().cam = cam;
 #endif
             Mark("输入");
-            roomTable = gameObject.AddComponent<RoomTable>();   // 后台读系统空间扫描里的桌子（选关时就读好了）
+            // 12-12 用户：游戏已不再用房间扫描（12-08 起不识别真桌子）→ 不再后台读系统空间扫描（RoomTable 停用，也免得头显弹空间数据权限）
             // 标题招牌：选关 / 语言；从结算“再来一次 / 下一夜”回来的直接进关
             int lvIdx = PendingLevel >= 0 ? PendingLevel : level;
             if (PendingLevel < 0 && showTitle && level >= 0)
@@ -180,8 +180,6 @@ namespace Monster
                 yield return null; Mark("巨兽之手");
                 while (ts.chosen < 0)
                 {
-                    // 标题界面期间桌子一识别到就记下桌面高度（界面纸不能低于桌面，见 NoticeScreen.MinY）
-                    if (TableY < 0 && roomTable && roomTable.Done && roomTable.Found && cam && roomTable.TryFront(transform, cam.transform.position, cam.transform.forward, out var rt0)) TableY = rt0.center.y;
                     yield return null;
                 }
                 handView.hidden = true;   // 11-12 用户：选关后要加载城市，加载彻底结束（城市出场完）之前不画手
@@ -299,7 +297,7 @@ namespace Monster
             Debug.Log($"[怪兽][启动] {what}：+{(markT < 0 ? 0 : (now - markT) * 1000):0}ms（启动后 {now:0.0}s，第 {Time.frameCount} 帧）");
             markT = now;
         }
-        bool introDone; Monster.Game.VrEntry vrEntry; Monster.Game.GameView viewRef; RoomTable roomTable; Monster.Game.HandView handView;
+        bool introDone; Monster.Game.VrEntry vrEntry; Monster.Game.GameView viewRef; Monster.Game.HandView handView;
 
         /// <summary>
         /// 预热（11-11 用户：刚进游戏时虚拟手卡一下）。真机日志：城市出场的第一帧 85～90ms —— 整座城的网格、贴图、着色器都是那一帧第一次送进显卡。
@@ -391,7 +389,7 @@ namespace Monster
             builder.root.gameObject.SetActive(true); CityShown = true;
             builder.BeginReveal();   // 每栋楼轮到它升起时才打开它的零件（不在第一帧一次全开）
             float worstFrame = 0; int frameN = 0, worstAt = 0, shownThis = 0, worstShown = 0;
-            foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) tr.enabled = false;
+            foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) { tr.enabled = true; tr.hold = true; }   // 车停在路上照常显示（12-12：不关组件，关了车就不画）
             var head = cam ? cam.transform.position : Vector3.up * 1.6f;
             var fwd = cam ? Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized : Vector3.forward;
             var items = new System.Collections.Generic.List<(Transform t, Vector3 s0, float delay, Vector3 foot, bool dust)>();
@@ -433,7 +431,7 @@ namespace Monster
             for (int i = 0; i < views.Count; i++) if (!started[i]) builder.RevealShow(views[i]);
             Debug.Log($"[怪兽][出场] {frameN} 帧，最慢一帧 {worstFrame * 1000:0}ms（第 {worstAt} 帧，那一帧升起 {worstShown} 栋楼）");
             yield return builder.EndReveal();
-            foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) tr.enabled = true;
+            foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) tr.hold = false;
             yield return new WaitForSeconds(1.5f);
             view.paused = false;
             if (handView) handView.hidden = false;   // 加载和出场全部结束：手出现

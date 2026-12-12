@@ -149,7 +149,7 @@ namespace Monster.Game
             mainDeco.Add(paper.Text("城市摆进你的房间", Ink.Face.Note, P(0.064f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
             mainDeco.Add(paper.Text("你站在城市正中", Ink.Face.Note, P(-0.041f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
             // 11-09 用户：外面别堆一排按钮 → 音乐 / 语言等收进“设置”
-            mainItems.Add(new NoticeItem(paper, "设置", P(-0.12f), H * 0.85f, 0.16f, ShowSettings, 1.6f));
+            mainItems.Add(new NoticeItem(paper, "设置 Settings", P(-0.12f), H * 0.85f, 0.16f, ShowSettings, 1.6f));
             mainItems.Add(new NoticeItem(paper, "退出游戏", P(-0.18f), H * 0.75f, 0.2f, Quit, 1.6f));
             menu.items.AddRange(mainItems);
             // ── 两个形态各自的一页：页眉是形态名（灰字，不能点），下面是选项 ──
@@ -173,9 +173,8 @@ namespace Monster.Game
             void Opt(Func<string> label, Action act) { var it = new NoticeItem(paper, label(), P(sy), SH, 0.24f, () => { act(); Relabel(); }, 1.6f); dyn.Add((it, label)); setItems.Add(it); menu.items.Add(it); sy -= SS; }
             Opt(() => GameSettings.MusicLabel, () => GameSettings.Music = (GameSettings.Music + 1) % 4);
             Opt(() => GameSettings.SfxLabel, () => { GameSettings.Sfx = (GameSettings.Sfx + 1) % 3; MonsterAudio.Play("ui_press"); });
-            Opt(() => Loc.En ? "Language: English" : "语言：中文", () => Loc.Toggle());
+            Opt(() => Loc.En ? "Language 语言: English" : "语言 Language：中文", () => Loc.Toggle());   // 12-12 用户：语言这一项要带英文 —— 两种语言下都中英并列，看不懂中文的人也找得到
             Opt(() => GameSettings.HeightLabel, () => GameSettings.CityHeight = (GameSettings.CityHeight + 2) % 3 - 1);
-            Opt(RoomScanLabel, () => RoomTable.Instance?.Scan());   // 11-10 用户：设置里也要能跳到系统房间扫描
             Opt(() => GameSettings.IntroLabel, () => GameSettings.Intro = !GameSettings.Intro);
             Opt(() => resetArmed ? "再点一次确认清除" : "清除进度", () => { if (resetArmed) { GameSettings.ResetProgress(); resetArmed = false; Shake(); } else resetArmed = true; });
             var sback = new NoticeItem(paper, "返回", P(sy - 0.01f), SH, 0.1f, () => { resetArmed = false; ShowMain(); }, 1.6f);
@@ -228,8 +227,6 @@ namespace Monster.Game
             // 桌子状态（第一行，没认出时用粉色提醒）；其余三行手写提示往右挪，给左边五个选项让位
             // 右列手写提示：左边的菜单往里挪了 5cm，提示跟着收窄，夹在菜单和右版心线之间（宽 25cm，超了自动缩小），不顶到纸的右边
             const float NoteX = 0.105f, NoteW = 0.25f;
-            roomNote = graf.Fit(graf.Text(RoomNote(), Ink.Face.Note, new Vector2(NoteX, -0.13f), 0.023f, Ink.Pink, -2, TextAlignmentOptions.Center), NoteW);
-            roomNote.gameObject.SetActive(false);   // 12-11：现实入侵已不识别真桌子（12-08），“没认出你的桌子”这句提示不再显示（设置里仍能扫描房间）
             mainDeco.Add(graf.Fit(graf.Text("伸手点，或看着捏一下", Ink.Face.Note, new Vector2(NoteX, -0.175f), 0.024f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("站着坐着都能玩，面前留块空地", Ink.Face.Note, new Vector2(NoteX, -0.215f), 0.024f, Ink.Cyan, 3, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("按住城边的暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
@@ -260,27 +257,6 @@ namespace Monster.Game
         public void ShowSettings() => ShowPage(setItems, null);
         void GoVr(int i) { if (chosen >= 0) return; VrLevels.On = true; VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); Choose(VrLevels.Cur.rules); }
         void Choose(int lv) { if (chosen < 0) { chosen = lv; Shake(); } }
-
-        // ── 真实桌子提示 ──
-        TextMeshPro roomNote; int roomVer = -1;
-        static bool TableFound => RoomTable.Instance && RoomTable.Instance.Found;
-        static string RoomScanLabel() => TableFound ? "重新扫描房间" : "扫描房间";
-        static string RoomNote()
-        {
-            var rt = RoomTable.Instance;
-            if (rt && rt.Scanning) return "扫完房间回来就好";
-            if (rt && !rt.Done) return "正在找你的桌子";
-            return TableFound ? "认出你的桌子了，城市摆在上面" : "没认出你的桌子，先扫描房间吧";
-        }
-        void UpdateRoomNote()
-        {
-            var rt = RoomTable.Instance; int v = rt ? rt.Version * 4 + (rt.Scanning ? 1 : 0) + (rt.Done ? 2 : 0) : -2;
-            if (v == roomVer || roomNote == null) return;
-            roomVer = v;
-            foreach (var s in sheets) foreach (var l in s.labels) if (l.t == roomNote) l.zh = RoomNote();
-            roomNote.color = TableFound ? Ink.Cyan : Ink.Pink;
-            Relabel();
-        }
 
         void Quit()
         {
@@ -334,7 +310,6 @@ namespace Monster.Game
             if (delay > 90 && sign && sign.Lit > 0.6f) delay = t + 0.01f;
             base.Update();
             LayoutFoot(); LayoutTags();
-            UpdateRoomNote();
         }
     }
 

@@ -74,7 +74,7 @@ namespace Monster
         // 12-10 VR：玩家脚下那个街区是塌掉的楼（VrRuin）—— 不盖楼，但它四周那圈路照常是路（路连通、车照常绕着开），不再是一块专门留出来的空地
         public bool[,] ruins;
         public bool Ruin(int bx, int by) => ruins != null && bx >= 0 && by >= 0 && bx < ruins.GetLength(0) && by < ruins.GetLength(1) && ruins[bx, by];
-        // 12-11 VR 1-2 十字大街：整块街区铺成大街路面（1 = 沿 v 前后走向，2 = 沿 u 左右走向）—— 同废墟一样算进路网、不盖楼，地面画成柏油 + 车道线
+        // 12-11 VR 1-2 霓虹大街：整块街区铺成大街路面（1 = 沿 v 前后走向，2 = 沿 u 左右走向）—— 同废墟一样算进路网、不盖楼，地面画成柏油 + 车道线
         public int[,] avenue;
         // 12-11 VR 1-3 霓虹夜市：近三圈盖矮而密的老街楼（砖楼 / 底商住宅 / 商铺），空地少；楼上挂满能拔的招牌（VrMarket）
         public bool market;

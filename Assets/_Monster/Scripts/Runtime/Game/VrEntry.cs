@@ -80,7 +80,7 @@ namespace Monster.Game
             // 全黑的城：窗灯 / 霓虹 / 路灯全灭（_Blackout 半径以内熄灯），远景同样；月光压到三成半；车流停住
             Shader.SetGlobalVector("_Blackout", new Vector4(C.x, C.y, C.z, 80));
             if (backdrop) backdrop.SetLights(1, 200);
-            var traffic = builder.root.GetComponentsInChildren<Traffic>(true); foreach (var tr in traffic) tr.enabled = false; VrTraffic.Frozen = true;   // 远景车流跟着一起停（不然城里不动、城外在动，一眼看出边界）
+            var traffic = builder.root.GetComponentsInChildren<Traffic>(true); foreach (var tr in traffic) { tr.enabled = true; tr.hold = true; } VrTraffic.Frozen = true;   // 远景车流跟着一起停（不然城里不动、城外在动，一眼看出边界）
             Light moon = null; foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Exclude)) if (l.type == LightType.Directional && (moon == null || l.intensity > moon.intensity)) moon = l;
             float moon0 = moon ? moon.intensity : 0; if (moon) moon.intensity = moon0 * 0.35f;
             // 护盾先收起来（暂停期间 GameView 不更新它们，开打后它自己接管）
@@ -172,7 +172,7 @@ namespace Monster.Game
             lid = 0; Shader.SetGlobalVector("_Blackout", Vector4.zero); if (backdrop) backdrop.SetLights(1, -1000);
             if (moon) moon.intensity = moon0;
             foreach (var s in shields) if (s.t) { s.t.localScale = s.s0; s.t.localPosition = s.p0; if (s.m) s.m.SetFloat("_Alpha", 1); }
-            foreach (var tr in traffic) if (tr) tr.enabled = true;
+            foreach (var tr in traffic) if (tr) tr.hold = false;
             VrTraffic.Frozen = false;
             if (!hands) showHands?.Invoke();
             if (mist.go) Destroy(mist.go); if (mist.m) Destroy(mist.m); if (beam.t) Destroy(beam.t.gameObject); if (beam.m) Destroy(beam.m); if (beam.head) Destroy(beam.head);

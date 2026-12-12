@@ -43,19 +43,19 @@ namespace Monster
 
         public static readonly Def[] All =
         {
-            // 1-1 苏醒广场（教学）：近圈两座电站（正前、正右）伸手就拆，两座塔在正前方中圈（左前 / 右前），要扔东西 / 能量波
+            // 1-1 霓虹广场（教学；12-12 用户：场景名跟着霓虹动力集团走，原名苏醒广场）：近圈两座电站（正前、正右）伸手就拆，两座塔在正前方中圈（左前 / 右前），要扔东西 / 能量波
             new Def
             {
-                id = "1-1", name = "苏醒广场",
+                id = "1-1", name = "霓虹广场",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4) },   // 正前方 / 正右方的近圈街区，电站占离玩家最近的半块（约 0.5m）
                 rules = 0, voice = "vr1_start",
             },
-            // 1-2 十字大街：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
+            // 1-2 霓虹大街（原十字大街）：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
             new Def
             {
-                id = "1-2", name = "十字大街",
+                id = "1-2", name = "霓虹大街",
                 holes = new[] { new Vector2Int(4, 4) },
                 avenues = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3), new Vector2Int(3, 4) },   // 近圈正前 / 右 / 后 / 左四块铺成大街：三格宽的十字路口，四条街各通到一座塔
                 towers = new[] { new Vector2Int(4, 6), new Vector2Int(6, 4), new Vector2Int(4, 2), new Vector2Int(2, 4) },

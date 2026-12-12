@@ -113,7 +113,7 @@ namespace Monster
         }
 
         /// <summary>真实桌子上的城市地垫（11-11 用户：识别到真桌子时也要有城市地面，不然露出桌面很难看）：
-        /// 厚 4mm（城市整体抬高 4mm 坐在垫子上，见 RoomTable.ToZone），顶面和虚拟沙盘一样的草地 / 铺地，四周地层剖面，外沿一圈深色细压边</summary>
+        /// 厚 4mm（城市整体抬高 4mm 坐在垫子上），顶面和虚拟沙盘一样的草地 / 铺地，四周地层剖面，外沿一圈深色细压边</summary>
         void BuildCityMat(Zone z)
         {
             const float T = 0.004f, M = 0.036f;   // 地垫比城区每边多 3.6cm（盖住路沿和步行道）

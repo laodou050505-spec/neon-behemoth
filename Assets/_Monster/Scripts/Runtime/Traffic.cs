@@ -51,6 +51,8 @@ namespace Monster
         public IExchange exchange;
         /// <summary>VR：开打广播后不原地刹停（Halt 不生效）—— 城里城外一直流通，城里车多车少只按星级（Keep：开进城的车要序号 ≤ Keep，城里的车照常开出城）</summary>
         public bool flowing;
+        /// <summary>12-12 用户：开局车就要在路上，不能像后长出来的 —— 进场 / 建城期间只冻住（不走、照常画），不再关掉整个组件（关掉后实例化绘制也停了，车全看不见）</summary>
+        public bool hold;
         /// <summary>远景的车开进城：在车道 L 上找一辆藏着的车，换成同一种车型 / 颜色放到 s（设计坐标）。没有空车 / 位置被占 / 已经在疏散 → null</summary>
         public Car Enter(Lane L, Mesh mesh, float len, float s, float v)
         {
@@ -128,7 +130,7 @@ namespace Monster
 
         void Update()
         {
-            Step(Time.deltaTime);
+            if (!hold) Step(Time.deltaTime);
             if (!instanced) return;
             foreach (var l in batches.Values) l.Clear();
             foreach (var L in lanes) foreach (var c in L.cars)

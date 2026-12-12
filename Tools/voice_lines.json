@@ -53,16 +53,16 @@
     "en": "Command... all seal towers are lost... we can't stop it. All personnel, evacuate. I say again, evacuate!"
   },
   "vr1_start": {
-    "zh": "霓湾市应急广播！市中心苏醒广场发现巨型生物，周边全面停电。全城一级戒备。巨兽，你已经被包围了，不许动！",
-    "en": "Neon Bay Emergency Broadcast! A giant creature has surfaced in Awakening Plaza, downtown. Power is out across the area. Citywide alert. Creature, you are surrounded. Do not move!"
+    "zh": "霓湾市应急广播！市中心霓虹广场发现巨型生物，周边全面停电。全城一级戒备。巨兽，你已经被包围了，不许动！",
+    "en": "Neon Bay Emergency Broadcast! A giant creature has surfaced in Neon Plaza, downtown. Power is out across the area. Citywide alert. Creature, you are surrounded. Do not move!"
   },
   "vr2_police": {
     "zh": "各巡逻车注意！十字路口，四个方向，全部封锁！不许放它出去！",
     "en": "All patrol cars! Seal the crossroads, all four directions! Do not let it out!"
   },
   "vr2_start": {
-    "zh": "指挥部通报：目标被困在十字大街。四条大街尽头的封印塔已经启动。巨兽，你走不出这个路口！",
-    "en": "Command to all units: target is boxed in at Crossroads Avenue. Seal towers are live at the end of all four streets. Creature, you are not leaving that intersection!"
+    "zh": "指挥部通报：目标被困在霓虹大街十字路口。四条大街尽头的封印塔已经启动。巨兽，你走不出这个路口！",
+    "en": "Command to all units: target is boxed in at the Neon Avenue crossroads. Seal towers are live at the end of all four streets. Creature, you are not leaving that intersection!"
   },
   "vr3_power": {
     "zh": "电力调度：夜市片区，恢复供电！",

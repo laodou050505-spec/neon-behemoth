@@ -58,7 +58,7 @@ namespace Monster
                     mf.transform.localScale = new Vector3(1, s, 1);
                     mf.transform.localPosition = new Vector3(0, c.baseY * (1 - s), 0);
                 }
-            foreach (var t in root.GetComponentsInChildren<Traffic>(true)) t.enabled = s >= 0.999f;
+            foreach (var t in root.GetComponentsInChildren<Traffic>(true)) { t.enabled = true; t.hold = s < 0.999f; }   // 只冻住不关：关了车就不画
         }
     }
 }
