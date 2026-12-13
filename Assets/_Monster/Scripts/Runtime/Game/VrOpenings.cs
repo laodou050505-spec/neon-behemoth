@@ -13,6 +13,7 @@ namespace Monster.Game
         {
             "police" => new PoliceBlock(),
             "market" => new MarketOpen(),
+            "docks" => new DocksOpen(),
             _ => null,
         };
     }
@@ -171,5 +172,25 @@ namespace Monster.Game
             if (!said && !quick && t > t0 - 0.3f) { said = true; MonsterAudio.Voice("vr3_power", true); }   // 12-11：电力调度喊“夜市恢复供电”，招牌跟着一条街一条街亮
         }
         public void End() { if (m) m.PowerAll(); }
+    }
+
+    /// <summary>2-1：码头汽笛 —— 睁眼后左边海上一艘货轮长鸣一声（声音从海面那边来、带对岸楼群的回声），
+    /// 港务调度喊码头封闭，岸桥顶上的航标灯从近到远一台接一台亮起来；集装箱（VrDocks）这时已经能抓</summary>
+    public class DocksOpen : VrEntry.IOpening
+    {
+        VrDocks d; Vector3 hornAt; bool horn, said; int lit;
+        public void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f)
+        {
+            d = VrDocks.Build(builder, view, false);
+            hornAt = c - r * (VrLevels.ShoreLeft + 3.5f) + f * 2.5f + Vector3.up * 0.3f;   // 左前方海面上 3 米多远
+        }
+        public void Tick(float t, bool quick)
+        {
+            float tHorn = quick ? 0.4f : 2.2f, tLamp = quick ? 0.7f : 3.4f, gap = quick ? 0.12f : 0.4f;
+            if (!horn && t > tHorn) { horn = true; MonsterAudio.Play("sfx_horn", hornAt, quick ? 0.5f : 0.85f, 1); }
+            if (d) while (lit < d.Beacons && t > tLamp + lit * gap) d.LightBeacon(lit++);
+            if (!said && !quick && t > 4.6f) { said = true; MonsterAudio.Voice("vr4_horn", true); }
+        }
+        public void End() { if (d) d.LightAll(); }
     }
 }

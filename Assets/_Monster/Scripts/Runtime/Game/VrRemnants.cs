@@ -15,7 +15,7 @@ namespace Monster.Game
         FxBatch batch; Vector3 wind;
         static Texture2D glowTex;
 
-        public static VrRemnants Build(Transform parent, Vector3 c, Vector3 R, Vector3 F, int levels)
+        public static VrRemnants Build(Transform parent, Vector3 c, Vector3 R, Vector3 F, int levels, bool seaLeft = false)
         {
             var go = new GameObject("VrRemnants"); go.transform.SetParent(parent, false);
             var m = go.AddComponent<VrRemnants>();
@@ -28,6 +28,7 @@ namespace Monster.Game
             {
                 // 第 j 关（0 = 1-1）：身后偏左 / 偏右交替，越早的关越远
                 float ang = 180 + (j % 2 == 0 ? -24 : 30) + j * 6, dist = 11 + j * 4.5f;
+                if (seaLeft) ang = 180 - 16 - j * 9;   // 12-12 港湾关左边是海：前几关的废墟都留在身后偏右的陆地上
                 var dir = Quaternion.AngleAxis(ang, Vector3.up) * F;
                 var cen = c + dir * dist;
                 for (int k = 0; k < 3; k++)

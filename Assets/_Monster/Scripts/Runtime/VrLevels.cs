@@ -40,6 +40,13 @@ namespace Monster
             public string voice;             // 12-11 开局广播（Resources/Audio/vo_<zh|en>_<voice>.wav，台词表 Tools/voice_lines.json）；null = 通用的 "start"
             public string opening;           // 专属开场事件：null / "police"（警车四路封街）/ "market"（夜市招牌成片通电）
             public Vector2Int? board;        // 12-12：状态立牌所在街区（null = 自动挑，见 BoardBlock）
+            // 12-12 场景二霓虹港湾：只有一侧是水。"left" = 玩家左手边从第 2 列（bx ≤ 2）起是海，一直铺到地平线。
+            //   港口沿用 MR 那套（Zone.harbor：城区 v 正方向的几行是水），所以城区整块转 90°（u = 玩家正前、v = 玩家左边）；
+            //   上面这些街区坐标仍按玩家视角写（bx 往右、by 往前），Cur 里统一换算成城区坐标
+            public string water;
+            public int waterFrom = 2;        // 水从玩家视角的第几列往左（含）开始
+            public Vector2Int[] yards;       // 集装箱堆场街区（不盖楼，堆集装箱当弹药）
+            public Def Copy() => (Def)MemberwiseClone();
         }
 
         public static readonly Def[] All =
@@ -74,6 +81,18 @@ namespace Monster
                 rules = 3, time = "night", seal = 105, armor = 4, tip = "招牌和灯箱能拔下来扔：砸电站最快",
                 market = true, opening = "market", voice = "vr3_start",
             },
+            // 2-1 霓虹码头（场景二 霓虹港湾）：左手边是海，近左那排街区是码头 —— 岸桥伸到水面上，集装箱堆场伸手就够得着，集装箱能抓起来当弹药扔；
+            //   四座塔：左前（码头那排）、右前、正右、右后（要转身）；电站各挨着自己的塔，在近圈
+            new Def
+            {
+                id = "2-1", name = "霓虹码头",
+                holes = new[] { new Vector2Int(4, 4) },
+                towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(5, 2) },
+                stations = new[] { new Vector2Int(3, 5), new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
+                yards = new[] { new Vector2Int(3, 4), new Vector2Int(3, 3) },   // 正左 / 左后两块近圈街区是堆场：伸手就抓到集装箱
+                rules = 4, time = "night", seal = 110, armor = 3, tip = "集装箱能整只抓起来扔：砸电站最快",
+                water = "left", opening = "docks", voice = "vr4_start",
+            },
         };
 
         public static int Current;
@@ -92,7 +111,25 @@ namespace Monster
         public static void SetStars(int i, int s) { if (s > Stars(i)) { PlayerPrefs.SetInt(Key("stars", i), s); PlayerPrefs.Save(); } }
         public static bool Seen(int i) => PlayerPrefs.GetInt(Key("seen", i), 0) == 1;
         public static void MarkSeen(int i) { PlayerPrefs.SetInt(Key("seen", i), 1); PlayerPrefs.Save(); }
-        public static Def Cur => All[Mathf.Clamp(Current, 0, All.Length - 1)];
+        /// <summary>当前关（街区坐标已换算成城区坐标：转了 90° 的港湾关和别的关一样用）</summary>
+        public static Def Cur { get { int i = Mathf.Clamp(Current, 0, All.Length - 1); if (curI != i || cur == null) { cur = ToZone(All[i]); curI = i; } return cur; } }
+        static Def cur; static int curI = -1;
+        public static bool Turned(Def d) => d.water == "left";
+        // 玩家视角 (bx 右, by 前) → 城区坐标：转向后 u = 前、v = 左 → zx = by，zy = n-1-bx
+        static Vector2Int Z(Def d, Vector2Int p) => Turned(d) ? new Vector2Int(p.y, d.blocks - 1 - p.x) : p;
+        static Vector2Int[] Z(Def d, Vector2Int[] a) { if (a == null) return null; var r = new Vector2Int[a.Length]; for (int i = 0; i < a.Length; i++) r[i] = Z(d, a[i]); return r; }
+        static Def ToZone(Def d)
+        {
+            if (!Turned(d)) return d;
+            var c = d.Copy();
+            c.holes = Z(d, d.holes); c.yards = Z(d, d.yards); c.avenues = Z(d, d.avenues); c.towers = Z(d, d.towers); c.stations = Z(d, d.stations);
+            if (d.board.HasValue) c.board = Z(d, d.board.Value);
+            return c;
+        }
+        /// <summary>玩家进关时的正前 / 正右（水平）。城区转过 90° 的关里 zone.v 不是正前方，凡是“摆在玩家正前方”的东西都用这个</summary>
+        public static Vector3 Front = Vector3.forward, Right = Vector3.right;
+        /// <summary>港湾关：岸线离玩家多远（米，在玩家左边）；没有水 = 0</summary>
+        public static float ShoreLeft;
 
         /// <summary>按玩家此刻的位置 / 朝向摆城区（真实尺寸）：一整块方城，玩家在正中</summary>
         public static List<Zone> Zones(Vector3 head, Vector3 fwd, float groundY)
@@ -100,8 +137,17 @@ namespace Monster
             var d = Cur; int cols = d.blocks * 3 + 1; float W = cols * CityConst.Cell * K;
             fwd.y = 0; fwd = fwd.sqrMagnitude > 1e-4f ? fwd.normalized : Vector3.forward;
             var right = Vector3.Cross(Vector3.up, fwd);
+            Front = fwd; Right = right;
             var c = new Vector3(head.x, groundY, head.z);
-            var z = new Zone("vr", ZoneKind.Floor, c - right * (W / 2) - fwd * (W / 2), right, fwd, W, W);
+            bool turned = Turned(d);
+            Vector3 zu = turned ? fwd : right, zv = turned ? -right : fwd;   // 港湾关：u = 正前、v = 左（水在 v 正方向）
+            var z = new Zone("vr", ZoneKind.Floor, c - zu * (W / 2) - zv * (W / 2), zu, zv, W, W, turned);
+            ShoreLeft = 0;
+            if (turned)
+            {
+                z.waterRows = cols - (1 + 3 * (d.blocks - 1 - d.waterFrom));   // 例：waterFrom 2 → 城区 zy ≥ 6 是水，最后一行陆地是沿岸那条路
+                ShoreLeft = (cols - z.waterRows) * CityConst.Cell * K - W / 2;
+            }
             var mask = new bool[d.blocks, d.blocks];
             for (int x = 0; x < d.blocks; x++) for (int y = 0; y < d.blocks; y++) mask[x, y] = true;
             if (d.holes != null) foreach (var h in d.holes) mask[h.x, h.y] = false;
@@ -109,7 +155,9 @@ namespace Monster
             if (d.avenues != null) { z.avenue = new int[d.blocks, d.blocks]; foreach (var a in d.avenues) { mask[a.x, a.y] = false; z.avenue[a.x, a.y] = a.x == mid ? 1 : 2; } }
             z.mask = mask; z.market = d.market;
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
-            var bb = BoardBlock(d); mask[bb.x, bb.y] = false; z.board = bb;   // 12-12 状态立牌的空地：不盖楼
+            if (d.yards != null) { z.yards = new bool[d.blocks, d.blocks]; foreach (var y in d.yards) { mask[y.x, y.y] = false; z.yards[y.x, y.y] = true; } }
+            var bb = BoardBlock(d, out var bv); mask[bb.x, bb.y] = false; z.board = bb; z.boardView = bv;   // 12-12 状态立牌的空地：不盖楼
+            z.signBlock = SignBlock(d, bb, bv);   // 12-12 关名灯箱的招牌楼
             return new List<Zone> { z };
         }
 
@@ -119,30 +167,87 @@ namespace Monster
         // 牌面中心在视线下约 12°（抬眼就扫到），按距离放大到和 MR 里看起来一样大。
         // 自动挑地块：前方第二圈里，牌子左右张角不和塔（远近都算）/ 更远处的电站在水平方向上重叠（留 0.5° 余量）、不占塔 / 电站 / 大街 / 广场，挑最靠正前方的（平手取右边）
         public const float BoardPitch = 12f;
-        static Vector2 BlockRel(int bx, int by, int mid) => new((bx - mid) * 3 * CityConst.Cell * K, (by - mid) * 3 * CityConst.Cell * K);
-        public static Vector2Int BoardBlock(Def d)
+        // 12-13 用户：VR 进城后状态牌再大一点 —— 状态牌按“距离 / 0.6m”放大（原来 0.8m，和 MR 看起来一样大），看起来约大 1.35 倍。
+        // 教学牌（1-1，教学时状态牌隐藏）本来就宽 0.6m、两边紧挨护盾，保持“距离 / 0.8m”
+        public const float BoardView = 0.6f, TutView = 0.8f;
+        public static bool TutDef(Def d) => Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
+        /// <summary>牌子从眼睛看的半张角（度）：水平 / 竖直；牌子按距离放大，张角是固定的</summary>
+        public static float BoardHalf(bool tut, float view) => Mathf.Atan((tut ? 0.30f : 0.19f) / view) * Mathf.Rad2Deg;
+        public static float BoardHalfV(bool tut, float view) => Mathf.Atan((tut ? 0.115f : 0.10f) / view) * Mathf.Rad2Deg;   // 牌面半高 + 顶上射灯
+        // 城区街区 → 玩家视角的平面坐标（x 右、y 前，米）；港湾关城区转过 90°（u = 前、v = 左）
+        static bool turnedNow;
+        static Vector2 BlockRel(int bx, int by, int mid) { float P = 3 * CityConst.Cell * K; return turnedNow ? new((mid - by) * P, (bx - mid) * P) : new((bx - mid) * P, (by - mid) * P); }
+        // 12-13 塔 / 电站不在街区正中：塔占街区四块地里离玩家最近的那块（往里偏半格 = 街区间距的 1/6），电站占离玩家最近的半块 —— 按“往玩家这边偏”的最坏位置算遮挡
+        static Vector2 SiteRel(int bx, int by, int mid) { var q = BlockRel(bx, by, mid); float o = 3 * CityConst.Cell * K / 6; return new(Mathf.Sign(q.x) * Mathf.Max(0, Mathf.Abs(q.x) - o), Mathf.Sign(q.y) * Mathf.Max(0, Mathf.Abs(q.y) - o)); }
+        // 12-13：牌子尽量按 BoardView（教学牌 TutView）放大；某块空地两边紧挨塔（2-1、1-1 正前方）就按“刚好不碰护盾”缩一点，状态牌最小到 TutView（= MR 里看起来的大小）、教学牌最小到 77%。
+        // 宁可在正前方小一点也不挤到侧面去：缩到 MR 大小折合偏 15°
+        public static Vector2Int BoardBlock(Def d, out float view)
         {
+            bool tut = TutDef(d); float wHalf = tut ? 0.30f : 0.19f, baseV = tut ? TutView : BoardView;
+            view = baseV;
             if (d.board.HasValue) return d.board.Value;
-            int mid = d.blocks / 2;
-            bool tut = Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
-            float half = Mathf.Atan((tut ? 0.30f : 0.19f) / 0.8f) * Mathf.Rad2Deg;   // 牌子按“距离 / 0.8m”放大 → 张角固定（教学牌宽 0.6m、状态牌 0.38m）
+            int mid = d.blocks / 2; turnedNow = Turned(d);
             var used = new HashSet<Vector2Int>();
-            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes }) if (a != null) foreach (var p in a) used.Add(p);
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards }) if (a != null) foreach (var p in a) used.Add(p);
             Vector2Int best = new(mid, mid + 2); float bestS = float.MaxValue;
             for (int bx = mid - 2; bx <= mid + 2; bx++) for (int by = mid - 2; by <= mid + 2; by++)
             {
                 if (Mathf.Max(Mathf.Abs(bx - mid), Mathf.Abs(by - mid)) != 2 || used.Contains(new Vector2Int(bx, by))) continue;
+                if (turnedNow && by >= d.blocks - 1 - d.waterFrom) continue;   // 港湾关：水里不立牌
                 var r = BlockRel(bx, by, mid); float th = Mathf.Atan2(r.x, r.y) * Mathf.Rad2Deg; if (Mathf.Abs(th) > 70) continue;
-                bool ok = true;
+                float maxHalf = 90;   // 不碰到塔 / 电站的最大半张角
                 foreach (var a in new[] { d.towers, d.stations }) if (a != null) foreach (var p in a)
                 {
                     // 塔又高又粗：不管远近都要错开（远的会被牌子挡住，近的会挡住牌子）；电站矮，只有比牌子远时才会被挡
-                    var q = BlockRel(p.x, p.y, mid); if (a == d.stations && q.magnitude < r.magnitude - 0.1f) continue;
+                    var q = SiteRel(p.x, p.y, mid); if (a == d.stations && q.magnitude < r.magnitude - 0.1f) continue;
                     float tq = Mathf.Atan2(q.x, q.y) * Mathf.Rad2Deg, oh = Mathf.Atan(0.12f / q.magnitude) * Mathf.Rad2Deg;
-                    if (Mathf.Abs(Mathf.DeltaAngle(th, tq)) < half + oh + 0.5f) ok = false;
+                    maxHalf = Mathf.Min(maxHalf, Mathf.Abs(Mathf.DeltaAngle(th, tq)) - oh - 2f);   // 余量 2°（12-13 牌子放大后 2-1 的牌边擦到护盾）
+                }
+                float v = baseV, minV = tut ? TutView * 1.3f : TutView;   // 教学牌最多缩到 77%（本来就比状态牌宽 1.6 倍）
+                if (maxHalf < BoardHalf(tut, baseV))
+                {
+                    if (maxHalf < BoardHalf(tut, minV)) continue;
+                    v = wHalf / Mathf.Tan(maxHalf * Mathf.Deg2Rad);
+                }
+                float s = Mathf.Abs(th) + (v - baseV) / (minV - baseV) * 15 - (th > 0 ? 0.01f : 0);
+                if (s < bestS) { bestS = s; best = new Vector2Int(bx, by); view = v; }
+            }
+            return best;
+        }
+        // ───── 12-12 关名灯箱的招牌楼 ─────
+        // 灯箱 4 个字要 0.30m 宽，VR 城里四分地块的楼只有 0.15m 宽、0.25m 高，挂不下；原来碰巧有一栋正前方的大楼能挂，立牌空地占了它之后 1-1 / 1-3 都放不上了。
+        // 现在像立牌一样专门挑一块街区整块盖一栋宽楼：前半边第 2～3 圈，朝玩家那面墙的中点偏角 ≤ 38°，
+        // 水平方向避开立牌的张角（加上灯箱半宽，不让牌子挡住灯箱），不占塔 / 电站 / 大街 / 广场 / 堆场 / 水面，也不挡住更远的塔和电站；近的、偏角小的优先
+        public const float SignRoof = 0.66f;   // 招牌楼楼顶离地多高（真实尺寸 m）：灯箱中心约在眼睛下 0.3m
+        public static Vector2Int SignBlock(Def d, Vector2Int board, float view)
+        {
+            int mid = d.blocks / 2; turnedNow = Turned(d);
+            float P = 3 * CityConst.Cell * K;
+            bool tut = Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
+            var br = BlockRel(board.x, board.y, mid); float bth = Mathf.Atan2(br.x, br.y) * Mathf.Rad2Deg;
+            float bHalf = BoardHalf(tut, view) + 3;   // 和 VrEntry.BuildSign 的遮挡判定一致
+            var used = new HashSet<Vector2Int> { board };
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards }) if (a != null) foreach (var p in a) used.Add(p);
+            Vector2Int best = new(-1, -1); float bestS = float.MaxValue;
+            for (int bx = mid - 3; bx <= mid + 3; bx++) for (int by = mid - 3; by <= mid + 3; by++)
+            {
+                int ring = Mathf.Max(Mathf.Abs(bx - mid), Mathf.Abs(by - mid));
+                if (ring < 2 || ring > 3 || used.Contains(new Vector2Int(bx, by))) continue;
+                if (turnedNow && by >= d.blocks - 1 - d.waterFrom) continue;
+                var r = BlockRel(bx, by, mid); if (r.y <= 0) continue;
+                // 朝玩家那面墙的中点：从街区中心沿主轴往回收约 0.3 个街区间距（楼的半进深）
+                var f = Mathf.Abs(r.x) > Mathf.Abs(r.y) ? new Vector2(r.x - Mathf.Sign(r.x) * 0.3f * P, r.y) : new Vector2(r.x, r.y - Mathf.Sign(r.y) * 0.3f * P);
+                float th = Mathf.Atan2(f.x, f.y) * Mathf.Rad2Deg; if (Mathf.Abs(th) > 38) continue;
+                if (Mathf.Abs(Mathf.DeltaAngle(th, bth)) < bHalf + Mathf.Atan(0.17f / f.magnitude) * Mathf.Rad2Deg) continue;
+                bool ok = true; float rth = Mathf.Atan2(r.x, r.y) * Mathf.Rad2Deg, rh = Mathf.Atan(0.2f / r.magnitude) * Mathf.Rad2Deg;
+                foreach (var a in new[] { d.towers, d.stations }) if (a != null) foreach (var p in a)
+                {
+                    var q = SiteRel(p.x, p.y, mid); if (q.magnitude < r.magnitude + 0.1f) continue;   // 只管更远的（会被这栋楼挡住）
+                    float tq = Mathf.Atan2(q.x, q.y) * Mathf.Rad2Deg, oh = Mathf.Atan(0.12f / q.magnitude) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(rth, tq)) < rh + oh + 1f) ok = false;
                 }
                 if (!ok) continue;
-                float s = Mathf.Abs(th) - (th > 0 ? 0.01f : 0);
+                float s = ring + Mathf.Abs(th) / 38f - (th > 0 ? 0.01f : 0);
                 if (s < bestS) { bestS = s; best = new Vector2Int(bx, by); }
             }
             return best;
@@ -155,7 +260,7 @@ namespace Monster
             float cw = 3 * CityConst.Cell * K;
             ground = z.Point((3 * z.board.x + 2) * CityConst.Cell * K, (3 * z.board.y + 2) * CityConst.Cell * K, 0);
             var flat = ground - eye; flat.y = 0; float dist = flat.magnitude;
-            scale = dist / 0.8f;
+            scale = dist / z.boardView;   // 看起来的大小固定（boardView 见 BoardBlock）
             centerH = Mathf.Max(0.3f, (eye.y - ground.y) - dist * Mathf.Tan(BoardPitch * Mathf.Deg2Rad));
             return cw > 0;
         }

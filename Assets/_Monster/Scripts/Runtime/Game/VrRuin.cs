@@ -91,7 +91,7 @@ namespace Monster.Game
             mesh = new Mesh { name = "vr_ruin" };
             mesh.SetVertices(V); mesh.SetNormals(N); mesh.SetUVs(0, UV); mesh.SetTriangles(T, 0); mesh.RecalculateBounds();
             root = new GameObject("VrRuin").transform;
-            root.SetPositionAndRotation(zone.Center, Quaternion.LookRotation(zone.v));
+            root.SetPositionAndRotation(zone.Center, Quaternion.LookRotation(VrLevels.On ? VrLevels.Front : zone.v));
             root.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = root.gameObject.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

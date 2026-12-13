@@ -108,7 +108,7 @@ namespace Monster.Game
             if (flat.sqrMagnitude > 1e-4f) wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
             float sc = Mathf.Clamp(flat.magnitude / 0.8f, 1f, 1.5f);
             const float W = 0.38f, H = 0.16f, Y0 = 0.02f, Pad = 0.022f;
-            // 12-12 用户：VR 里也要看得到状态 —— 立在第二圈那块空地正中（VrLevels.BoardSpot），牌面中心在视线下 12°，按距离放大（不设上限，和 MR 看起来一样大）
+            // 12-12 用户：VR 里也要看得到状态 —— 立在第二圈那块空地正中（VrLevels.BoardSpot），牌面中心在视线下 12°，按距离放大（不设上限；12-13 起按“距离 / boardView”，比 MR 看起来大约 1.35 倍，两边挨着塔时略小）
             if (VrLevels.On && VrLevels.BoardSpot(z, cam.transform.position, out var vg, out var vs, out var vch))
             {
                 sc = vs; lift = Mathf.Max(0.05f, vch - (Y0 + H * 0.5f) * sc);

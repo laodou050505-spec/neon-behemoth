@@ -16,6 +16,8 @@ namespace Monster.Game
     public class VrBackdrop : MonoBehaviour
     {
         public Material mat, cutMat, streetMat;
+        /// <summary>12-12 地平线雾色（港湾的海面也融进同一种雾）</summary>
+        public static Color FogColor = new(0.16f, 0.08f, 0.2f);
         VrTraffic traffic;
         Transform root;
         Texture2D ids;
@@ -43,6 +45,7 @@ namespace Monster.Game
         /// <summary>zone = 可玩城区（VrLevels.Zones 摆的那一整块）；fog = 地平线雾色（跟天幕的地平线一致）</summary>
         public void Build(Zone zone, Color fog, int seed)
         {
+            FogColor = fog;
             var lay = JsonUtility.FromJson<Layout>(Resources.Load<TextAsset>("VrImpostor/layout").text);
             var byName = new Dictionary<string, StyleOut>(); foreach (var s in lay.styles) byName[s.style] = s;
             var albT = Resources.Load<Texture2DArray>("VrImpostor/albedo"); var emiT = Resources.Load<Texture2DArray>("VrImpostor/emission");
@@ -52,7 +55,7 @@ namespace Monster.Game
             cutMat = new Material(mat) { name = "VrSkylineCut" }; cutMat.SetFloat("_Cut", 1); cutMat.EnableKeyword("_CUT");
             root = new GameObject("VrBackdrop").transform;
 
-            var c = zone.Center; var R = zone.u; var F = zone.v;
+            var c = zone.Center; var R = VrLevels.On ? VrLevels.Right : zone.u; var F = VrLevels.On ? VrLevels.Front : zone.v;   // 12-12 港湾关城区转了 90°：远景按玩家的正前 / 正右摆
             float P = 3 * CityConst.Cell * VrLevels.K, road = CityConst.Cell * VrLevels.K;
             int nh = Mathf.RoundToInt((zone.w - road) / P / 2 - 0.5f);   // 城区占的小街区：|i|、|j| ≤ nh
             const float Rmax = 45;   // 12-10 用户：远处不该比我们这里高 → 远景都是和城里差不多高的楼，看得更远，雾在 42 米收满
@@ -61,6 +64,10 @@ namespace Monster.Game
             var rnd = new System.Random(seed);
             float Rf(float a, float b) => a + (float)rnd.NextDouble() * (b - a);
             for (int i = -nh; i <= nh; i++) for (int j = -nh; j <= nh; j++) owner[i + NN, j + NN] = 1;
+            // 12-12 港湾关：岸线以左是海（BuildHarbor 的海面一直铺到地平线），这些格子先占住不盖楼，分完街区再清零（没有街区 = 不画路、不跑车）
+            float shore = VrLevels.On ? VrLevels.ShoreLeft : 0;
+            bool Wet(int i) => shore > 0 && i * P + (P - road) / 2 <= -shore + 0.01f;
+            if (shore > 0) for (int i = -NN; i <= NN; i++) if (Wet(i)) for (int j = -NN; j <= NN; j++) if (owner[i + NN, j + NN] == 0) owner[i + NN, j + NN] = -1;
             int nextId = 2;
             var blocks = new List<(int ci, int cj, int m, byte k)>();
             // 大街区先占（外圈七合一 → 中圈三合一），剩下的格子再按小街区填
@@ -85,6 +92,7 @@ namespace Monster.Game
                         blocks.Add((ci, cj, m, k));
                     }
             }
+            for (int i = 0; i < size; i++) for (int j = 0; j < size; j++) if (owner[i, j] < 0) owner[i, j] = 0;
             // 地面编号图（点采样）：RG = 大街区编号，B = 地块类型
             ids = new Texture2D(size, size, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "vr_block_ids" };
             var px = new Color32[size * size];
@@ -168,7 +176,7 @@ namespace Monster.Game
             traffic = root.gameObject.AddComponent<VrTraffic>();
             traffic.Build(c, R, F, P, road, NN, owner, fog, 42, seed);
             // 12-11 串关：拆过的关留在身后地平线上（冒烟的废墟）
-            if (VrLevels.On && VrLevels.Current > 0) VrRemnants.Build(root, c, R, F, VrLevels.Current);
+            if (VrLevels.On && VrLevels.Current > 0) VrRemnants.Build(root, c, R, F, VrLevels.Current, shore > 0);
             Debug.Log($"[怪兽][VR] 远景楼群 {nB} 栋（{blocks.Count} 个街区），{V.Count} 顶点 / {(T0.Count + T1.Count) / 3} 三角面（镂空 {T1.Count / 3}）");
         }
 

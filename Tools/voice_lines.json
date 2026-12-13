@@ -71,5 +71,13 @@
   "vr3_start": {
     "zh": "夜市片区紧急通告：维修车马上抢修电站。巨兽，立即离开夜市，否则我们开火！",
     "en": "Night market district alert: repair crews, get those power stations back online. Creature, leave the market now, or we open fire!"
+  },
+  "vr4_horn": {
+    "zh": "港务调度：全体货轮注意，码头封闭，立即离港！岸桥停止作业！",
+    "en": "Port control: all vessels, the docks are closed. Leave the harbor now! Cranes, stop all work!"
+  },
+  "vr4_start": {
+    "zh": "霓虹港湾应急广播：目标已进入霓虹码头。集装箱区全部清场。巨兽，旁边就是海，你没有退路了！",
+    "en": "Neon Harbor emergency broadcast: the target has entered Neon Docks. Clear the container yards. Creature, the sea is right beside you. There's nowhere left to run!"
   }
 }

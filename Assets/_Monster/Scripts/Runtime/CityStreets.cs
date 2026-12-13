@@ -124,6 +124,7 @@ namespace Monster
                 foreach (var o in city.opens) if (o.zone == z) OpenLotProps(o, props);
                 YardProps(z, props); yield return null;
                 if (z.harbor) { BuildHarbor(z); yield return null; }
+                if (z.yards != null) { BuildContainerYards(z); yield return null; }
                 StackThin(z, props);   // 贴地薄片拉开层间距（防深度闪烁）
                 yield return null;
                 // 12-11 用户：所有车都要能抓 —— 停车场 / 院子里停着的车不跟路灯、长椅一起合成一块死网格（合了就摘不下来），
@@ -815,12 +816,16 @@ namespace Monster
             float a0 = -0.25f, a1 = z.w + 0.25f;                   // 两头各伸出 25cm
             // 12-08 现实入侵：海湾在岩石上，水不伸出岩石外沿（设计尺寸下多 3cm，缩放后约 2cm，落在岩石草地边以内）
             if (z.rock) { wid = z.h - wb + 0.035f; a0 = -0.035f; a1 = z.w + 0.035f; }
+            // 12-12 VR 港湾：整片海一直铺到地平线（两头各伸 40 设计米、往外 45 设计米 ≈ 真实 80 / 90 米，远处融进地平线雾）
+            bool sea = Monster.VrLevels.On;
+            if (sea) { a0 = -40; a1 = z.w + 40; wid = 45; }
             // 12-08 外侧那条河（整片是水）：上游头接着更高一段河就齐着边，否则是一道岸；下游头齐着边（那里是瀑布口，见 CityRock.BuildRiverFall）
             bool riverStrip = z.rock && z.LandRows <= 0;
             if (riverStrip) { a0 = RiverAbove(z) ? 0 : 0.012f; a1 = z.w + 0.002f; }   // 港口在地块上：水面伸到地块边（设计尺寸 3.5cm ≈ 真实 2.5cm，地块外沿 3cm），对岸那侧着色器自己淡出
             // 河面
             var mat = new Material(Shader.Find("Monster/CityWater")) { name = "river" };
             mat.SetFloat("_Night", night ? 1 : 0); mat.SetFloat("_Len", a1 - a0); mat.SetFloat("_Wid", wid);
+            if (sea) { mat.SetFloat("_Sea", 1); mat.SetColor("_Fog", Monster.Game.VrBackdrop.FogColor); mat.SetFloat("_FogNear", 3); mat.SetFloat("_FogFar", 42); }
             var m = new Mesh { name = "river" };
             int seg = 24;
             var vs = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>();
@@ -839,8 +844,8 @@ namespace Monster
             var rr = rv.AddComponent<MeshRenderer>(); rr.sharedMaterial = mat; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             // 码头岸壁：沿岸一道石砌岸沿（顶面浅色、立面深色）+ 系缆桩 + 轮胎护舷
             var quay = PM("#b9b0a2", 0.0016f); var quayDark = PM("#6b625a", 0.0012f);
-            Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(riverStrip ? z.w : z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
-            Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(riverStrip ? z.w : z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
+            Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
+            Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
             // 岸桥（三台）：门架腿（沿岸 ±5cm、垂直岸线 2.4cm）要落在码头作业带上、不压楼；不行就沿岸挪一挪
             var crane = HarborMesh("sts_crane", 2);
             var craneA = new List<float>();
@@ -882,13 +887,22 @@ namespace Monster
                         Placed(t, bm, z.Point(a, wb - 0.018f - r * 0.021f, h * 2.59f * K), Face(z, Vector2.right), "Container");   // 箱高 2.59 米，上下层刚好贴合
                     }
             }
+            // 12-12 VR 港湾：中间那台岸桥底下靠着一艘装了半船箱子的货轮（概念图 19：码头正在装卸）
+            if (sea && craneA.Count > 0)
+            {
+                float ca = craneA.OrderBy(x => Mathf.Abs(x - z.w / 2)).First();
+                var sm = HarborMesh("container_ship", 7);
+                if (sm) { float half = Mathf.Min(sm.bounds.size.x, sm.bounds.size.z) * 0.5f; Placed(t, sm, z.Point(ca, wb + half + 0.006f, 0.0006f), Face(z, Vector2.right), "MooredShip"); }
+            }
             // 船：沿河来回走（游艇、拖轮、快艇、驳船），复用 Traffic 的车道逻辑，慢速
             var boats = new GameObject("Boats").transform; boats.SetParent(t, false);
             var tr = boats.gameObject.AddComponent<Traffic>();
             tr.vmax = 0.018f;
-            foreach (var (b, dir) in new[] { (wb + wid * 0.32f, 1), (wb + wid * 0.6f, -1) })
+            // VR 港湾：船道离岸 0.2 / 0.42 设计米（真实约离玩家 1.4 / 1.9 米），只跑城区前后各 8 设计米（再远进雾里，不用那么多船）
+            float ba0 = sea ? -8 : a0, ba1 = sea ? z.w + 8 : a1;
+            foreach (var (b, dir) in sea ? new[] { (wb + 0.2f, 1), (wb + 0.42f, -1) } : new[] { (wb + wid * 0.32f, 1), (wb + wid * 0.6f, -1) })
             {
-                var L = new Traffic.Lane { alongU = true, p0 = z.Point(dir > 0 ? a0 : a1, b, 0.0006f), dir = z.u * dir, s0 = 0.05f, s1 = (a1 - a0) - 0.05f };
+                var L = new Traffic.Lane { alongU = true, p0 = z.Point(dir > 0 ? ba0 : ba1, b, 0.0006f), dir = z.u * dir, s0 = 0.05f, s1 = (ba1 - ba0) - 0.05f };
                 float s = L.s0 + rng.Range(0.05f, 0.4f);
                 while (s < L.s1 - 0.1f)
                 {
@@ -903,6 +917,36 @@ namespace Monster
                 tr.lanes.Add(L);
             }
             tr.Step(0);
+        }
+
+        // ───────── 12-12 VR 2-1 霓虹码头：集装箱堆场 ─────────
+        // 堆场街区（Zone.yards）：通道两侧各三排箱位（CityBuilder.YardSlots，地面画了白框），每个箱位堆 1～3 层（靠通道的矮、靠外的高，像真实堆场），
+        // 箱子名字都叫 "Container"：VrDocks 会把它们（连同码头边上的）登记成能抓的弹药，只有最上面那只能抓
+        void BuildContainerYards(Zone z)
+        {
+            var t = ZoneRoot(z, "Yards");
+            var box = new Dictionary<int, Mesh>();
+            int[] cc = { 2, 7, 3, 4, 5, 8, 6, 0, 1 };
+            for (int bx = 0; bx < z.yards.GetLength(0); bx++) for (int by = 0; by < z.yards.GetLength(1); by++)
+            {
+                if (!z.Yard(bx, by)) continue;
+                var rng = new Rng((uint)(bx * 131 + by * 17 + 5));
+                float ac = (3 * bx + 2) * z.cell, bc = (3 * by + 2) * z.cell;
+                for (int r = 0; r < CityBuilder.YardRows.Length; r++)
+                {
+                    float off = CityBuilder.YardRows[r]; int ring = Mathf.Abs(off) < 0.03f ? 0 : Mathf.Abs(off) < 0.05f ? 1 : 2;
+                    int stack = Mathf.Clamp(1 + ring + (rng.Chance(0.35f) ? -1 : 0), 1, 3);
+                    if (rng.Chance(0.12f)) stack = 0;   // 偶尔一个箱位空着（刚被运走）
+                    for (int h = 0; h < stack; h++)
+                    {
+                        int col = cc[rng.Int(0, cc.Length - 1)];
+                        if (!box.TryGetValue(col, out var bm)) box[col] = bm = HarborMesh("container", col);
+                        if (!bm) continue;
+                        float jit = rng.Range(-0.002f, 0.002f);   // 堆得不是完全齐
+                        Placed(t, bm, z.Point(ac + jit, bc + off, h * 2.59f * K), Face(z, Vector2.right), "Container");
+                    }
+                }
+            }
         }
 
         // ───────── 车 ─────────

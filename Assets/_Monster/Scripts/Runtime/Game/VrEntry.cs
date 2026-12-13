@@ -75,7 +75,7 @@ namespace Monster.Game
         public IEnumerator Open(CityBuilder builder, GameView view, CityLayout city, VrBackdrop backdrop, string levelName, System.Action showHands, bool quick = false)
         {
             EnsureLid(); lid = 1; var T = quick ? Tl.Quick : Tl.Full;
-            var z = city.zones[0]; var C = z.Center; var R = z.u; var F = z.v;
+            var z = city.zones[0]; var C = z.Center; var R = VrLevels.Right; var F = VrLevels.Front;   // 12-12 港湾关城区转了 90°，zone.v 不是正前方
             var head = cam ? cam.transform.position : C + Vector3.up * VrLevels.EyeAbove;
             // 全黑的城：窗灯 / 霓虹 / 路灯全灭（_Blackout 半径以内熄灯），远景同样；月光压到三成半；车流停住
             Shader.SetGlobalVector("_Blackout", new Vector4(C.x, C.y, C.z, 80));
@@ -269,22 +269,42 @@ namespace Monster.Game
         VrSign BuildSign(CityLayout city, CityBuilder builder, Vector3 c, Vector3 f, Vector3 head, string name)
         {
             if (string.IsNullOrEmpty(name)) return null;
-            Building best = null; float bs = 99; float eye = head.y - c.y;
+            Building best = null; float bs = 99, bestK = 1; float eye = head.y - c.y;
+            // 12-12：灯箱要多宽 —— 中文字 5.8cm、英文字母约 3.3cm（以前一律按 5.8cm 算，英文关名几乎找不到够宽的墙）；墙略窄时整块灯箱缩小（最多缩到 78%）
+            float need = VrSign.Width(name);
+            // 12-12：状态立牌在玩家正前方视线下 12°，灯箱挂在它正后方会被牌子挡住 —— 落在牌子张角里（左右多留 3°、上下多留 2°，再加灯箱自身半宽 / 半高）的楼不选
+            Vector3 bg = default; float bch = 0;
+            bool hasBoard = VrLevels.On && city.zones.Count > 0 && VrLevels.BoardSpot(city.zones[0], head, out bg, out _, out bch);
+            float bYaw = 0, bPitch = 0, bHalf = 0, bHalfV = 8;
+            if (hasBoard)
+            {
+                var bc = bg + Vector3.up * bch - head; float bd = new Vector2(bc.x, bc.z).magnitude;
+                bYaw = Mathf.Atan2(Vector3.Dot(bc, VrLevels.Right), Vector3.Dot(bc, f)) * Mathf.Rad2Deg; bPitch = Mathf.Atan2(bc.y, bd) * Mathf.Rad2Deg;
+                bool tut = VrLevels.TutDef(VrLevels.Cur); float bv = city.zones[0].boardView; bHalf = VrLevels.BoardHalf(tut, bv) + 3; bHalfV = VrLevels.BoardHalfV(tut, bv) + 2;
+            }
             foreach (var b in city.buildings)
             {
                 if (b.kind != BuildingKind.House || b.h <= 0 || !builder.View(b.id)) continue;
-                var d = b.Base - c; d.y = 0; float dist = d.magnitude; if (dist < 0.8f || dist > 2.4f) continue;
-                float ang = Vector3.Angle(d, f); if (ang > 32) continue;
+                var d = b.Base - c; d.y = 0; float dist = d.magnitude; if (dist < 0.8f || dist > 2.8f) continue;
+                float ang = Vector3.Angle(d, f); if (ang > 40) continue;
                 if (!VrSign.Spot(builder.View(b.id), head, VrSign.H, out var sp, out _, out float faceW)) continue;
-                if (faceW < name.Length * 0.058f + 0.07f) continue;   // 墙面要比灯箱宽，不然伸出楼边悬空
+                // 墙面要比灯箱宽（不然伸出楼边悬空）：墙窄就整块缩小，但字在眼里要有 1.1° 以上（字高 5.5cm × 缩放 / 距离），看不清就不选
+                float k = Mathf.Min(1, (faceW - 0.008f) / need); if (0.055f * k / Mathf.Max(0.5f, dist) < 0.0192f) continue;
                 float sy = sp.y - c.y; if (sy < 0.22f || sy > eye - 0.08f) continue;   // 灯箱要比眼睛低
                 if (Blocked(city, b, head, sp)) continue;
-                float score = ang / 32f + Mathf.Abs(dist - 1.4f) * 0.8f + Mathf.Abs(sy - (eye - 0.22f)) * 2;
-                if (score < bs) { bs = score; best = b; }
+                if (hasBoard)
+                {
+                    var q = sp - head; float qd = new Vector2(q.x, q.z).magnitude;
+                    float qy = Mathf.Atan2(Vector3.Dot(q, VrLevels.Right), Vector3.Dot(q, f)) * Mathf.Rad2Deg, qp = Mathf.Atan2(q.y, qd) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(qy, bYaw)) < bHalf + Mathf.Atan(need * k * 0.5f / qd) * Mathf.Rad2Deg && Mathf.Abs(qp - bPitch) < bHalfV + Mathf.Atan(VrSign.H * k * 0.5f / qd) * Mathf.Rad2Deg) continue;
+                }
+                float score = ang / 32f + Mathf.Abs(dist - 1.4f) * 0.8f + Mathf.Abs(sy - (eye - 0.22f)) * 2 + (1 - k) * 3;
+                if (b.zone != null && b.zone.SignBlock(Mathf.FloorToInt(b.a / (3 * CityConst.Cell)), Mathf.FloorToInt(b.b / (3 * CityConst.Cell)))) score -= 2;   // 专门留的招牌楼优先
+                if (score < bs) { bs = score; best = b; bestK = k; }
             }
             if (best == null) { Debug.Log("[怪兽][VR] 关名灯箱：前方没有合适的楼（不放）"); return null; }
-            { var d = best.Base - c; d.y = 0; VrSign.Spot(builder.View(best.id), head, VrSign.H, out var sp, out _); Debug.Log($"[怪兽][VR] 关名灯箱：楼 {best.id}，距离 {d.magnitude:F2}m，角度 {Vector3.Angle(d, f):F0}°，灯箱比眼睛低 {head.y - sp.y:F2}m"); }
-            var go = new GameObject("VrSign"); var s = go.AddComponent<VrSign>(); s.Build(best, builder.View(best.id), head, name);
+            { var d = best.Base - c; d.y = 0; VrSign.Spot(builder.View(best.id), head, VrSign.H, out var sp, out _); Debug.Log($"[怪兽][VR] 关名灯箱：楼 {best.id}，距离 {d.magnitude:F2}m，角度 {Vector3.Angle(d, f):F0}°，灯箱比眼睛低 {head.y - sp.y:F2}m，缩放 {bestK:F2}"); }
+            var go = new GameObject("VrSign"); var s = go.AddComponent<VrSign>(); s.Build(best, builder.View(best.id), head, name, bestK);
             return s;
         }
         /// <summary>从眼睛看 p 这条视线，有没有更近的楼高过视线（横向 0.2m 以内算挡住）</summary>
@@ -308,7 +328,9 @@ namespace Monster.Game
     {
         public Transform root; public int N; Building b;
         TextMeshPro on, off; Material tubeA, tubeB; Color cA, cB; float playT = -1; bool falling; float fallT;
-        public void Build(Building bd, Component view, Vector3 head, string name)
+        /// <summary>灯箱大约多宽（米）：中文字 5.8cm、英文 / 数字约 3.3cm，加两边留白</summary>
+        public static float Width(string name) { float w = 0.07f; foreach (var ch in name) w += ch < 128 ? (ch == ' ' ? 0.02f : 0.033f) : 0.058f; return w; }
+        public void Build(Building bd, Component view, Vector3 head, string name, float scale = 1)
         {
             b = bd; root = transform;
             var top = MonsterGame.TopOf(b); var to = top - head; to.y = 0; var d = to.normalized;
@@ -318,7 +340,8 @@ namespace Monster.Game
             off.text = name;   // 没通电的灯管字：暗玫红，看得出是字
             var pv = off.GetPreferredValues(name, 9999, 0) * 0.01f;
             float w = pv.x + ch * 0.9f, h = H;
-            if (Spot(view, head, h, out var p, out var n)) root.SetPositionAndRotation(p, Quaternion.LookRotation(n, Vector3.up));   // 面朝 −Z 的板子朝墙外
+            // 缩小的灯箱：挂点（屋顶线下、离墙 Gap）按缩小后的高度重新算，贴墙不悬空
+            if (Spot(view, head, h * scale, out var p, out var n)) { if (scale < 1) p += n * Gap * (1 - scale); root.SetPositionAndRotation(p, Quaternion.LookRotation(n, Vector3.up)); }   // 面朝 −Z 的板子朝墙外
             else root.SetPositionAndRotation(top - d * 0.2f, Quaternion.LookRotation(d, Vector3.up));
             on = NeonKit.Text(root, new Vector3(0, 0, -0.0035f), fontSize, NeonKit.Pink, (int)q + 3); on.text = name; on.maxVisibleCharacters = 0;
             var fm = on.fontMaterial;
@@ -335,7 +358,9 @@ namespace Monster.Game
             var steel = NeonKit.Mat(new Color(0.16f, 0.15f, 0.2f), (int)q - 3);
             foreach (var x in new[] { -w * 0.36f, w * 0.36f }) foreach (var y in new[] { -h * 0.3f, h * 0.3f })
                 Bar(new Vector3(x, y, 0.003f + Gap * 0.5f + 0.002f), new Vector3(0.004f, 0.004f, Gap + 0.004f), steel);
+            root.localScale = Vector3.one * scale; scale0 = scale;
         }
+        float scale0 = 1;
         public const float H = 0.055f * 1.75f, Gap = 0.014f;   // 灯箱高、离墙距离
         /// <summary>灯箱挂点：楼身（Body 网格并集）朝玩家最正对的那面外墙，屋顶线（第二高那块的顶，跳过退台 / 楼冠）下 1.2cm；n = 墙的朝里方向</summary>
         public static bool Spot(Component view, Vector3 head, float h, out Vector3 p, out Vector3 n) => Spot(view, head, h, out p, out n, out _);
@@ -377,7 +402,7 @@ namespace Monster.Game
             {
                 fallT += Time.deltaTime;
                 root.position += Vector3.down * (fallT * 1.8f * Time.deltaTime); root.Rotate(Vector3.right, 95 * Time.deltaTime, Space.Self);
-                root.localScale = Vector3.one * Mathf.Max(0.001f, 1 - Mathf.Max(0, fallT - 0.5f) / 0.4f);
+                root.localScale = Vector3.one * scale0 * Mathf.Max(0.001f, 1 - Mathf.Max(0, fallT - 0.5f) / 0.4f);
                 if (fallT > 0.9f) Destroy(gameObject);
             }
         }

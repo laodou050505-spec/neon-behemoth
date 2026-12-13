@@ -17,6 +17,19 @@ namespace Monster
 
     public partial class CityBuilder
     {
+        /// <summary>12-12 堆场箱位（块内像素）：集装箱沿 u 摆（长边沿 x），通道两侧各三排；BuildYards 按同一套比例摆箱子</summary>
+        public static IEnumerable<(Vector2Int a, Vector2Int b)> YardSlots(int bw)
+        {
+            float f = bw / 0.2f;                                   // 每设计米多少像素（一个街区设计尺寸 0.2）
+            int hl = Mathf.RoundToInt(YardLen * 0.5f * f) + 2, cx = bw / 2;
+            foreach (var off in YardRows)
+            {
+                int cy = bw / 2 + Mathf.RoundToInt(off * f), hw = Mathf.RoundToInt(YardWid * 0.5f * f) + 1;
+                yield return (new Vector2Int(cx - hl, cy - hw), new Vector2Int(cx + hl, cy + hw));
+            }
+        }
+        public const float YardLen = 12.19f * 0.0075f, YardWid = 2.44f * 0.0075f;   // 40 尺箱（设计尺寸）
+        public static readonly float[] YardRows = { -0.068f, -0.046f, -0.024f, 0.024f, 0.046f, 0.068f };   // 每排中心离街区中线（设计米）；中间 ±0.013 是通道
         public bool night;
         /// <summary>体检模式：不合并网格（每个小件保留成独立物体），给场景级悬空 / 穿插检查用</summary>
         public static bool AuditMode;
@@ -223,6 +236,27 @@ namespace Monster
                 var rs = new System.Random(11);
                 for (int k = 0; k < 14; k++) { int sz = rs.Next(3, 7); R(bx0 + wk + rs.Next(2, inner - 8), by0 + wk + rs.Next(2, inner - 8), sz, sz - 1, stain); }
             }
+            // 12-12 VR 2-1 集装箱堆场：整块码头水泥场地（偏暖的浅灰），一圈黄色安全线，箱位画成白色细框（集装箱就摆在框里，见 CityStreets.BuildYards），
+            //   中间一条跨运车通道画黄色虚线；零星油渍
+            if (z.yards != null)
+            {
+                var apron = H_("#9b968d"); var yel = H_("#d9b03a"); var slot = H_("#c9c4ba"); var oil = H_("#86817a");
+                for (int bx = 0; bx < z.yards.GetLength(0); bx++) for (int by = 0; by < z.yards.GetLength(1); by++)
+                {
+                    if (!z.Yard(bx, by)) continue;
+                    int x0 = (1 + 3 * bx) * px, y0 = (1 + 3 * by) * px, bw = 2 * px;
+                    R(x0, y0, bw, bw, curbC); R(x0 + 2, y0 + 2, bw - 4, bw - 4, apron);
+                    R(x0 + 5, y0 + 5, bw - 10, 2, yel); R(x0 + 5, y0 + bw - 7, bw - 10, 2, yel); R(x0 + 5, y0 + 5, 2, bw - 10, yel); R(x0 + bw - 7, y0 + 5, 2, bw - 10, yel);
+                    foreach (var (o0, o1) in YardSlots(bw))
+                    {
+                        int sx0 = x0 + o0.x, sy0 = y0 + o0.y, sx1 = x0 + o1.x, sy1 = y0 + o1.y;
+                        R(sx0, sy0, sx1 - sx0, 1, slot); R(sx0, sy1 - 1, sx1 - sx0, 1, slot); R(sx0, sy0, 1, sy1 - sy0, slot); R(sx1 - 1, sy0, 1, sy1 - sy0, slot);
+                    }
+                    for (int t = 8; t < bw - 8; t += 10) R(x0 + t, y0 + bw / 2 - 1, 5, 2, yel);   // 中间通道的黄虚线
+                    var rs = new System.Random(bx * 31 + by);
+                    for (int k = 0; k < 10; k++) { int sz = rs.Next(3, 7); R(x0 + rs.Next(8, bw - 14), y0 + rs.Next(8, bw - 14), sz, sz - 1, oil); }
+                }
+            }
             // 12-11 VR 大街街区：整块柏油，和两头的马路接成一条宽路；中间双黄线、两侧白色虚线分车道、靠路口一端画斑马线
             if (z.avenue != null)
             {
@@ -270,6 +304,14 @@ namespace Monster
             }
             // 港口：水面单独一块网格（CityStreets.BuildHarbor，动态河面着色器），这里只画码头地坪
             if (z.harbor && z.LandRows > 0) R(0, z.LandRows * px - 10, cols * px, 10, H_("#a89f92"));
+            // 12-12 VR 港湾：最外那一行（不是路，原来画成草坡）整行是码头水泥地坪 —— 岸桥、沿岸集装箱、系缆桩都在这上面；每 1/3 格一道伸缩缝
+            if (z.harbor && z.LandRows > 0 && Monster.VrLevels.On)
+            {
+                int y0 = (z.LandRows - 1) * px; var qc = H_("#a59f95"); var qj = H_("#8c867d");
+                R(0, y0, cols * px, px, qc);
+                for (int x = 0; x < cols * px; x += px / 3) R(x, y0, 1, px, qj);
+                R(0, y0 + px / 2, cols * px, 1, qj);
+            }
             var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "ground_" + z.id, anisoLevel = 8, wrapMode = TextureWrapMode.Clamp };
             tex.SetPixels(p); tex.Apply(true);
             return tex;

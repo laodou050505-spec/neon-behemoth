@@ -44,7 +44,7 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, market = market, board = board, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, market = market, board = board, boardView = boardView, signBlock = signBlock, yards = yards, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
         // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
         public bool[,] lots;
         public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
@@ -69,7 +69,7 @@ namespace Monster
             if (x >= BX) return Seam(sA1, y) && HasBlock(BX - 1, y);
             if (y < 0) return Seam(sB0, x) && HasBlock(x, 0);
             if (y >= BY) return Seam(sB1, x) && HasBlock(x, BY - 1);
-            return HasBlock(x, y) || Ruin(x, y) || Avenue(x, y) > 0 || Board(x, y);
+            return HasBlock(x, y) || Ruin(x, y) || Avenue(x, y) > 0 || Board(x, y) || Yard(x, y);
         }
         // 12-10 VR：玩家脚下那个街区是塌掉的楼（VrRuin）—— 不盖楼，但它四周那圈路照常是路（路连通、车照常绕着开），不再是一块专门留出来的空地
         public bool[,] ruins;
@@ -81,6 +81,13 @@ namespace Monster
         // 12-12 VR：状态立牌（通缉 / 体力 / 核打击）立在第二圈的一块拆迁空地上（见 VrLevels.BoardBlock）—— 不盖楼，四周的路照常是路，地面画成水泥地坪
         public Vector2Int board = new(-1, -1);
         public bool Board(int bx, int by) => board.x == bx && board.y == by;
+        public float boardView = 0.8f;   // 12-13 立牌按“距离 / boardView”放大（VrLevels.BoardBlock 定）
+        // 12-12 VR：关名灯箱的“招牌楼”街区（见 VrLevels.SignBlock）—— 整块盖一栋宽写字楼（铺满地块），楼顶封在眼睛下方，正面挂得下整块灯箱
+        public Vector2Int signBlock = new(-1, -1);
+        public bool SignBlock(int bx, int by) => signBlock.x == bx && signBlock.y == by;
+        // 12-12 VR 2-1 霓虹码头：集装箱堆场街区 —— 不盖楼，地面画成码头水泥场地，上面堆集装箱（CityStreets.BuildYards），能抓起来扔（VrDocks）
+        public bool[,] yards;
+        public bool Yard(int bx, int by) => yards != null && bx >= 0 && by >= 0 && bx < yards.GetLength(0) && by < yards.GetLength(1) && yards[bx, by];
         public int Avenue(int bx, int by) => avenue != null && bx >= 0 && by >= 0 && bx < avenue.GetLength(0) && by < avenue.GetLength(1) ? avenue[bx, by] : 0;
         public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
         public int BY => Mathf.Max(0, (LandRows - 1 + 2) / 3);
@@ -448,7 +455,9 @@ namespace Monster
                 bool gas = false;
                 foreach (var blk in free[z])
                 {
-                    var (plan, styles) = PlanBlock(z, blk, rng, ref gas);
+                    // 12-12 VR 招牌楼：整块一栋写字楼（关名灯箱挂它正面，见 VrLevels.SignBlock）
+                    bool signB = level.vr && z.SignBlock((blk.gx - 1) / 3, (blk.gy - 1) / 3);
+                    var (plan, styles) = signB ? ("one", new[] { Style.Office }) : PlanBlock(z, blk, rng, ref gas);
                     var lots = Lots(blk, plan);
                     for (int k = 0; k < lots.Count; k++)
                     {
@@ -462,7 +471,7 @@ namespace Monster
                         // 11-09：边缘不再“渐稀”成空地（用户：边缘一排红绿灯、空着不合理，应该摆楼）——边缘照样盖楼，只是更矮（见下面 ek）
                         // 不是每块地都盖楼：一部分做成停车场 / 街心公园 / 广场 / 球场 / 工地（中心少、往外多；柜顶和码头不做）
                         float rad0 = Mathf.Max(Mathf.Abs(la / z.w - 0.5f), Mathf.Abs(lb / z.h - 0.5f)) * 2;
-                        if (!dock && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f) * (z.rock ? 0.45f : 1f) * (z.market && rad0 < 0.8f ? 0.25f : 1f))   // 12-08 现实入侵：用户要多放楼，空地少一半
+                        if (!dock && !signB && z.kind != ZoneKind.Cabinet && rng.Next() < Mathf.Lerp(0.07f, 0.2f, rad0) * (Mathf.Min(z.w, z.h) < 1.0f ? 0.3f : 1f) * (z.rock ? 0.45f : 1f) * (z.market && rad0 < 0.8f ? 0.25f : 1f))   // 12-08 现实入侵：用户要多放楼，空地少一半
                         {
                             bool big = lot.w > 0.12f && lot.d > 0.12f;
                             string[] kinds = big ? new[] { "park", "parking", "construction", "plaza", "park", "parking" } : new[] { "parking", "park", "plaza", "court", "parking" };
@@ -487,8 +496,10 @@ namespace Monster
                         // 码头那排：靠水留出 6cm 的码头作业带（岸桥、集装箱堆场在这），楼往里收
                         float lotD = lot.d, lotB = blk.b + lot.db;
                         if (dock) { float cut = Mathf.Min(0.06f, lotD * 0.45f); lotD -= cut; lotB -= cut * 0.5f; fd = Mathf.Min(fd, lotD * f); }
+                        if (signB) { h = S.hMax; f = 0.96f; fd = lotD * 0.94f; }   // 长宽都铺满地块（港湾关城区转了 90°，朝玩家的可能是进深那面），层数给足，再按 SignRoof 封顶
                         var hb = c.Make(z, blk.a + lot.da, lotB, BuildingKind.House, style, h, S.modH, lot.w * f, fd, rng);
                         hb.lotW = lot.w; hb.lotD = lotD;
+                        if (signB) hb.capH = VrLevels.SignRoof / VrLevels.K;
                     }
                 }
             }
