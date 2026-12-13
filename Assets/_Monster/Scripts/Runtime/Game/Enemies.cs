@@ -22,6 +22,7 @@ namespace Monster.Game
         public bool parked;   // 停在原地不开（教学：导弹车直接就位、很快发射）
         // 道路
         public Zone zone; public List<float> netA, netB; public int i, j, ni, nj, pi = -1, pj = -1; public float prog, segLen, a = -9, b = -9;
+        public int xi = -1, xj = -1; public float waitT;   // 12-13 开到路口前先选好的下一段（转弯走圆角）、被前车 / 路口堵着等了多久
         // 飞行
         public float orbitA, orbitR, orbitH; public int passes; public string phase; public Vector3 diveTarget;
         public int burst; public float burstCd, recoil, lockT, hatch, dropT, hitCd, blockT;
@@ -113,11 +114,19 @@ namespace Monster.Game
                     foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) }) if (SegLand(e, i, j, i + di, j + dj)) k++;
                     if (k < 4) edgeN.Add((i, j));
                 }
+            if (TrafficNear != null && e.type != "mech")
+            {
+                var clear = edgeN.FindAll(n => !TrafficNear(NodePos(e, n.Item1, n.Item2), R(e) + 0.02f * Scale));
+                if (clear.Count > 0) edgeN = clear;
+            }
             var pick = edgeN.Count > 0 ? edgeN : anyN.Count > 0 ? anyN : new List<(int, int)> { (0, 0) };
             (e.i, e.j) = rng.Pick(pick);
             e.ni = e.i; e.nj = e.j; e.prog = 1;
             e.pos = NodePos(e, e.i, e.j, 0.004f);
             e.up = Vector3.up; e.fwd = z.u;
+            // 12-13 生成时就选好第一段路、车头朝那边（不然第一帧原地一折）
+            var (fi, fj) = NextNode(e, rng, null);
+            if (fi != e.i || fj != e.j) { e.xi = fi; e.xj = fj; var d0 = NodePos(e, fi, fj) - NodePos(e, e.i, e.j); d0.y = 0; if (d0.sqrMagnitude > 1e-10f) e.fwd = d0.normalized; }
         }
 
         static (int, int) NextNode(Enemy e, Rng rng, Vector2? goal)
@@ -144,7 +153,94 @@ namespace Monster.Game
 
         /// <summary>城市比例（CityBuilder.scale）：地面单位的车速、车道偏移、碰撞半径跟着城市缩小</summary>
         public static float Scale = 1;
+        /// <summary>12-13 每种敌车的真实占地（半长, 半宽，世界单位；EnemyView 生成模型时量出来）—— 没量到时按碰撞半径估</summary>
+        public static readonly Dictionary<string, Vector2> Foot = new();
+        public static Vector2 FootOf(Enemy e) => Foot.TryGetValue(e.type, out var f) ? f : new Vector2(R(e) * 0.95f, R(e) * 0.55f);
         public static float R(Enemy e) { var T = Types[e.type]; return T.r * (T.fly ? 1 : Scale); }
+
+        static MonsterGame tickGame;
+        /// <summary>12-13 p 附近 r 以内有没有路上的民用车（GameView 设）：进场不挑正有车经过的路口</summary>
+        public static System.Func<Vector3, float, bool> TrafficNear;   // 12-13 正在推进的这局（DriveRoad 要看别的车让不让）
+        static Vector2 Dir(Enemy e, int i0, int j0, int i1, int j1) => new Vector2(e.netA[i1] - e.netA[i0], e.netB[j1] - e.netB[j0]).normalized;
+        static float CornerR(Enemy e) => 0.026f * Scale;
+        static bool Adjacent(Enemy e, int i0, int j0, int i1, int j1) => Mathf.Abs(i1 - i0) + Mathf.Abs(j1 - j0) == 1 && i1 >= 0 && j1 >= 0 && i1 < e.netA.Count && j1 < e.netB.Count && Allowed(e, j1) && SegLand(e, i0, j0, i1, j1);
+        // 路口圆角：从 d1 方向开进路口 N、拐向 d2；u 0→1（0 = 进弯点，0.5 = 弯顶，1 = 出弯点）。靠右的偏移线按圆角连起来，掉头兜一个往前鼓的 U
+        static Vector2 Corner(Vector2 N, Vector2 d1, Vector2 d2, float off, float rc, float u)
+        {
+            Vector2 o1 = new Vector2(d1.y, -d1.x) * off, o2 = new Vector2(d2.y, -d2.x) * off;
+            Vector2 A = N + o1 - d1 * rc, B = N + o2 + d2 * rc;
+            Vector2 C = Vector2.Dot(d1, d2) < -0.9f ? N + d1 * rc : N + o1 + o2;   // 垂直转弯：两条偏移线的交点
+            float w = 1 - u; return w * w * A + 2 * w * u * C + u * u * B;
+        }
+        // 12-13 用户：车不能穿过别的车 —— 敌方地面车也让车：同方向跟车留车距；开到路口前，路口里有车就等，同时到的离得近的先走（一样近编号小的先走）
+        // 12-13 敌车车身往前挪一小步后会不会真的压到民用车（按两边车身长方形算）：路口 / 弯道里用这个，不用前方扫描带
+        static bool HitsCar(Enemy e, float step, bool city)
+        {
+            var A = FootOf(e) + new Vector2(0.0015f, 0.001f) * Scale; var f = e.fwd; f.y = 0; if (f.sqrMagnitude < 1e-8f) return false; f.Normalize();
+            var p = e.pos + f * (step + 0.004f * Scale);
+            if (city) foreach (var tr in Monster.Traffic.Live)
+            {
+                if (!tr || !tr.isActiveAndEnabled || (Monster.Traffic.Halt && !tr.flowing)) continue;
+                foreach (var L in tr.lanes) foreach (var c in L.cars)
+                {
+                    if (c.hidden || !c.t) continue; float hl = c.len * tr.scale * 0.5f;
+                    var d = c.t.position - p; d.y = 0; float rr = A.x + hl; if (d.sqrMagnitude > rr * rr) continue;
+                    var B = new Vector2(hl, hl * 0.45f); if (!Overlap(p, f, A, c.t.position, c.t.forward, B)) continue;
+                    if (!Overlap(e.pos, f, A, c.t.position, c.t.forward, B) || (p - c.t.position).sqrMagnitude < (e.pos - c.t.position).sqrMagnitude) return true;   // 新压上 / 已经贴着还往里压
+                }
+            }
+            return VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && VrTraffic.Inst.CarHit(e.pos, p, f, A);
+        }
+        static bool Yield(Enemy e, float step, bool corner = false)
+        {
+            var g = tickGame; if (g == null || Types[e.type].fly) return false;
+            float re = R(e), rem = (1 - e.prog) * e.segLen - step;
+            var N = NodePos(e, e.ni, e.nj); float nodeR = 0.02f * Scale;
+            bool selfIn = (e.pos - N).sqrMagnitude < (re + nodeR) * (re + nodeR);
+            bool near = rem < re + 0.03f * Scale;
+            var right = new Vector3(e.fwd.z, 0, -e.fwd.x);
+            // 路上的民用车（城里车流 / VR 城外远景车流）：前方车身那么远以内有车就等
+            if (e.type != "mech")   // 机甲直接踩车，不让
+            {
+                float reach = re + 0.012f * Scale + step, hw = re * 0.55f;
+                // 只让还在开的车流：MR 里怪兽一来车流就全部刹停、不再走 —— 那时照原设计冲过去（轻型撞飞、重型碾扁，见 GameView.RamCars），不然敌车一直等在停着的车后面不动
+                // 12-13 路口 / 弯道里：车头斜着，扫描带会扫到停在停止线前等它的车 —— 两边互相等死；这里只看车身真会不会碰上，尽快开出路口
+                if (corner || selfIn) { if (HitsCar(e, step, e.waitT < 4f)) return true; }   // 等了 4 秒还过不去（装甲车太长，转弯车头探进对向车道顶着停车线前的车）：城里车不再等，照常开，车头碰上就撞开（EnemyView → RamCars）；远景车一直让
+                else
+                {
+                    foreach (var tr in Monster.Traffic.Live) if (tr && tr.isActiveAndEnabled && !(Monster.Traffic.Halt && !tr.flowing) && tr.CarAhead(e.pos, e.fwd, reach, hw)) return true;
+                    if (VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && VrTraffic.Inst.CarAhead(e.pos, e.fwd, reach, hw)) return true;
+                }
+            }
+            // 路面障碍（压扁的车）：警车直接把它撞开（马上顶到路边），等它让出车道
+            if (e.type != "mech" && e.type != "tank")
+                foreach (var ob in Monster.Traffic.Obstacles)
+                {
+                    if (!ob.t) continue; var d = ob.t.position - e.pos; float along = Vector3.Dot(d, e.fwd);
+                    if (along <= 0 || along > re + ob.r + 0.008f * Scale + step || Mathf.Abs(Vector3.Dot(d, right)) > re * 0.7f + ob.r * 0.5f) continue;
+                    if (!ob.pushing) { ob.push = 99; ob.pushDir = Vector3.Dot(d, right) >= 0 ? right : -right; ob.pushScale = Scale; }   // 往它本来偏的那一侧顶（离开警车的行车线）
+                    return true;
+                }
+            foreach (var o in g.enemies)
+            {
+                if (o == e || o.dead || o.zone != e.zone || o.air || !Types.TryGetValue(o.type, out var To) || To.fly) continue;
+                float ro = R(o); var d = o.pos - e.pos;
+                float along = Vector3.Dot(d, e.fwd);
+                // 同方向的前车
+                if (Vector3.Dot(o.fwd, e.fwd) > 0.3f && along > 0 && along < re + ro + 0.01f * Scale + step && Mathf.Abs(Vector3.Dot(d, right)) < (re + ro) * 0.6f) return true;
+                if (!near || selfIn || o.netA == null) continue;
+                // 路口里有车（还没开出去）
+                float dn = (o.pos - N).sqrMagnitude;
+                if (dn < (ro + nodeR) * (ro + nodeR)) return true;
+                // 同时开向这个路口：离得近的先走
+                if (o.ni == e.ni && o.nj == e.nj && o.prog < 1)
+                {
+                    float orem = (1 - o.prog) * o.segLen;
+                    if (orem < ro + 0.04f * Scale && (orem < rem + step - 1e-5f || (Mathf.Abs(orem - rem - step) <= 1e-5f && o.id < e.id))) return true;
+                }
+            }
+            return false;
+        }
 
         static void DriveRoad(Enemy e, float dt, float speed, Rng rng, Vector2? goal)
         {
@@ -152,21 +248,81 @@ namespace Monster.Game
             if (e.prog >= 1)
             {
                 e.pi = e.i; e.pj = e.j; e.i = e.ni; e.j = e.nj;
-                var (ni, nj) = NextNode(e, rng, goal);
+                var (ni, nj) = e.xi >= 0 && Adjacent(e, e.i, e.j, e.xi, e.xj) ? (e.xi, e.xj) : NextNode(e, rng, goal);
+                e.xi = e.xj = -1;
                 e.ni = ni; e.nj = nj; e.prog = 0;
                 e.segLen = Mathf.Max(0.001f, Mathf.Abs(e.netA[ni] - e.netA[e.i]) + Mathf.Abs(e.netB[nj] - e.netB[e.j]));
             }
             if (e.ni == e.i && e.nj == e.j) { e.prog = 1; return; }
-            e.prog = Mathf.Min(1, e.prog + speed * dt / e.segLen);
+            float rc = Mathf.Min(CornerR(e), e.segLen * 0.45f), rem = (1 - e.prog) * e.segLen, done = e.prog * e.segLen;
+            // 开到离路口一个弯道半径以内：先选好下一段（转弯从这里开始拐）
+            if (rem < rc + 0.002f && e.xi < 0)
+            {
+                int si = e.i, sj = e.j, spi = e.pi, spj = e.pj;
+                e.pi = e.i; e.pj = e.j; e.i = e.ni; e.j = e.nj;
+                (e.xi, e.xj) = NextNode(e, rng, goal);
+                e.i = si; e.j = sj; e.pi = spi; e.pj = spj;
+                if (e.xi == e.ni && e.xj == e.nj) e.xi = e.xj = -1;
+            }
+            var d1 = Dir(e, e.i, e.j, e.ni, e.nj);
+            bool turnIn = e.xi >= 0 && rem < rc && Vector2.Dot(d1, Dir(e, e.ni, e.nj, e.xi, e.xj)) < 0.9f;
+            bool turnOut = e.pi >= 0 && done < rc && Adjacent(e, e.pi, e.pj, e.i, e.j) && Vector2.Dot(Dir(e, e.pi, e.pj, e.i, e.j), d1) < 0.9f;
+            if (turnIn || turnOut) speed *= 0.6f;   // 弯里减速
+            float step = speed * dt;
+            if (Yield(e, step, turnIn || turnOut))
+            {
+                e.waitT += dt;
+                // 被停着不动的车堵了 8 秒（等红灯排队不算 —— 一个红灯最多 5 秒多）：掉头换条路走（车头限速转过来，见下面）
+                if (e.waitT > 8 && e.prog < 0.7f) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; }
+                return;
+            }
+            float prog0 = e.prog, a0 = e.a, b0 = e.b;
+            e.prog = Mathf.Min(1, e.prog + step / e.segLen);
+            rem = (1 - e.prog) * e.segLen; done = e.prog * e.segLen;
             e.a = Mathf.Lerp(e.netA[e.i], e.netA[e.ni], e.prog);
             e.b = Mathf.Lerp(e.netB[e.j], e.netB[e.nj], e.prog);
             // 靠右行驶（和车流同一侧），不压中线
-            var dirAB = new Vector2(e.netA[e.ni] - e.netA[e.i], e.netB[e.nj] - e.netB[e.j]).normalized;
-            var off = new Vector2(dirAB.y, -dirAB.x) * (e.type == "mech" ? 0 : 0.012f * Scale);   // 机甲走在路正中（它几乎和路一样宽，靠边走会蹭到楼）
-            var p = e.zone.Point(e.a + off.x, e.b + off.y, 0.0004f);
+            float offL = e.type == "mech" ? 0 : 0.022f * Scale;   // 12-13 原 1.2cm：相向会车两车中心只隔 2.4cm、车身压在一起；改成和民用车道（2.5cm）基本对齐。机甲走在路正中（它几乎和路一样宽，靠边走会蹭到楼）
+            var off = new Vector2(d1.y, -d1.x) * offL;
+            var ab = new Vector2(e.a, e.b) + off;
+            // 12-13 用户：车转弯不能一下子折过去 —— 路口前后各一个弯道半径走圆角
+            if (e.xi >= 0 && rem < rc) { var d2 = Dir(e, e.ni, e.nj, e.xi, e.xj); if (Vector2.Dot(d1, d2) < 0.9f) ab = Corner(new Vector2(e.netA[e.ni], e.netB[e.nj]), d1, d2, offL, rc, 0.5f - rem / (2 * rc)); }
+            else if (e.pi >= 0 && done < rc && Adjacent(e, e.pi, e.pj, e.i, e.j)) { var d0 = Dir(e, e.pi, e.pj, e.i, e.j); if (Vector2.Dot(d0, d1) < 0.9f) ab = Corner(new Vector2(e.netA[e.i], e.netB[e.j]), d0, d1, offL, rc, 0.5f + done / (2 * rc)); }
+            var p = e.zone.Point(ab.x, ab.y, 0.0004f);
             var d = p - e.pos;
-            if (d.sqrMagnitude > 1e-10f) e.fwd = d.normalized;
-            e.pos = p;
+            if (e.type == "mech") { if (d.sqrMagnitude > 1e-10f) e.fwd = d.normalized; e.pos = p; return; }
+            // 12-13 兜底：车头转向限速 200°/s、一帧最多走正常步长的 1.6 倍 —— 掉头 / 被撞偏后回到车道都是“开过去”，不会原地一折、一跳
+            float mv = step * 1.6f + 1e-5f, dm = d.magnitude;
+            if (dm > mv) { p = e.pos + d * (mv / dm); d = p - e.pos; }
+            var nf = e.fwd; if (d.sqrMagnitude > 1e-10f) nf = Vector3.RotateTowards(e.fwd, d.normalized, 200f * Mathf.Deg2Rad * dt, 0);
+            // 12-13 兜底：这一步会压进别的敌车（或压得更深）就不走 —— 进度退回、算作等待（等 8 秒照样掉头换路，顶牛不会卡死）
+            if (BumpsEnemy(e, p, nf)) { e.prog = prog0; e.a = a0; e.b = b0; e.waitT += dt; if (e.waitT > 8 && e.prog < 0.7f) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; } return; }
+            e.waitT = 0;
+            e.fwd = nf; e.pos = p;
+        }
+        // 两辆敌车的车身（按长方形：半长 0.95R、半宽 0.55R，随朝向转）重不重叠
+        // 两个车身（长方形：a 半长 / 半宽 = A，b = B，随朝向转）重不重叠（分离轴，两边各看一遍）
+        public static bool Overlap(Vector3 pa, Vector3 fa, Vector2 A, Vector3 pb, Vector3 fb, Vector2 B)
+        {
+            var d = pb - pa; d.y = 0; fa.y = 0; fb.y = 0; if (fa.sqrMagnitude < 1e-8f || fb.sqrMagnitude < 1e-8f) return d.magnitude < (A.y + B.y);
+            fa.Normalize(); fb.Normalize(); var sa = new Vector3(fa.z, 0, -fa.x); var sb = new Vector3(fb.z, 0, -fb.x);
+            float c = Mathf.Abs(Vector3.Dot(fa, fb)), sn = Mathf.Sqrt(Mathf.Max(0, 1 - c * c));
+            if (Mathf.Abs(Vector3.Dot(d, fa)) > A.x + B.x * c + B.y * sn || Mathf.Abs(Vector3.Dot(d, sa)) > A.y + B.x * sn + B.y * c) return false;
+            return Mathf.Abs(Vector3.Dot(d, fb)) <= B.x + A.x * c + A.y * sn && Mathf.Abs(Vector3.Dot(d, sb)) <= B.y + A.x * sn + A.y * c;
+        }
+        static bool BumpsEnemy(Enemy e, Vector3 p, Vector3 f)
+        {
+            var g = tickGame; if (g == null || e.type == "mech") return false;   // 机甲直接踩过去
+            var A = FootOf(e) + new Vector2(0.002f, 0.001f) * Scale;   // 留 2mm / 1mm 余量
+            foreach (var o in g.enemies)
+            {
+                if (o == e || o.dead || o.air || o.zone != e.zone || !Types.TryGetValue(o.type, out var To) || To.fly) continue;
+                var B = FootOf(o);
+                if (!Overlap(p, f, A, o.pos, o.fwd, B)) continue;
+                if (!Overlap(e.pos, e.fwd, A, o.pos, o.fwd, B)) return true;                    // 本来没碰着：不许压进去
+                if ((p - o.pos).sqrMagnitude < (e.pos - o.pos).sqrMagnitude - 1e-9f) return true;   // 本来就碰着（比如刚生成）：只许往外走
+            }
+            return false;
         }
 
         static Vector2 HeadGoal(Zone z, Vector3 head)
@@ -228,7 +384,7 @@ namespace Monster.Game
         {
             var T = Types[e.type];
             var head = game.headPos;
-            var rng = game.rng;
+            var rng = game.rng; tickGame = game;
             e.t += dt; e.cd -= dt;
             if (e.type == "mech" && e.state == EState.Held) { TickMechHeld(game, e, dt); return; }
             if (e.state != EState.Move) return;

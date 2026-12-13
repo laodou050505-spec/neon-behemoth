@@ -52,8 +52,12 @@ namespace Monster.Game
             g.TakeProp = TakeProp;   // 捏起路上的车
             g.CrushProp = CrushProps;   // 拍扁树 / 车
             // 12-11 用户：所有车都能抓 —— 停车场 / 院子里停着的车、压扁的车也是道具来源（StaticCars）
-            staticCars = new StaticCars(b) { onTake = t => flats.RemoveAll(f => f.t == t) }; propSources.Add(staticCars);
+            staticCars = new StaticCars(b) { onTake = t => { flats.RemoveAll(f => f.t == t); Traffic.Obstacles.RemoveAll(o => o.t == t); } }; propSources.Add(staticCars);
+            Traffic.Obstacles.Clear();
             // 12-11 用户：VR 里可攻击范围内外的车流要流通 —— 城里的车流和远景车流在城边路口交接
+            // 12-13 用户：车不能穿过别的车 —— 民用车看得见敌方地面车（路口里有就等），敌方地面车进场不挑正有车经过的路口
+            VrTraffic.EnemyNear = EnemyNear;
+            Enemies.TrafficNear = (p, r) => { foreach (var t in Traffic.Live) if (t && t.isActiveAndEnabled && t.CarNear(p, r)) return true; return VrTraffic.Inst && VrTraffic.Inst.CarNear(p, r); };
             if (VrLevels.On) { var vt = FindAnyObjectByType<VrTraffic>(); if (vt) foreach (var t in b.root.GetComponentsInChildren<Traffic>(true)) if (t.vmax == Traffic.Vmax && t.lanes.Count > 0) { vt.Link(t, b); break; } }
             overlay = gameObject.GetComponent<HurtOverlay>() ?? gameObject.AddComponent<HurtOverlay>(); overlay.game = g; overlay.cam = Camera.main;
             overlay.onNearDeath = () =>
@@ -1046,6 +1050,17 @@ namespace Monster.Game
             domeMesh.SetVertices(V); domeMesh.SetNormals(N); domeMesh.SetUVs(0, U); domeMesh.SetUVs(1, U2); domeMesh.SetTriangles(T, 0); domeMesh.RecalculateBounds();
             return domeMesh;
         }
+        bool EnemyNear(Vector3 p, float r)
+        {
+            if (game == null) return false;
+            foreach (var e in game.enemies)
+            {
+                if (e.dead || e.air || e.type == null || !Enemies.Types.TryGetValue(e.type, out var T) || T.fly) continue;
+                var d = e.pos - p; d.y = 0; float rr = r + Enemies.R(e);
+                if (d.sqrMagnitude < rr * rr) return true;
+            }
+            return false;
+        }
         Vector3 DomeScale(Building st) => new Vector3(st.fw * 0.78f, MonsterGame.HeightOf(st) * 1.25f + 0.012f, st.fd * 0.82f);
         StSh ShieldOf(Building st, Color col)
         {
@@ -1637,7 +1652,7 @@ namespace Monster.Game
         /// </summary>
         public interface IPropSource { bool Peek(Vector3 p, float r, out Vector3 at); Transform Take(Vector3 p, float r); }
         public readonly List<IPropSource> propSources = new();
-        StaticCars staticCars;
+        public StaticCars staticCars;   // 12-13 TrafficAudit 要读
         Vector3? PeekProp(Vector3 p, float r)
         {
             Vector3? best = null; float bd = float.MaxValue;
@@ -1777,6 +1792,7 @@ namespace Monster.Game
                     var t = CarObject("FlatCar", mesh, mat, m); t.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
                     flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y });
                     staticCars?.Add(t, true);   // 12-11：压扁的车也能抓
+                    Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = mesh.bounds.extents.z * t.lossyScale.z });   // 12-13 压扁在车道上：后面的车停下、再把它顶到路边
                     AddDust(t.position + Vector3.up * 0.003f, 0.016f);
                     n++;
                 }
@@ -1807,6 +1823,30 @@ namespace Monster.Game
             return n;
         }
         /// <summary>军车开到 p（车头朝 fwd）：heavy 碾扁，否则把车顺着路顶飞</summary>
+        /// <summary>12-13 敌车车身（长方形）碰上的民用车：重型碾扁、轻型顶飞 —— 转弯时车角先碰上，只看车头中点会晚一截、车身插进去 1cm 多</summary>
+        public void RamCarsBox(Enemy e, bool heavy)
+        {
+            var f = e.fwd; f.y = 0; if (f.sqrMagnitude < 1e-6f) return; f.Normalize();
+            var A = Enemies.FootOf(e) + new Vector2(0.001f, 0.0005f) * Enemies.Scale; var p = e.pos;
+            foreach (var tr in Traffics)
+            {
+                if (!tr) continue; float sc = tr.scale;
+                bool Hit(Traffic.Car c) { float hl = c.len * sc * 0.5f; var d = c.t.position - p; d.y = 0; return d.sqrMagnitude < (A.x + hl) * (A.x + hl) && Enemies.Overlap(p, f, A, c.t.position, c.t.forward, new Vector2(hl, hl * 0.45f)); }
+                if (!tr.TryTakeWhere(Hit, out var mesh, out var mat, out var m)) continue;
+                var t = CarObject(heavy ? "FlatCar" : "RammedCar", mesh, mat, m);
+                if (heavy)
+                {
+                    t.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
+                    flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y });
+                    staticCars?.Add(t, true);
+                    Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = mesh.bounds.extents.z * t.lossyScale.z });
+                    AddDust(t.position + Vector3.up * 0.003f, 0.016f);
+                }
+                else AddWreck(t, f * 0.16f + Vector3.up * 0.2f, 0.5f);
+                if (Time.time > flatSfx) { flatSfx = Time.time + 0.3f; pow?.Show("crash", p + Vector3.up * 0.04f); MonsterAudio.Play("sfx_clang", p, 0.5f, heavy ? 0.9f : 1.3f); }
+                return;
+            }
+        }
         public void RamCars(Vector3 p, float r, Vector3 fwd, bool heavy)
         {
             if (heavy) { FlattenCars(p, r, 2); return; }
@@ -1819,8 +1859,51 @@ namespace Monster.Game
                     return;
                 }
         }
+        // 12-13 堵着的车等了 1.5 秒：把压扁的车慢慢顶到路边（1.2 秒：先往前拱一点、再横着蹭到路沿外、顺带转个角度），顶出去后不再挡路
+        readonly Dictionary<Traffic.Obstacle, (Vector3 a, Vector3 b, Quaternion ra, Quaternion rb, float t)> shoves = new();
+        void UpdateObstacles(float dt)
+        {
+            Traffic.Movers.Clear();
+            if (game != null)
+                foreach (var e in game.enemies)
+                    if (!e.dead && !e.air && e.type != null && Enemies.Types.TryGetValue(e.type, out var T) && T.ground) Traffic.Movers.Add((e.pos, e.fwd, Enemies.FootOf(e)));
+            var L = Traffic.Obstacles;
+            for (int i = L.Count - 1; i >= 0; i--)
+            {
+                var o = L[i]; if (!o.t) { L.RemoveAt(i); shoves.Remove(o); continue; }
+                if (!o.pushing && o.push > 1.5f)
+                {
+                    var a = o.t.position; var b2 = a; bool found = false;
+                    // 12-13 找一个不压任何车道的落点：右手边优先，再斜前 / 斜后 / 左边，由近到远（原来一律往右推 3.6cm，在路口里正好推进横向车道、还从路障名单里删了，车从它身上开过去）
+                    float hw = o.r * 0.8f;   // 推完会转 18～35°：斜着的车身横向占得比半宽多
+                    for (int ri = 0; ri < 6 && !found; ri++)
+                    {
+                        float dist = (0.036f + ri * 0.02f) * o.pushScale;   // 最远约 13.6cm（城里单位）：路口正中也够得到街角
+                        for (int ai = 0; ai < 8 && !found; ai++)
+                        {
+                            float ang = (ai % 2 == 0 ? 1 : -1) * ((ai + 1) / 2) * 30f;   // 0, ±30, ±60, ±90 …（相对右手边）
+                            var dir = Quaternion.AngleAxis(ang, Vector3.up) * o.pushDir;
+                            var c2 = a + dir * dist;
+                            if (!Traffic.OnAnyLane(c2, hw) && !Traffic.CarInPath(a, c2, hw * 0.8f)) { b2 = c2; found = true; }   // 落点不压车道、推过去的路上也没有车（原来横着推过对面车道，蹭进停在红灯前的车）
+                        }
+                    }
+                    if (!found) { o.push = 0; continue; }   // 四周都是车道：继续当路障（车照样停下等），过会儿再试
+                    o.pushing = true;
+                    shoves[o] = (a, b2, o.t.rotation, Quaternion.AngleAxis(Random.Range(18f, 35f), Vector3.up) * o.t.rotation, 0);
+                    MonsterAudio.Play("sfx_clang", a, 0.25f, 0.8f);
+                }
+                if (shoves.TryGetValue(o, out var sh))
+                {
+                    sh.t += dt / 1.2f; float k = Mathf.Clamp01(sh.t); k = k * k * (3 - 2 * k);
+                    o.t.SetPositionAndRotation(Vector3.Lerp(sh.a, sh.b, k), Quaternion.Slerp(sh.ra, sh.rb, k));
+                    if (sh.t >= 1) { shoves.Remove(o); L.RemoveAt(i); AddDust(o.t.position, 0.008f); continue; }
+                    shoves[o] = sh;
+                }
+            }
+        }
         void UpdateFlats(float dt)
         {
+            UpdateObstacles(dt);
             for (int i = flats.Count - 1; i >= 0; i--)
             {
                 var f = flats[i]; if (!f.t) { flats.RemoveAt(i); continue; }

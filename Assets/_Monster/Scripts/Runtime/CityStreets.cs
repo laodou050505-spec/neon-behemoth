@@ -1217,7 +1217,7 @@ namespace Monster
         Traffic.Lane MakeLane(Zone z, bool alongA, float c, int dir, float len, List<float> crosses, float r0 = 0, float r1 = -1)
         {
             if (r1 < 0) r1 = len;
-            var L = new Traffic.Lane { alongU = alongA };
+            var L = new Traffic.Lane { alongU = alongA }; var keyAt = new Dictionary<float, int>();
             var axis = alongA ? z.u : z.v;
             var start = alongA ? z.Point(dir > 0 ? 0 : len, c) : z.Point(c, dir > 0 ? 0 : len);
             L.p0 = start + Vector3.up * 0.0003f; L.dir = axis * dir;
@@ -1228,9 +1228,10 @@ namespace Monster
                 float sc = dir > 0 ? x : len - x;
                 if (sc < L.s0 - 0.05f || sc > L.s1 + 0.05f) continue;
                 L.stopList.Add((sc - 0.05f - 0.005f, Traffic.GroupOf(z, alongA ? x : c, alongA ? c : x)));   // 停止线 + 这个路口的相位组
+                keyAt[sc - 0.05f - 0.005f] = Mathf.FloorToInt((alongA ? x : c) / CityConst.Cell) * 4096 + Mathf.FloorToInt((alongA ? c : x) / CityConst.Cell) + z.id.GetHashCode() * 31;   // 路口编号：两个方向都按路中线所在格子算
             }
             L.stopList.Sort((p, q) => p.s.CompareTo(q.s));
-            foreach (var st in L.stopList) L.stops.Add(st.s);
+            foreach (var st in L.stopList) { L.stops.Add(st.s); L.stopKeys.Add(keyAt[st.s]); }
             return L;
         }
     }

@@ -26,6 +26,8 @@ namespace Monster.Game
                 if (r.name == "ParkedCar" || r.name == "YardCar") Add(r.transform, false);
         }
         public int Count => cars.Count;
+        /// <summary>自检（TrafficAudit）：每辆停着的车的变换和长度</summary>
+        public IEnumerable<(Transform t, float len)> DebugCars() { foreach (var c in cars) if (c.t) yield return (c.t, c.len); }
 
         public void Add(Transform t, bool flat)
         {

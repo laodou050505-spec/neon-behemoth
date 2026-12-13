@@ -137,6 +137,17 @@ namespace Monster.Game
                 }
             }
             v.root.localScale = Vector3.one * k;
+            if (!Enemies.Foot.ContainsKey(e.type))   // 12-13 真实占地（半长 / 半宽，世界单位）：敌车互不穿透、车身巡检都按它（原来按碰撞半径估，和按民用车长度定的模型对不上）
+            {
+                var inv = v.root.worldToLocalMatrix; Vector3 mn = Vector3.one * 1e9f, mx = -mn;
+                foreach (var mf in v.root.GetComponentsInChildren<MeshFilter>())
+                {
+                    if (!mf.sharedMesh || (v.beaconR && mf.gameObject == v.beaconR.gameObject)) continue;
+                    var mb = mf.sharedMesh.bounds; var m = inv * mf.transform.localToWorldMatrix;
+                    for (int ci = 0; ci < 8; ci++) { var q = m.MultiplyPoint3x4(mb.center + Vector3.Scale(mb.extents, new Vector3((ci & 1) * 2 - 1, (ci & 2) - 1, (ci & 4) / 2 - 1))); mn = Vector3.Min(mn, q); mx = Vector3.Max(mx, q); }
+                }
+                if (mx.x > mn.x) { float sx = (mx.x - mn.x) * k, sz = (mx.z - mn.z) * k; Enemies.Foot[e.type] = new Vector2(Mathf.Max(sx, sz) * 0.5f, Mathf.Min(sx, sz) * 0.5f); }
+            }
             v.lastPos = e.pos;
             // 持续声：直升机旋翼、警车警笛（3D，听得出方向；音量小，不吵）
             string loop = e.type == "heli" ? "loop_rotor" : e.type == "police" ? "loop_siren" : null;
@@ -203,8 +214,10 @@ namespace Monster.Game
                 // 地面军车开到停着的车跟前：重型的碾扁，轻型的顶飞（见 GameView.RamCars）
                 if (fx && e.state == EState.Move && Enemies.Types.TryGetValue(e.type, out var et) && et.ground && !et.fixedPos && !(e.type == "mech" && (e.dropT > 0 || e.air || e.hop > 0)))
                 {
-                    float er = Enemies.R(e); var ef = e.fwd.sqrMagnitude > 1e-6f ? e.fwd : Vector3.forward;
-                    view.RamCars(e.pos + ef * (er * 0.45f), er * 0.6f, ef, e.type is "tank" or "apc" or "rocket" or "mech");
+                    var ft = Enemies.FootOf(e); var ef = e.fwd.sqrMagnitude > 1e-6f ? e.fwd : Vector3.forward;
+                    // 12-13 以真实车头为准（原来是车头往回一截、半径偏小：车身插进去一厘米多才撞）；TryTake 按“车中心离触发点 − 0.35 车长”算，车头刚碰到车尾就触发
+                    view.RamCars(e.pos + ef * ft.x, ft.y + 0.004f, ef, e.type is "tank" or "apc" or "rocket" or "mech");
+                    view.RamCarsBox(e, e.type is "tank" or "apc" or "rocket" or "mech");   // 12-13 车角先碰上的（转弯）也撞开
                 }
                 if (v.mech != null) { v.mech.Pose(e, game, view, fx ? dt : 0, t, fx); v.lastPos = e.pos; continue; }
                 Pose(v, e, dt, t);
