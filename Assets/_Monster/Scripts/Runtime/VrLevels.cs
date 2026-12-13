@@ -166,10 +166,10 @@ namespace Monster
         // 现在立在第二圈的一块空地上：离玩家 1.2～1.4m（伸手够不到，拍楼抓车不会穿过它），两边隔着马路（牌子不插进别的楼），
         // 牌面中心在视线下约 12°（抬眼就扫到），按距离放大到和 MR 里看起来一样大。
         // 自动挑地块：前方第二圈里，牌子左右张角不和塔（远近都算）/ 更远处的电站在水平方向上重叠（留 0.5° 余量）、不占塔 / 电站 / 大街 / 广场，挑最靠正前方的（平手取右边）
-        public const float BoardPitch = 12f;
-        // 12-13 用户：VR 进城后状态牌再大一点 —— 状态牌按“距离 / 0.6m”放大（原来 0.8m，和 MR 看起来一样大），看起来约大 1.35 倍。
+        public const float BoardPitch = 8f;   // 12-13 用户：腿加长、牌子抬高（12° → 8°），牌子底边高过旁边多数楼顶
+        // 12-13 用户：VR 进城后状态牌再大一点 → 先改成“距离 / 0.6m”（约 1.35 倍），用户嫌比楼还大 → 定为“距离 / 0.72m”（约 1.1 倍），靠加长柱子抬高来显眼。
         // 教学牌（1-1，教学时状态牌隐藏）本来就宽 0.6m、两边紧挨护盾，保持“距离 / 0.8m”
-        public const float BoardView = 0.6f, TutView = 0.8f;
+        public const float BoardView = 0.72f, TutView = 0.8f;   // 12-13 用户：0.6 太大（比楼还大）→ 0.72：只要数值看得清、不显小
         public static bool TutDef(Def d) => Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
         /// <summary>牌子从眼睛看的半张角（度）：水平 / 竖直；牌子按距离放大，张角是固定的</summary>
         public static float BoardHalf(bool tut, float view) => Mathf.Atan((tut ? 0.30f : 0.19f) / view) * Mathf.Rad2Deg;

@@ -204,6 +204,7 @@ namespace Monster.Game
                 var tx = NeonKit.Text(root, new Vector3(0, 0, (k == 0 ? -1 : 1) * (s.d * 0.5f + 0.0009f)), ch * 1250, s.txtOn, 3006);
                 if (k == 1) tx.transform.localRotation = Quaternion.Euler(0, 180, 0);
                 tx.text = word; tx.lineSpacing = -18; tx.fontStyle = FontStyles.Bold;
+                NeonKit.Fit(tx, w * 0.86f - 0.006f, h * 0.84f - 0.005f);   // 12-13：字收在板面以内（四周留边，霓虹款还要躲开灯管）
                 ts.Add(tx);
             }
             s.txt = ts.ToArray();

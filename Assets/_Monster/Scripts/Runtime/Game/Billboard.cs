@@ -33,7 +33,7 @@ namespace Monster.Game
         /// 牌面在本地 xy 平面、朝 −Z（朝玩家），宽 w 高 h，底边在 y0；立柱从 y0 往下伸 postLen（到桌面）。
         /// 返回牌面海报的材质（没有海报贴图时是深色铁皮底）。
         /// </summary>
-        public static Material Build(Transform p, float w, float h, float y0, float postLen, float postFrac = 0.3f)
+        public static Material Build(Transform p, float w, float h, float y0, float postLen, float postFrac = 0.3f, bool thick = false)
         {
             var steel = CityMaterials.Solid("#6a6f88"); var dark = CityMaterials.Solid("#2a2838"); var rivet = CityMaterials.Solid("#b4b9d0");
             var grate = CityMaterials.Solid("#3c3f52"); var lampM = CityMaterials.Solid("#23212e");
@@ -74,8 +74,29 @@ namespace Monster.Game
             int np = Mathf.Max(3, Mathf.RoundToInt(w / 0.07f));
             for (int i = 0; i <= np; i++) { float x = -w / 2 - 0.013f + (w + 0.026f) * i / np; Strut(p, steel, new Vector3(x, wy, -0.028f), new Vector3(x, wy + 0.016f, -0.028f), 0.0018f, "RailPost"); }
             foreach (int sx in new[] { -1, 1 }) Strut(p, steel, new Vector3(sx * w * 0.4f, wy - 0.02f, 0.012f), new Vector3(sx * w * 0.4f, wy, -0.026f), 0.003f, "Bracket");
-            // 两根格构立柱（每根两条钢管 + 之字形斜撑），从背盒底到桌面；两柱之间一道横梁
             float top = y0 - 0.006f, bot = y0 - postLen;
+            if (thick)
+            {
+                // 12-13 用户：VR 状态牌要像真的广告牌 —— 照封面那块：两根粗圆钢柱立在背盒后面一直通到牌顶，中间一道横撑 + 一道斜撑，柱脚压钢板，柱到背盒有托架
+                const float D = 0.02f, Z = 0.0175f + D * 0.5f + 0.002f;   // 柱径 2cm（×放大倍数约 3.3cm）、贴着背盒背面
+                float ptop = y0 + h * 0.9f;
+                foreach (int sx in new[] { -1, 1 })
+                {
+                    float xc = sx * w * postFrac;
+                    Part(p, CityMeshes.Cylinder(14), steel, new Vector3(xc, bot, Z), new Vector3(D, ptop - bot, D), "Post");
+                    Box(p, dark, new Vector3(xc, bot + 0.002f, Z), new Vector3(D * 2.6f, 0.004f, D * 2.6f), "Foot");
+                    foreach (float yy in new[] { y0 + h * 0.15f, y0 + h * 0.75f })
+                        Box(p, steel, new Vector3(xc, yy, (0.0175f + Z) * 0.5f), new Vector3(D * 1.1f, 0.008f, Z - 0.0175f + 0.004f), "PostBracket");
+                }
+                float ym = Mathf.Lerp(bot, top, 0.45f), xa = w * postFrac;
+                if (top - bot > 0.06f)
+                {
+                    Box(p, steel, new Vector3(0, ym, Z), new Vector3(xa * 2, 0.009f, 0.009f), "Beam");
+                    Strut(p, steel, new Vector3(-xa, bot + 0.02f, Z), new Vector3(xa, ym, Z), 0.007f, "Brace");
+                }
+                return face;
+            }
+            // 两根格构立柱（每根两条钢管 + 之字形斜撑），从背盒底到桌面；两柱之间一道横梁
             foreach (int sx in new[] { -1, 1 })
             {
                 float xc = sx * w * postFrac; const float G = 0.011f;   // postFrac：立柱离中线占牌宽的比例（VR 空地小，收窄让柱脚落在地坪里）

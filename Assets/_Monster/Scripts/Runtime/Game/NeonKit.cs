@@ -53,6 +53,14 @@ namespace Monster.Game
             t.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return t;
         }
+        /// <summary>12-13 用户：招牌上的字不许伸出牌子 —— 排好字后实际量一下（含描边 / 发光外扩不算），比 maxW × maxH（本地米，已扣边距）大就按比例缩字号</summary>
+        public static void Fit(TextMeshPro t, float maxW, float maxH)
+        {
+            if (!t || maxW <= 0 || maxH <= 0) return;
+            var pv = t.GetPreferredValues(t.text, 9999, 9999) * t.transform.localScale.x;   // 文字框单位 × 0.01 缩放 = 米
+            float k = Mathf.Min(1, maxW / Mathf.Max(1e-5f, pv.x), maxH / Mathf.Max(1e-5f, pv.y));
+            if (k < 1) t.fontSize *= k * 0.98f;
+        }
         // ───────── 霓虹涂鸦面板（11-11 用户：整体要霓虹动漫 + 美式卡通涂鸦）─────────
         // 墨黑描边 + 深紫黑底板 + 两圈霓虹灯管边框（外粉内青，真的发光管）+ 一角喷漆底纹 + 两三张涂鸦贴纸 + 一条胶带。
         // 面板中心在 (0, y0 + h/2)，xy 平面、面朝 −Z（和 RoundRect 一样）。q = 底板的渲染顺序（字要比它大）

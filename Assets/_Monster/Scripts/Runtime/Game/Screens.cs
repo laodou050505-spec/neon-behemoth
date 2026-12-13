@@ -108,7 +108,7 @@ namespace Monster.Game
             if (flat.sqrMagnitude > 1e-4f) wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
             float sc = Mathf.Clamp(flat.magnitude / 0.8f, 1f, 1.5f);
             const float W = 0.38f, H = 0.16f, Y0 = 0.02f, Pad = 0.022f;
-            // 12-12 用户：VR 里也要看得到状态 —— 立在第二圈那块空地正中（VrLevels.BoardSpot），牌面中心在视线下 12°，按距离放大（不设上限；12-13 起按“距离 / boardView”，比 MR 看起来大约 1.35 倍，两边挨着塔时略小）
+            // 12-12 用户：VR 里也要看得到状态 —— 立在第二圈那块空地正中（VrLevels.BoardSpot），牌面中心在视线下 12°，按距离放大（不设上限；12-13 起按“距离 / boardView”：比 MR 看起来大约 1.1 倍（数值看得清、不显小，又不比楼大），两边挨着塔时略小）
             if (VrLevels.On && VrLevels.BoardSpot(z, cam.transform.position, out var vg, out var vs, out var vch))
             {
                 sc = vs; lift = Mathf.Max(0.05f, vch - (Y0 + H * 0.5f) * sc);
@@ -122,7 +122,7 @@ namespace Monster.Game
             // 牌面 38×16cm：左边通缉令照片（胶带贴着），右边“通缉”+ 五盏星灯 + 体力条（11-11 用户：看不到血量在哪）。
             // 边距：内容离边框 2cm 以上；星灯常亮不闪，只在升星那 1.2 秒红蓝交替（好看但不抢眼）
             // VR：立柱收进空地里（柱中心离中线 ≤ 11cm，加上脚座也不出地坪）
-            Billboard.Build(wanted, W, H, Y0, lift / sc + Y0, VrLevels.On ? Mathf.Min(0.3f, 0.11f / (W * sc)) : 0.3f);
+            Billboard.Build(wanted, W, H, Y0, lift / sc + Y0, VrLevels.On ? Mathf.Min(0.3f, 0.11f / (W * sc)) : 0.3f, VrLevels.On);
             float posterR = -W / 2 + Pad;
             var mug = NeonKit.Tex("mugshot");
             if (mug)
