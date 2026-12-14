@@ -112,6 +112,27 @@ namespace Monster
             return m;
         }
 
+        // 三角棱柱（山墙、坡屋顶的端头）：截面在 x-y 平面，底宽 1（x -0.5～0.5）、高 1（尖顶在 (0,1)），z 方向厚 1（-0.5～0.5）
+        public static Mesh Wedge()
+        {
+            if (cache.TryGetValue("wedge", out var m) && m) return m;
+            Vector3 L0 = new(-0.5f, 0, -0.5f), R0 = new(0.5f, 0, -0.5f), T0 = new(0, 1, -0.5f);
+            Vector3 L1 = new(-0.5f, 0, 0.5f), R1 = new(0.5f, 0, 0.5f), T1 = new(0, 1, 0.5f);
+            var verts = new List<Vector3>(); var tris = new List<int>(); var uvs = new List<Vector2>();
+            void Tri(Vector3 a, Vector3 b, Vector3 c) { int k = verts.Count; verts.Add(a); verts.Add(b); verts.Add(c); uvs.Add(Vector2.zero); uvs.Add(new Vector2(0.5f, 1)); uvs.Add(Vector2.right); tris.AddRange(new[] { k, k + 1, k + 2 }); }
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d) { int k = verts.Count; verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d); uvs.Add(Vector2.zero); uvs.Add(Vector2.up); uvs.Add(Vector2.one); uvs.Add(Vector2.right); tris.AddRange(new[] { k, k + 1, k + 2, k, k + 2, k + 3 }); }
+            Tri(L0, T0, R0);              // 前（-z）
+            Tri(R1, T1, L1);              // 后（+z）
+            Quad(L1, T1, T0, L0);         // 左坡
+            Quad(R0, T0, T1, R1);         // 右坡
+            Quad(L0, R0, R1, L1);         // 底
+            m = new Mesh { name = "wedge" };
+            m.SetVertices(verts); m.SetUVs(0, uvs); m.SetTriangles(tris, 0); m.RecalculateNormals();
+            BakeSmoothNormals(m); m.RecalculateBounds();
+            cache["wedge"] = m;
+            return m;
+        }
+
         // 把同一位置的顶点法线平均，写进 UV3：描边沿它外扩，方块的角不会裂开
         // 低多边形球（底在 y=0，高 1，半径 0.5）：树冠、椰子
         public static Mesh Sphere(int seg = 6, int rings = 4)

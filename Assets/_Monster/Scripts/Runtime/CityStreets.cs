@@ -105,6 +105,7 @@ namespace Monster
             yield return null;
             CollectSolids();
             ComputeYards();
+            PlanLaneEnds();   // 12-13 断头口遮挡物（占地进 solids，路边道具避开）
             yield return null;
             sigU = CityMaterials.Glow("#39ff7a", 1.6f); sigU = new Material(sigU) { name = "signal_u" };
             sigV = new Material(CityMaterials.Glow("#ff3030", 1.6f)) { name = "signal_v" };
@@ -125,6 +126,7 @@ namespace Monster
                 YardProps(z, props); yield return null;
                 if (z.harbor) { BuildHarbor(z); yield return null; }
                 if (z.yards != null) { BuildContainerYards(z); yield return null; }
+                ClearCapProps(z, props);   // 12-13 断头遮挡物里不留路灯 / 树
                 StackThin(z, props);   // 贴地薄片拉开层间距（防深度闪烁）
                 yield return null;
                 // 12-11 用户：所有车都要能抓 —— 停车场 / 院子里停着的车不跟路灯、长椅一起合成一块死网格（合了就摘不下来），
@@ -898,8 +900,12 @@ namespace Monster
             var boats = new GameObject("Boats").transform; boats.SetParent(t, false);
             var tr = boats.gameObject.AddComponent<Traffic>();
             tr.vmax = 0.018f;
-            // VR 港湾：船道离岸 0.2 / 0.42 设计米（真实约离玩家 1.4 / 1.9 米），只跑城区前后各 8 设计米（再远进雾里，不用那么多船）
-            float ba0 = sea ? -8 : a0, ba1 = sea ? z.w + 8 : a1;
+            tr.flowing = sea;   // 12-13 VR：城里车流开打后一直流通（VrTraffic），船也一直开（以前开局 8 秒随全城刹停，整片海上的船定住不动）
+            // VR 港湾：船道离岸 0.2 / 0.42 设计米（真实约离玩家 1.4 / 1.9 米）。12-13 用户：船不许在路尽头缩小消失 ——
+            // 船道两头各收进一座带顶建筑（城区外 GateE 处开口，见 CityLaneEnds.BuildBoatGates），终点在开口里 GateIn（再加车道的 0.05 起止余量）
+            const float GateE = 4f;
+            float ba0 = sea ? -GateE - GateIn - 0.05f : a0, ba1 = sea ? z.w + GateE + GateIn + 0.05f : a1;
+            if (sea) BuildBoatGates(z, t, wb, -GateE, z.w + GateE);
             foreach (var (b, dir) in sea ? new[] { (wb + 0.2f, 1), (wb + 0.42f, -1) } : new[] { (wb + wid * 0.32f, 1), (wb + wid * 0.6f, -1) })
             {
                 var L = new Traffic.Lane { alongU = true, p0 = z.Point(dir > 0 ? ba0 : ba1, b, 0.0006f), dir = z.u * dir, s0 = 0.05f, s1 = (ba1 - ba0) - 0.05f };
@@ -1182,11 +1188,11 @@ namespace Monster
             foreach (var b in crossB)
                 foreach (var (r0, r1) in Runs(true, b, z.w))
                     foreach (var dir in new[] { 1, -1 })
-                        tr.lanes.Add(MakeLane(z, true, b + (dir > 0 ? -LO : LO), dir, z.w, crossA, r0, r1));
+                    { var L = MakeLane(z, true, b + (dir > 0 ? -LO : LO), dir, z.w, crossA, r0, r1); CapLane(z, L, true, b, dir, z.w); tr.lanes.Add(L); }
             foreach (var a in crossA)
                 foreach (var (r0, r1) in Runs(false, a, bMax))
                     foreach (var dir in new[] { 1, -1 })
-                        tr.lanes.Add(MakeLane(z, false, a + (dir > 0 ? LO : -LO), dir, bMax, crossB, r0, Mathf.Min(r1, bMax)));
+                    { var L = MakeLane(z, false, a + (dir > 0 ? LO : -LO), dir, bMax, crossB, r0, Mathf.Min(r1, bMax)); CapLane(z, L, false, a, dir, bMax); tr.lanes.Add(L); }   // 12-13 断头落在遮挡物里
             foreach (var L in tr.lanes)
             {
                 // 每条车道疏密不一样：有的车多、有的冷清、少数几乎空着

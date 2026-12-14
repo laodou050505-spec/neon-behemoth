@@ -1771,7 +1771,7 @@ namespace Monster.Game
         //     触发：倒下的楼砸到的那一条、原地塌碎的楼的瓦砾堆范围、扔出去的楼 / 机甲落地的地方、双手砸地的震波、手拍、以及重型军车（坦克、装甲车、导弹车、机甲）碾过；
         //   · 撞开 RamCars：轻型军车（警车、维修车、巡逻艇）撞上停着的车，把它顺着路往前顶飞，翻滚半秒碎掉。
         // 两种都是把车从车流里摘出来（Traffic.TryTake），所以不会再和别的东西穿插。
-        class FlatCar { public Transform t; public Vector3 s0, p0; public float age, minY; }
+        class FlatCar { public Transform t; public Vector3 s0, p0; public float age, minY; public bool tight; }   // tight：前后紧贴着别的车，原样压扁（不摊开）
         readonly List<FlatCar> flats = new(); float flatSfx; Traffic[] traffics;
         Traffic[] Traffics => traffics ??= builder.root.GetComponentsInChildren<Traffic>(true);
         Transform CarObject(string name, Mesh mesh, Material mat, Matrix4x4 m)
@@ -1782,6 +1782,35 @@ namespace Monster.Game
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return go.transform;
         }
+        // 12-13 压扁一辆从车流里摘下来的车：随机歪一点、摊开一点（长 +8%、宽 +16%）—— 但摊开 / 歪斜后的车身要是盖到旁边紧跟着的车（巡检里 7mm），
+        // 就原样压扁：不歪、不摊开，占地还是原来那块（原来那块在车流里本来就不和别的车重叠）
+        bool SpreadHitsTraffic(Transform t, Mesh mesh)   // 摊开后（长 +8%、宽 +16%，按现在的朝向）的车身会不会盖到车流里的车
+        {
+            var e = mesh.bounds.extents; var ls = t.lossyScale;
+            var half = new Vector2(e.z * ls.z * 1.08f, e.x * ls.x * 1.16f) + Vector2.one * 0.0005f;
+            foreach (var tr in Traffics)
+            {
+                if (!tr) continue; float sc = tr.scale;
+                foreach (var L in tr.lanes) foreach (var c in L.cars)
+                {
+                    if (c.hidden || !c.t || c.t.localScale.x < 0.5f) continue;
+                    float hl = c.len * sc * 0.5f;
+                    if (Enemies.Overlap(t.position, t.forward, half, c.t.position, c.t.forward, new Vector2(hl, hl * 0.45f))) return true;
+                }
+            }
+            return false;
+        }
+        void FlattenTaken(Transform t, Mesh mesh, Quaternion baseRot)
+        {
+            var e = mesh.bounds.extents; var ls = t.lossyScale;
+            t.rotation = baseRot * Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
+            bool tight = SpreadHitsTraffic(t, mesh);
+            if (tight) t.rotation = baseRot;
+            flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y, tight = tight });
+            staticCars?.Add(t, true);   // 12-11：压扁的车也能抓
+            Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = e.z * ls.z * (tight ? 1 : 1.08f) });   // 12-13 压扁在车道上：后面的车停下、再把它顶到路边
+            AddDust(t.position + Vector3.up * 0.003f, 0.016f);
+        }
         /// <summary>把 p 周围 r 内的车压扁（最多 max 辆）。loud = 弹拟声字、出声音（成片压扁时只响一次）</summary>
         public int FlattenCars(Vector3 p, float r, int max = 4, bool loud = true)
         {
@@ -1789,11 +1818,7 @@ namespace Monster.Game
             foreach (var tr in Traffics)
                 while (n < max && tr && tr.TryTake(p, r, out var mesh, out var mat, out var m))
                 {
-                    var t = CarObject("FlatCar", mesh, mat, m); t.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
-                    flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y });
-                    staticCars?.Add(t, true);   // 12-11：压扁的车也能抓
-                    Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = mesh.bounds.extents.z * t.lossyScale.z });   // 12-13 压扁在车道上：后面的车停下、再把它顶到路边
-                    AddDust(t.position + Vector3.up * 0.003f, 0.016f);
+                    var t = CarObject("FlatCar", mesh, mat, m); FlattenTaken(t, mesh, t.rotation);
                     n++;
                 }
             // 12-11：停着的车（停车场 / 院子）也会被压扁：原地压扁、留着，压扁后照样能抓（StaticCars）
@@ -1801,7 +1826,7 @@ namespace Monster.Game
             {
                 st.SetParent(fxRoot, true); st.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
                 var smf = st.GetComponent<MeshFilter>();
-                flats.Add(new FlatCar { t = st, s0 = st.localScale, p0 = st.position, minY = smf && smf.sharedMesh ? smf.sharedMesh.bounds.min.y : 0 });
+                flats.Add(new FlatCar { t = st, s0 = st.localScale, p0 = st.position, minY = smf && smf.sharedMesh ? smf.sharedMesh.bounds.min.y : 0, tight = smf && smf.sharedMesh && SpreadHitsTraffic(st, smf.sharedMesh) });
                 staticCars.Add(st, true);
                 AddDust(st.position + Vector3.up * 0.003f, 0.016f);
                 n++;
@@ -1836,11 +1861,7 @@ namespace Monster.Game
                 var t = CarObject(heavy ? "FlatCar" : "RammedCar", mesh, mat, m);
                 if (heavy)
                 {
-                    t.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
-                    flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y });
-                    staticCars?.Add(t, true);
-                    Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = mesh.bounds.extents.z * t.lossyScale.z });
-                    AddDust(t.position + Vector3.up * 0.003f, 0.016f);
+                    FlattenTaken(t, mesh, t.rotation);
                 }
                 else AddWreck(t, f * 0.16f + Vector3.up * 0.2f, 0.5f);
                 if (Time.time > flatSfx) { flatSfx = Time.time + 0.3f; pow?.Show("crash", p + Vector3.up * 0.04f); MonsterAudio.Play("sfx_clang", p, 0.5f, heavy ? 0.9f : 1.3f); }
@@ -1910,7 +1931,7 @@ namespace Monster.Game
                 if (f.age >= 0.1f) continue;
                 // 11-17 用户：压扁的车不是直接压成一张纸，还是有体积的 —— 高度压到原来的四分之一（上一版一成；车顶塌到轮子的高度，约 3mm 厚），摊开一点、歪着（见 FlattenCars 里给的倾角）
                 f.age += dt; float k = Mathf.Clamp01(f.age / 0.1f); k *= k; float sy = Mathf.Lerp(1, 0.24f, k);
-                f.t.localScale = new Vector3(f.s0.x * (1 + 0.16f * k), f.s0.y * sy, f.s0.z * (1 + 0.08f * k));
+                float g = f.tight ? 0 : k; f.t.localScale = new Vector3(f.s0.x * (1 + 0.16f * g), f.s0.y * sy, f.s0.z * (1 + 0.08f * g));
                 f.t.position = f.p0 + Vector3.up * (f.minY * f.s0.y * (1 - sy));   // 车底留在路面上（模型原点不一定在车底）
             }
         }
