@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace Monster
 {
-    public class Traffic : MonoBehaviour
+    public partial class Traffic : MonoBehaviour
     {
         /// <summary>民用车保留比例（0～1）：GameView 按通缉星级设（0 星 1.0，每升一星少两成，五星只剩零星几辆）</summary>
         public static float Keep = 1;
@@ -28,8 +28,10 @@ namespace Monster
             public bool bold;                                         // 黄灯会冲过去
             public float stopAt = -1, stopT;                          // 临时靠边：停在哪（车道位置）、停多久
             public float rank = -1; public bool hidden;                                       // 开出去了，等着重新进场
+            public Vector3 kick; public float kickT = -1, kickDur;                            // 12-14 被打到撞开（船）：往 kick 偏出去再慢慢回到航线，期间原地停着、左右摇晃
             public Turn tr;                                                                   // 12-13 VR：从城外拐进来 —— 沿真实弯道开进来（见 Turn）
             public float handAt = -1;                                                         // 12-13 VR：开出城时在哪交给远景（车道坐标；转弯的车在进弯处就交接，-1 = 路口中心）
+            public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
         }
         public class Lane
         {
@@ -149,7 +151,9 @@ namespace Monster
         /// 12-13 用户：车不能穿过别的车 —— 路面障碍（压扁留在车道上的车，GameView 登记）：车把它当前车停在后面；
         /// 堵着等了一会儿（push 累计秒数）GameView 就让后车把它慢慢顶到路边（pushDir = 车道右手边），顶出车道后不再挡
         /// </summary>
-        public class Obstacle { public Transform t; public float r, push, pushScale = 1; public Vector3 pushDir; public bool pushing; }
+        /// <summary>12-14 把这辆车（船）往 push（世界坐标）撞开，dur 秒后回到原线接着走</summary>
+        public static void Kick(Car c, Vector3 push, float dur) { if (c == null) return; c.kick = push; c.kickT = 0; c.kickDur = dur; }
+        public class Obstacle { public Transform t; public float r, push, pushScale = 1; public Vector3 pushDir; public bool pushing, fixedObs; public Vector2 foot; public float holdUntil; }   // holdUntil：这之前不许被顶开（Time.time；失控打横的车要堵一阵）   // foot：占地半长 / 半宽（世界单位，0 = 按圆 r 算）   // fixedObs：推不动（倒在水里的岸桥），后面的车 / 船只能等它沉下去
         public static readonly List<Obstacle> Obstacles = new();
         /// <summary>12-13 世界坐标 p（半宽 hw，世界单位）压不压任何一条车道（顶开残骸前找落点用）</summary>
         public static bool OnAnyLane(Vector3 p, float hw)
@@ -370,6 +374,7 @@ namespace Monster
                     var c = L.cars[i];
                     if (c.hidden)
                     {
+                        if (c.panic != 0) ClearPanic(c);
                         // 在起点外排队：时间到、起点空出来才进场
                         c.wait -= dt;
                         float tail = float.MaxValue; foreach (var o in L.cars) if (o != c && !o.hidden) tail = Mathf.Min(tail, o.s - o.len * 0.5f);
@@ -380,7 +385,7 @@ namespace Monster
                         else { c.t.localScale = Vector3.zero; continue; }
                     }
                     float limit = float.MaxValue;
-                    if (front != null) limit = front.s - (front.len + c.len) * 0.5f - Gap * c.gap;
+                    if (front != null) limit = front.s - (front.len + c.len) * 0.5f - (c.panic == PTail && front == c.mate ? 0.0004f : Gap * c.gap);   // 12-14 走神追尾：不留车距
                     // 红灯（和不敢冲的黄灯）：停在下一个停止线前
                     for (int si = 0; si < L.stopList.Count; si++)
                     {
@@ -420,9 +425,22 @@ namespace Monster
                     {
                         var o = Obstacles[oi]; if (!o.t) continue;
                         var dp = pivot + (o.t.position - pivot) / scale - L.p0;
-                        float so = Vector3.Dot(dp, L.dir); if (so <= c.s) continue;
-                        var lat = dp - L.dir * so; lat.y = 0; if (lat.sqrMagnitude > 0.03f * 0.03f) continue;
-                        float lim = so - o.r / scale - c.len * 0.5f - Gap * 0.4f;
+                        float so = Vector3.Dot(dp, L.dir), lim;
+                        if (o.foot.x > 0)
+                        {
+                            // 12-14 撞开落地的车：按真实占地长方形（斜着横在路上、车尾伸进旁边车道也判得到）
+                            var rt = new Vector3(L.dir.z, 0, -L.dir.x); var of = o.t.forward; of.y = 0; of = of.sqrMagnitude > 1e-6f ? of.normalized : L.dir;
+                            float hx = o.foot.x / scale, hy = o.foot.y / scale, ca = Mathf.Abs(Vector3.Dot(of, L.dir)), cr = Mathf.Abs(Vector3.Dot(of, rt));
+                            float extA = ca * hx + cr * hy, extL = cr * hx + ca * hy;
+                            if (so + extA <= c.s - c.len * 0.3f || Mathf.Abs(Vector3.Dot(dp, rt)) > 0.012f + extL) continue;
+                            lim = so - extA - c.len * 0.5f - Gap * 0.4f;
+                        }
+                        else
+                        {
+                            if (so <= c.s) continue;
+                            var lat = dp - L.dir * so; lat.y = 0; if (lat.sqrMagnitude > 0.03f * 0.03f) continue;
+                            lim = so - o.r / scale - c.len * 0.5f - Gap * 0.4f;
+                        }
                         if (lim < limit) { limit = lim; if (lim - c.s < 0.015f && c.v < 0.15f * vmax) { o.push += dt; o.pushDir = Vector3.Cross(Vector3.up, L.dir).normalized; o.pushScale = scale; } }
                     }
                     for (int mi = 0; mi < Movers.Count; mi++)
@@ -452,12 +470,17 @@ namespace Monster
                     float want = c.cruise * vmax * (0.92f + 0.08f * Mathf.Sin(time * 0.7f + c.len * 97));   // 巡航时速度轻微起伏
                     if (c.tr.on) want *= c.tr.v;                                                       // 12-13 在弯里：减速拐过来
                     else if (gate && c.handAt >= 0 && exchange is ITurnAhead ta) want *= Mathf.Lerp(ta.TurnV(c), 1, Mathf.Clamp01((c.handAt - c.s) * scale / 0.15f));   // 开出城要拐弯：进弯前提前减速
+                    if (c.panic != 0) want *= PanicWant(c, dt);                                        // 12-14 慌乱加速 / 事故后缓行
                     float target = Mathf.Clamp((limit - c.s) * 3f, 0, want);
                     if (c.rank < 0) c.rank = R(0f, 1f);
-                    if (Halt && !flowing && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
+                    if (c.kickT >= 0) { c.kickT += dt; c.v = Mathf.MoveTowards(c.v, 0, vmax * 3 * dt); if (c.kickT >= c.kickDur) c.kickT = -1; }   // 12-14 被撞开：停下来晃，晃完接着开
+                    else if (c.panic == PBrake || c.panic == PWreck) c.v = Mathf.MoveTowards(c.v, 0, vmax * 3.2f * dt);   // 12-14 急刹 / 撞了停在原地
+                    else if (c.panic == PTail) c.v = Mathf.Min(Mathf.MoveTowards(c.v, Mathf.Max(c.v, want), c.accel * 2f * dt), Mathf.Max(0, limit - c.s) / Mathf.Max(dt, 1e-4f));   // 12-14 走神：不减速，直到撞上
+                    else if (Halt && !flowing && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
                     else
                     c.v = target < c.v ? target : Mathf.MoveTowards(c.v, target, c.accel * dt);
                     c.s = Mathf.Min(c.s + c.v * dt, Mathf.Max(c.s, limit));
+                    if (c.panic == PTail && front != null && front == c.mate && c.s >= front.s - (front.len + c.len) * 0.5f - 0.0008f) RearEnd(L, i, c);   // 12-14 撞上了
                     if (c.tr.on && c.s >= c.tr.end) c.tr.on = false;
                     if (gate && c.s >= (c.handAt >= 0 ? c.handAt : L.exitS))
                     {
@@ -495,6 +518,16 @@ namespace Monster
             float k = (ex && L.enterS >= 0 ? 1 : Mathf.Clamp01((c.s - L.s0) / 0.04f)) * (ex && L.exitS >= 0 ? 1 : Mathf.Clamp01((L.s1 - c.s) / 0.04f));
             var pos = pivot + (L.p0 + L.dir * c.s - pivot) * scale; var rot = Quaternion.LookRotation(L.dir, Vector3.up);
             if (c.tr.on && c.s < c.tr.end) { EvalTurn(c.tr, (c.tr.end - c.s) * scale, out pos, out var f); rot = Quaternion.LookRotation(f, Vector3.up); }
+            if (c.kickT >= 0)
+            {
+                // 12-14 撞开：0.3 秒冲出去 → 停一会儿 → 后 60% 的时间慢慢漂回航线；同时绕船身纵轴左右摇（越来越小）
+                float u = c.kickT / Mathf.Max(0.01f, c.kickDur);
+                float o = u < 0.1f ? Mathf.SmoothStep(0, 1, u / 0.1f) : u < 0.4f ? 1 : 1 - Mathf.SmoothStep(0, 1, (u - 0.4f) / 0.6f);
+                pos += c.kick * o;
+                rot *= Quaternion.Euler(0, 0, Mathf.Sin(c.kickT * 8f) * 13f * Mathf.Exp(-c.kickT * 1.3f));
+            }
+            if (c.skew != 0) rot *= Quaternion.Euler(0, c.skew, 0);   // 12-14 撞歪了
+            if (c.panic == PWreck && c.panicT < 0.7f) rot *= Quaternion.Euler(Mathf.Sin(c.panicT * 30f) * 4f * (1 - c.panicT / 0.7f), 0, 0);   // 撞上那一下车身点头
             c.t.SetPositionAndRotation(pos, rot);
             c.t.localScale = Vector3.one * k;
         }

@@ -923,6 +923,7 @@ namespace Monster.Game
                 if (speed > Cfg.SwatV) Swat(h);
                 Smash(h, speed, dt);
                 CrushSmall(h, speed);
+                if (HitProps != null && speed >= Cfg.SmashV && hitPropCd.GetValueOrDefault(h.side) <= time && HitProps(h, speed) > 0) { hitPropCd[h.side] = time + 0.22f; idle = 0; }
             }
             TickWave(dt, live, aim);
         }
@@ -993,6 +994,9 @@ namespace Monster.Game
         public Func<Vector3, float, object> TakeProp;
         /// <summary>表现层提供：手拍 / 压到 pos，半径 r 内的树、车被拍扁，返回拍掉几样（11-11 用户：树这类小东西不能拿，但能压）</summary>
         public Func<Vector3, float, int> CrushProp;
+        /// <summary>12-14 表现层提供：手（掌心 + 指尖）快速碰到场景物件 —— 码头的集装箱 / 岸桥 / 船，贴地横扫路上的车（撞开）。返回打到几样</summary>
+        public Func<HandIn, float, int> HitProps;
+        readonly Dictionary<string, float> hitPropCd = new();
         readonly Dictionary<string, float> crushCd = new();
         void CrushSmall(HandIn h, float speed)
         {

@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace Monster.Game
 {
-    public class GameView : MonoBehaviour
+    public partial class GameView : MonoBehaviour
     {
         public MonsterGame game; public CityBuilder builder; public MonsterInput input;
         public System.Func<GameInput> simInput;   // 编辑器里用鼠标模拟（DeskSim）
@@ -51,8 +51,9 @@ namespace Monster.Game
             g.PeekProp = PeekProp;   // 12-09：抓取吸附预选（只看不摘）
             g.TakeProp = TakeProp;   // 捏起路上的车
             g.CrushProp = CrushProps;   // 拍扁树 / 车
+            g.HitProps = HitPropsHand;  // 12-14 打码头（集装箱 / 岸桥 / 船）、贴地横扫撞开路上的车（GameViewDocks）
             // 12-11 用户：所有车都能抓 —— 停车场 / 院子里停着的车、压扁的车也是道具来源（StaticCars）
-            staticCars = new StaticCars(b) { onTake = t => { flats.RemoveAll(f => f.t == t); Traffic.Obstacles.RemoveAll(o => o.t == t); } }; propSources.Add(staticCars);
+            staticCars = new StaticCars(b) { onTake = t => { flats.RemoveAll(f => f.t == t); Traffic.Obstacles.RemoveAll(o => o.t == t); ditches.RemoveAll(d => d.t == t); knockAfter.RemoveAll(k => k.t == t); } }; propSources.Add(staticCars);
             Traffic.Obstacles.Clear();
             // 12-11 用户：VR 里可攻击范围内外的车流要流通 —— 城里的车流和远景车流在城边路口交接
             // 12-13 用户：车不能穿过别的车 —— 民用车看得见敌方地面车（路口里有就等），敌方地面车进场不挑正有车经过的路口
@@ -83,7 +84,7 @@ namespace Monster.Game
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
             Perf.Begin("楼"); UpdateBuildings(dt);
             UpdateFalling(dt);
-            Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt);
+            Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt);
             UpdateRegrow(dt);
             UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
@@ -118,7 +119,7 @@ namespace Monster.Game
         {
             switch (ev.type)
             {
-                case "tower_down": HitStop(0.12f); break;
+                case "tower_down": HitStop(0.12f); { var tb0 = B(game, ev.id); if (tb0 != null) PanicAt(tb0.Base, 0.5f); } break;   // 12-14 塔倒：全城大乱
                 case "station_off": HitStop(0.08f); break;
                 case "mech_hurt": HitStop(0.07f); break;
                 case "collapse": if (ev.cause != "shot" && ev.cause != "uproot" && ev.from - ev.to >= 2) HitStop(ev.from - ev.to >= 4 ? 0.08f : 0.06f); break;
@@ -306,6 +307,7 @@ namespace Monster.Game
         {
             var b = B(game, ev.id); var v = builder.View(ev.id);
             if (b == null || !v) return;
+            PanicAt(b.Base, 0.12f + 0.06f * Mathf.Max(0, ev.from - ev.to));   // 12-14 楼塌了：附近的车慌了（GameViewPanic）
             builder.Detach(v); builder.Unmerge(v);   // 还原成一层层的（下面要按层克隆、关掉）；改完再排队重新合（见 CityBuilder.Remerge）
             if (ev.to > 0) builder.QueueRemerge(v);
             int from = Mathf.Min(ev.from, v.storeys.Length), to = Mathf.Clamp(ev.to, 0, from);
@@ -1892,9 +1894,9 @@ namespace Monster.Game
             for (int i = L.Count - 1; i >= 0; i--)
             {
                 var o = L[i]; if (!o.t) { L.RemoveAt(i); shoves.Remove(o); continue; }
-                if (!o.pushing && o.push > 1.5f)
+                if (!o.pushing && o.push > 1.5f && !o.fixedObs && Time.time >= o.holdUntil)
                 {
-                    var a = o.t.position; var b2 = a; bool found = false;
+                    var a = o.t.position; var b2 = a; var rb2 = o.t.rotation; bool found = false;
                     // 12-13 找一个不压任何车道的落点：右手边优先，再斜前 / 斜后 / 左边，由近到远（原来一律往右推 3.6cm，在路口里正好推进横向车道、还从路障名单里删了，车从它身上开过去）
                     float hw = o.r * 0.8f;   // 推完会转 18～35°：斜着的车身横向占得比半宽多
                     for (int ri = 0; ri < 6 && !found; ri++)
@@ -1905,12 +1907,14 @@ namespace Monster.Game
                             float ang = (ai % 2 == 0 ? 1 : -1) * ((ai + 1) / 2) * 30f;   // 0, ±30, ±60, ±90 …（相对右手边）
                             var dir = Quaternion.AngleAxis(ang, Vector3.up) * o.pushDir;
                             var c2 = a + dir * dist;
-                            if (!Traffic.OnAnyLane(c2, hw) && !Traffic.CarInPath(a, c2, hw * 0.8f)) { b2 = c2; found = true; }   // 落点不压车道、推过去的路上也没有车（原来横着推过对面车道，蹭进停在红灯前的车）
+                            var rr = Quaternion.AngleAxis(Random.Range(18f, 35f), Vector3.up) * o.t.rotation;
+                            float oL = o.foot.x > 0 ? o.foot.x * 2 : o.r * 2, oW = o.foot.x > 0 ? o.foot.y * 2 : o.r * 0.9f;
+                            if (!Traffic.OnAnyLane(c2, hw) && !Traffic.CarInPath(a, c2, hw * 0.8f) && KnockFits(NearestZone(c2), c2, rr, oL, oW, null, o.t)) { b2 = c2; rb2 = rr; found = true; }   // 12-14 整个车身都在路面上、不压任何车（停着的 / 撞开的）/ 护盾 / 状态牌（原来只看中心点在不在路面格子上）   // 12-14 还要落在路面格子上（原来可能顶进塌楼废墟 / 楼里）   // 落点不压车道、推过去的路上也没有车（原来横着推过对面车道，蹭进停在红灯前的车）
                         }
                     }
                     if (!found) { o.push = 0; continue; }   // 四周都是车道：继续当路障（车照样停下等），过会儿再试
                     o.pushing = true;
-                    shoves[o] = (a, b2, o.t.rotation, Quaternion.AngleAxis(Random.Range(18f, 35f), Vector3.up) * o.t.rotation, 0);
+                    shoves[o] = (a, b2, o.t.rotation, rb2, 0);
                     MonsterAudio.Play("sfx_clang", a, 0.25f, 0.8f);
                 }
                 if (shoves.TryGetValue(o, out var sh))
@@ -1954,6 +1958,7 @@ namespace Monster.Game
                 AddDust(new Vector3(bb.center.x, bb.min.y + 0.002f, bb.center.z), 0.014f);
             }
             n += FlattenCars(p, r, r > 0.08f ? 8 : 1);   // 手拍一辆；双手砸地的震波范围大，一次压一片
+            if (r > 0.08f && Docks) n += Docks.HitPoint(p, Vector3.down * 0.4f, r, 1, 3);   // 12-14 震波：码头的箱子 / 岸桥 / 船也挨一下
             return n;
         }
         void UpdateProps(float dt)
