@@ -60,7 +60,10 @@ namespace Monster.Game
                 {
                     // 航标灯：门架顶正中一颗小红灯（自发光方块，城市比例下约 1.2cm）
                     var r = mf.GetComponent<MeshRenderer>(); if (!r) continue;
-                    var top = r.bounds.center + Vector3.up * r.bounds.extents.y;
+                    // 12-14 原来取整台包围盒的中心：吊臂往海里伸得长，中心落在吊臂中段上空，灯悬在半空 —— 改成取网格最高处那些顶点的平均（A 字架顶横梁正中）
+                    var vs = mf.sharedMesh.vertices; float my = float.MinValue; foreach (var v in vs) my = Mathf.Max(my, v.y);
+                    Vector3 acc = Vector3.zero; int na = 0; foreach (var v in vs) if (v.y > my - 1e-4f) { acc += v; na++; }
+                    var top = na > 0 ? t.TransformPoint(acc / na) : r.bounds.center + Vector3.up * r.bounds.extents.y;
                     var g = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(g.GetComponent<Collider>()); g.name = "CraneBeacon";
                     g.transform.SetParent(go.transform, true); g.transform.position = top + Vector3.up * 0.006f; g.transform.localScale = Vector3.one * 0.012f;
                     var bm = new Material(CityMaterials.GlowShader) { name = "crane_beacon" }; bm.SetColor("_Color", lit ? BeaconOn : BeaconOff);

@@ -89,7 +89,7 @@ namespace Monster
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(5, 2) },
                 stations = new[] { new Vector2Int(3, 5), new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
-                yards = new[] { new Vector2Int(3, 4), new Vector2Int(3, 3) },   // 正左 / 左后两块近圈街区是堆场：伸手就抓到集装箱
+                yards = new[] { new Vector2Int(3, 4), new Vector2Int(3, 3), new Vector2Int(3, 2) },   // 正左 / 左后两块近圈街区是堆场：伸手就抓到集装箱；12-14 用户要更多集装箱：左后第二圈再一块
                 rules = 4, time = "night", seal = 110, armor = 3, tip = "集装箱能整只抓起来扔：砸电站最快",
                 water = "left", opening = "docks", voice = "vr4_start",
             },

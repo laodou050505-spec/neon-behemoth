@@ -872,20 +872,25 @@ namespace Monster
                 if (craneA.Any(ca => Mathf.Abs(Mathf.Abs(ca - a) - 0.05f) < 0.01f)) continue;   // 系缆桩不放在岸桥腿底下
                 Part(t, CityMeshes.Cylinder(6), PM("#2a2a30", 0.0010f), z.Point(a, wb - 0.0055f, 0.006f), new Vector3(0.0028f, 0.003f, 0.0028f), "Bollard");
             }
-            var box = new Dictionary<int, Mesh>();
+            // 12-14 岸桥轨道：海侧 / 陆侧两条钢轨嵌在码头地面里，沿整条码头（深色轨槽 + 一道亮钢轨面）
+            if (sea && craneA.Count > 0)
+                foreach (float rb in new[] { wb - craneB + 0.0225f, wb - craneB - 0.0225f })
+                {
+                    Part(t, CityMeshes.Box(), PM("#2a2a30", 0.0008f), z.Point(z.w / 2, rb, 0.0001f), new Vector3(z.w + 40, 0.0003f, 0.003f), "CraneRailBed", Face(z, Vector2.up));
+                    Part(t, CityMeshes.Box(), PM("#9aa0a8", 0.0012f), z.Point(z.w / 2, rb, 0.0002f), new Vector3(z.w + 40, 0.0003f, 0.0008f), "CraneRail", Face(z, Vector2.up));
+                }
+            var box = new Dictionary<(bool, int), Mesh>();
             var rng = new Rng((uint)(z.w * 1000) + 77);
-            int[] cc = { 2, 7, 3, 4, 5, 8, 6, 0, 1 };
             for (float a = 0.1f; a < z.w - 0.1f && wb >= 0.16f; a += 0.1f)   // 窄河道（只有一行沿河路）没有堆场，不放集装箱
             {
                 if (craneA.Any(ca => Mathf.Abs(ca - a) < 0.11f)) continue;   // 岸桥门架底下留空（腿离中心 5cm + 长箱半长 4.5cm + 1.5cm 余量）
                 if (!Free(z, a, wb - 0.03f, 0.045f, 0.02f)) continue;
-                int stack = rng.Int(1, 3);
+                int stack = sea ? rng.Int(2, 4) : rng.Int(1, 3);   // 12-14 VR 码头：再往里一排就压到车道，改成堆高（2～4 层）
                 for (int r = 0; r < 2; r++)
                     for (int h = 0; h < stack; h++)
                     {
                         if (rng.Chance(0.15f)) break;   // 这一层不放，上面也不再堆（不能悬空）
-                        int col = cc[rng.Int(0, cc.Length - 1)];
-                        if (!box.TryGetValue(col, out var bm)) box[col] = bm = HarborMesh("container", col);
+                        var bm = ContainerMesh(rng, box);
                         Placed(t, bm, z.Point(a, wb - 0.018f - r * 0.021f, h * 2.59f * K), Face(z, Vector2.right), "Container");   // 箱高 2.59 米，上下层刚好贴合
                     }
             }
@@ -925,14 +930,23 @@ namespace Monster
             tr.Step(0);
         }
 
+        /// <summary>12-14 随机一只集装箱的网格：四分之一是冷藏箱（一端制冷机组、侧面平板，多为白 / 浅灰），其余普通箱九种颜色</summary>
+        static readonly int[] BoxColors = { 2, 7, 3, 4, 5, 8, 6, 0, 1 };
+        Mesh ContainerMesh(Rng rng, Dictionary<(bool, int), Mesh> cache)
+        {
+            bool reefer = rng.Chance(0.25f);
+            int col = reefer ? (rng.Chance(0.7f) ? 0 : new[] { 6, 7, 2 }[rng.Int(0, 2)]) : BoxColors[rng.Int(0, BoxColors.Length - 1)];
+            if (!cache.TryGetValue((reefer, col), out var bm)) cache[(reefer, col)] = bm = HarborMesh(reefer ? "container_reefer" : "container", col) ?? HarborMesh("container", col);
+            return bm;
+        }
+
         // ───────── 12-12 VR 2-1 霓虹码头：集装箱堆场 ─────────
         // 堆场街区（Zone.yards）：通道两侧各三排箱位（CityBuilder.YardSlots，地面画了白框），每个箱位堆 1～3 层（靠通道的矮、靠外的高，像真实堆场），
         // 箱子名字都叫 "Container"：VrDocks 会把它们（连同码头边上的）登记成能抓的弹药，只有最上面那只能抓
         void BuildContainerYards(Zone z)
         {
             var t = ZoneRoot(z, "Yards");
-            var box = new Dictionary<int, Mesh>();
-            int[] cc = { 2, 7, 3, 4, 5, 8, 6, 0, 1 };
+            var box = new Dictionary<(bool, int), Mesh>();
             for (int bx = 0; bx < z.yards.GetLength(0); bx++) for (int by = 0; by < z.yards.GetLength(1); by++)
             {
                 if (!z.Yard(bx, by)) continue;
@@ -941,12 +955,11 @@ namespace Monster
                 for (int r = 0; r < CityBuilder.YardRows.Length; r++)
                 {
                     float off = CityBuilder.YardRows[r]; int ring = Mathf.Abs(off) < 0.03f ? 0 : Mathf.Abs(off) < 0.05f ? 1 : 2;
-                    int stack = Mathf.Clamp(1 + ring + (rng.Chance(0.35f) ? -1 : 0), 1, 3);
+                    int stack = Mathf.Clamp(1 + ring + (rng.Chance(0.35f) ? -1 : 0) + (ring == 2 && rng.Chance(0.45f) ? 1 : 0), 1, 4);   // 12-14 最外圈有时堆到 4 层
                     if (rng.Chance(0.12f)) stack = 0;   // 偶尔一个箱位空着（刚被运走）
                     for (int h = 0; h < stack; h++)
                     {
-                        int col = cc[rng.Int(0, cc.Length - 1)];
-                        if (!box.TryGetValue(col, out var bm)) box[col] = bm = HarborMesh("container", col);
+                        var bm = ContainerMesh(rng, box);
                         if (!bm) continue;
                         float jit = rng.Range(-0.002f, 0.002f);   // 堆得不是完全齐
                         Placed(t, bm, z.Point(ac + jit, bc + off, h * 2.59f * K), Face(z, Vector2.right), "Container");
