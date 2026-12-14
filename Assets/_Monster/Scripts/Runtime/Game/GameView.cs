@@ -60,6 +60,7 @@ namespace Monster.Game
             VrTraffic.EnemyNear = EnemyNear;
             Enemies.TrafficNear = (p, r) => { foreach (var t in Traffic.Live) if (t && t.isActiveAndEnabled && t.CarNear(p, r)) return true; return VrTraffic.Inst && VrTraffic.Inst.CarNear(p, r); };
             if (VrLevels.On) { var vt = FindAnyObjectByType<VrTraffic>(); if (vt) foreach (var t in b.root.GetComponentsInChildren<Traffic>(true)) if (t.vmax == Traffic.Vmax && t.lanes.Count > 0) { vt.Link(t, b); break; } }
+            SetupBarrier();   // 12-14 VR 攻击区边缘的隐形屏障（GameViewBarrier）
             overlay = gameObject.GetComponent<HurtOverlay>() ?? gameObject.AddComponent<HurtOverlay>(); overlay.game = g; overlay.cam = Camera.main;
             overlay.onNearDeath = () =>
             {
@@ -84,7 +85,7 @@ namespace Monster.Game
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
             Perf.Begin("楼"); UpdateBuildings(dt);
             UpdateFalling(dt);
-            Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt);
+            Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt); UpdateBarrier(dt);
             UpdateRegrow(dt);
             UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
@@ -174,6 +175,9 @@ namespace Monster.Game
                         }
                         break;
                     }
+                case "barrier":   // 12-14 扔出去的东西撞上 VR 屏障：屏障亮一圈波纹 + 一点火星和尘，东西顺着屏障滑落
+                    if (ev.pos.HasValue) { float bs = Mathf.Clamp01(0.35f + ev.n * 0.5f); BarrierTouch(ev.pos.Value, bs, true); Sparks(ev.pos.Value, 5, new Color(0.5f, 0.95f, 1f), 0.15f + 0.1f * bs); }
+                    break;
                 case "uproot": OnUproot(ev); break;
                 case "seal_break": OnSealBreak(ev); break;
                 case "beam_hit":
@@ -585,7 +589,9 @@ namespace Monster.Game
                 if (!P.rest)
                 {
                     P.vel += Vector3.up * (-2.6f * dt);
-                    P.t.position += P.vel * dt;
+                    var pp0 = P.t.position; var pp1 = pp0 + P.vel * dt;
+                    if (game.barrier != null && game.barrier.Bounce(pp0, ref pp1, ref P.vel, out var wph)) { P.spin *= 0.5f; BarrierTouch(wph, 0.4f, false); }   // 12-14 崩出去的碎块 / 残骸碰到 VR 屏障：弹回来落在边界里
+                    P.t.position = pp1;
                     P.t.rotation = Quaternion.Euler(P.spin * (dt * Mathf.Rad2Deg)) * P.t.rotation;
                     float f = FloorAt(P.zone, P.t.position, P.floor);
                     if (f < P.floor) P.floor = f;
@@ -738,7 +744,9 @@ namespace Monster.Game
                 }
                 else
                 {
-                    r.v += Vector3.up * (-2.6f * dt); r.p += r.v * dt; r.r = Quaternion.Euler(r.spin * (dt * Mathf.Rad2Deg)) * r.r;
+                    r.v += Vector3.up * (-2.6f * dt); var rp1 = r.p + r.v * dt;
+                    if (game.barrier != null && game.barrier.Bounce(r.p, ref rp1, ref r.v, out var rwh)) BarrierTouch(rwh, 0.15f, false);   // 12-14 瓦砾也不飞出 VR 屏障
+                    r.p = rp1; r.r = Quaternion.Euler(r.spin * (dt * Mathf.Rad2Deg)) * r.r;
                     float sup = r.z != null ? Support(r.z, r.p, r.z.origin.y) : 0;
                     // 瓦砾堆：离堆心越近落得越高（抛物面），堆出中间高、四周低的形状
                     float pileY = sup;
@@ -1912,23 +1920,90 @@ namespace Monster.Game
                             if (!Traffic.OnAnyLane(c2, hw) && !Traffic.CarInPath(a, c2, hw * 0.8f) && KnockFits(NearestZone(c2), c2, rr, oL, oW, null, o.t)) { b2 = c2; rb2 = rr; found = true; }   // 12-14 整个车身都在路面上、不压任何车（停着的 / 撞开的）/ 护盾 / 状态牌（原来只看中心点在不在路面格子上）   // 12-14 还要落在路面格子上（原来可能顶进塌楼废墟 / 楼里）   // 落点不压车道、推过去的路上也没有车（原来横着推过对面车道，蹭进停在红灯前的车）
                         }
                     }
+                    // 12-14 被军车硬顶、四周又找不到不压车道的落点：顶到车道边上也行（还是不压任何车、不进楼）—— 不然军车永远堵在它后面
+                    if (!found && o.rammed)
+                        for (int ri = 0; ri < 4 && !found; ri++)
+                            for (int ai = 0; ai < 8 && !found; ai++)
+                            {
+                                float dist = (0.03f + ri * 0.015f) * o.pushScale, ang = (ai % 2 == 0 ? 1 : -1) * ((ai + 1) / 2) * 30f;
+                                var c2 = a + Quaternion.AngleAxis(ang, Vector3.up) * o.pushDir * dist;
+                                var rr = Quaternion.AngleAxis(Random.Range(25f, 45f), Vector3.up) * o.t.rotation;
+                                float oL = o.foot.x > 0 ? o.foot.x * 2 : o.r * 2, oW = o.foot.x > 0 ? o.foot.y * 2 : o.r * 0.9f;
+                                if (!Traffic.CarInPath(a, c2, hw * 0.6f) && KnockFits(NearestZone(c2), c2, rr, oL, oW, null, o.t)) { b2 = c2; rb2 = rr; found = true; }
+                            }
+                    if (!found && o.rammed)
+                    {
+                        // 12-14 四周挤满了车 / 路灯 / 楼：每半秒再找一次；找了 1.5 秒还是没地方，装甲车直接碾过去（不然它永远堵在这儿）
+                        o.push = 0; o.ramFail += 0.5f; o.holdUntil = Time.time + 0.5f;
+                        if (o.ramFail >= 1.5f) { RunOver(o.t); shoves.Remove(o); L.RemoveAt(i); }
+                        continue;
+                    }
                     if (!found) { o.push = 0; continue; }   // 四周都是车道：继续当路障（车照样停下等），过会儿再试
                     o.pushing = true;
                     shoves[o] = (a, b2, o.t.rotation, rb2, 0);
-                    MonsterAudio.Play("sfx_clang", a, 0.25f, 0.8f);
+                    MonsterAudio.Play("sfx_clang", a, o.rammed ? 0.45f : 0.25f, o.rammed ? 0.65f : 0.8f);   // 军车硬顶：更重的一声
+                    if (o.rammed) AddDust(a, 0.01f);
                 }
                 if (shoves.TryGetValue(o, out var sh))
                 {
                     sh.t += dt / 1.2f; float k = Mathf.Clamp01(sh.t); k = k * k * (3 - 2 * k);
                     o.t.SetPositionAndRotation(Vector3.Lerp(sh.a, sh.b, k), Quaternion.Slerp(sh.ra, sh.rb, k));
-                    if (sh.t >= 1) { shoves.Remove(o); L.RemoveAt(i); AddDust(o.t.position, 0.008f); continue; }
+                    if (sh.t >= 1)
+                    {
+                        shoves.Remove(o); AddDust(o.t.position, 0.008f);
+                        // 12-14 放宽落点顶过去的（还压着车道边）：继续当路障（民用车照样停下，不从它身上开过去），下一辆军车再往外顶
+                        if (o.rammed && Traffic.OnAnyLane(o.t.position, o.r * 0.8f)) { o.pushing = false; o.push = 0; o.rammed = false; continue; }
+                        L.RemoveAt(i); continue;
+                    }
                     shoves[o] = sh;
                 }
             }
         }
+        // 12-14 装甲车碾过一辆没处可顶的车：还没压扁的先压扁，然后压进路面、越来越薄，最后没了
+        readonly List<(Transform t, float age, Vector3 s0, Vector3 p0)> grinds = new();
+        void RunOver(Transform t)
+        {
+            if (!t) return;
+            bool flat = flats.Exists(f => f.t == t);
+            if (!flat)
+            {
+                var mf = t.GetComponent<MeshFilter>(); t.SetParent(fxRoot, true); t.name = "FlatCar";
+                flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mf && mf.sharedMesh ? mf.sharedMesh.bounds.min.y : 0, tight = true });
+                MonsterAudio.Play("sfx_smash", t.position, 0.45f, 1.3f);
+            }
+            else MonsterAudio.Play("sfx_clang", t.position, 0.35f, 0.55f);
+            staticCars?.Forget(t);   // 正在被碾进路面：不能再抓
+            AddDust(t.position + Vector3.up * 0.003f, 0.014f);
+            grinds.Add((t, -3f, Vector3.zero, Vector3.zero));   // 等装甲车车身真的开上来（最多 3 秒）再往路面里碾 —— 消失过程被车身盖住，读起来是“碾过去了”，不是自己陷下去
+        }
+        void UpdateGrinds(float dt)
+        {
+            for (int i = grinds.Count - 1; i >= 0; i--)
+            {
+                var g = grinds[i]; if (!g.t) { grinds.RemoveAt(i); continue; }
+                float a0 = g.age; g.age += dt;
+                if (g.age < 0)
+                {
+                    // 有敌车的车身压到它上面了：马上开始碾（压扁动画至少走完 0.1 秒）
+                    if (g.age > -2.85f)
+                    {
+                        var mf = g.t.GetComponent<MeshFilter>(); var ex = mf && mf.sharedMesh ? mf.sharedMesh.bounds.extents : Vector3.one * 0.01f; var ls = g.t.lossyScale;
+                        var half = new Vector2(ex.z * ls.z, ex.x * ls.x);
+                        foreach (var (mp, mfw, foot) in Traffic.Movers) if (Enemies.Overlap(mp, mfw, foot, g.t.position, g.t.forward, half)) { g.age = 0; break; }
+                    }
+                    grinds[i] = g; continue;
+                }
+                if (a0 < 0 || g.s0 == Vector3.zero) { g.s0 = g.t.localScale; g.p0 = g.t.position; flats.RemoveAll(f => f.t == g.t); }   // 从这一刻的样子开始碾
+                float k = Mathf.Clamp01(g.age / 0.45f), e = k * k;
+                g.t.localScale = new Vector3(g.s0.x * (1 + 0.06f * e), g.s0.y * Mathf.Lerp(1, 0.04f, e), g.s0.z * (1 + 0.04f * e));
+                g.t.position = g.p0 - Vector3.up * 0.0015f * e;
+                if (k >= 1) { AddDust(g.t.position, 0.008f); Destroy(g.t.gameObject); grinds.RemoveAt(i); continue; }
+                grinds[i] = g;
+            }
+        }
         void UpdateFlats(float dt)
         {
-            UpdateObstacles(dt);
+            UpdateObstacles(dt); UpdateGrinds(dt);
             for (int i = flats.Count - 1; i >= 0; i--)
             {
                 var f = flats[i]; if (!f.t) { flats.RemoveAt(i); continue; }

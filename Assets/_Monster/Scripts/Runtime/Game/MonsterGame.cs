@@ -39,6 +39,8 @@ namespace Monster.Game
         readonly Dictionary<string, bool> prevPinch = new();
         public Vector3 headPos = new(0, 1.6f, 0.3f), headFwd = Vector3.forward;
         public Ray? gaze; public Vector3? breathEnd;
+        /// <summary>12-14 VR 攻击区边缘的隐形屏障（表现层建好 VR 城后赋值；MR 为 null）。breathWall：这一帧光束的终点落在屏障上，breathWallN 是那里往外的法线</summary>
+        public VrBarrier barrier; public bool breathWall; public Vector3 breathWallN;
         // 能量波（11-10 用户：原来的吐息从眼前喷出去会晕 → 双手张开、掌根并拢往前推，光束从两手之间发出、跟着手走）
         public float charge; public bool waveWant; public Ray? beam; public float nukeT = -1; bool rageTold; public Vector3 waveMid, waveDir; float beamLost; bool waveAssist; Vector3 waveHd = Vector3.forward; Quaternion waveRot = Quaternion.identity;
         public readonly bool rain;
@@ -665,6 +667,14 @@ namespace Monster.Game
                 var f = flying[i];
                 f.age += dt; f.vel += G * dt;
                 var prev = f.pos; f.pos += f.vel * dt;
+                // 12-14 撞上 VR 屏障：往外的速度吃掉、只留一点回弹，贴着屏障的速度大减 → 顺着屏障滑到地面（“落在边界上”），砸地照常爆炸
+                if (barrier != null && barrier.Cross(prev, f.pos, out var wp))
+                {
+                    var wn = barrier.Normal(wp); float vn = Vector3.Dot(f.vel, wn);
+                    if (vn > 0) f.vel = (f.vel - wn * vn) * 0.3f - wn * vn * 0.12f;
+                    f.pos = wp - wn * 0.015f; f.spin *= 0.5f;
+                    Emit(new Ev { type = "barrier", pos = wp, dir = wn, n = Mathf.Max(vn, 0), kind = f.kind });
+                }
                 float r = f.kind == "chunk" ? 0.04f : 0.025f;
                 Building hb = null; Enemy he = null; bool ground = false;
                 foreach (var b in city.buildings) { if (b.h <= 0 || (f.chunk != null && b.id == f.chunk.from)) continue; if (InsideBuilding(b, f.pos, 0.01f)) { hb = b; break; } }
@@ -781,6 +791,15 @@ namespace Monster.Game
             keyBuf.Clear(); keyBuf.AddRange(breathCd.Keys); foreach (var k in keyBuf) breathCd[k] -= dt;
             var hit = Raycast(gz, Cfg.BreathRange, false);
             var end = hit.HasValue ? hit.Value.point : gz.GetPoint(Cfg.BreathRange);
+            // 12-14 VR：光束穿不出屏障 —— 先碰到屏障就停在屏障上（表现层在那里溅水花、顺着屏障流到地面），后面的楼 / 追兵打不到
+            breathWall = false;
+            if (barrier != null)
+            {
+                float lim = hit.HasValue ? hit.Value.t : Cfg.BreathRange;
+                float wt = barrier.Ray(gz.origin, gz.direction, lim);
+                if (wt >= 0 && gz.GetPoint(wt).y > barrier.ground) { end = gz.GetPoint(wt); hit = null; breathWall = true; breathWallN = barrier.Normal(end); }
+                else if (!hit.HasValue && gz.direction.y < -1e-3f) { float tg = (barrier.ground - gz.origin.y) / gz.direction.y; if (tg > 0 && tg < lim) end = gz.GetPoint(tg); }   // 打进水里（2-1 港湾）：停在水面，不钻到水下
+            }
             breathEnd = end;
             for (int ei = 0, en = enemies.Count; ei < en && ei < enemies.Count; ei++) if (enemies[ei] is Enemy e)
             {

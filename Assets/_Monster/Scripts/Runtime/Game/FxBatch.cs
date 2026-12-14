@@ -58,6 +58,52 @@ namespace Monster.Game
             return Flat(v, nt, "fx_blob");
         }
 
+        /// <summary>12-14 圆润的球（二十面体细分 2 次、顶点共用、法线平滑，半径 0.5）：水珠 —— 硬边多面体一拉长就像碎冰</summary>
+        public static Mesh Drop()
+        {
+            float t = (1 + Mathf.Sqrt(5)) / 2;
+            var v = new List<Vector3> { new(-1, t, 0), new(1, t, 0), new(-1, -t, 0), new(1, -t, 0), new(0, -1, t), new(0, 1, t), new(0, -1, -t), new(0, 1, -t), new(t, 0, -1), new(t, 0, 1), new(-t, 0, -1), new(-t, 0, 1) };
+            for (int i = 0; i < v.Count; i++) v[i] = v[i].normalized * 0.5f;
+            var tris = new List<int> { 0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11, 1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8, 3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9, 4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1 };
+            var cache = new Dictionary<long, int>();
+            int Mid(int a, int b)
+            {
+                long k = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                if (cache.TryGetValue(k, out var m)) return m;
+                v.Add(((v[a] + v[b]) * 0.5f).normalized * 0.5f); cache[k] = v.Count - 1; return v.Count - 1;
+            }
+            for (int s = 0; s < 2; s++)
+            {
+                var nt = new List<int>();
+                for (int i = 0; i < tris.Count; i += 3)
+                {
+                    int a = tris[i], b = tris[i + 1], c = tris[i + 2], ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
+                    nt.AddRange(new[] { a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca });
+                }
+                tris = nt;
+            }
+            for (int i = 0; i < tris.Count; i += 3)   // 统一朝外
+                if (Vector3.Dot(Vector3.Cross(v[tris[i + 1]] - v[tris[i]], v[tris[i + 2]] - v[tris[i]]), v[tris[i]]) < 0) (tris[i + 1], tris[i + 2]) = (tris[i + 2], tris[i + 1]);
+            var n = new List<Vector3>(); foreach (var p in v) n.Add(p.normalized);
+            var m2 = new Mesh { name = "fx_drop" }; m2.SetVertices(v); m2.SetNormals(n); m2.SetTriangles(tris, 0); m2.RecalculateBounds(); return m2;
+        }
+
+        /// <summary>12-14 一滩水的轮廓（y=0 平面上、法线朝上、直径约 1）：一圈 40 点，半径按几个随机相位的正弦叠加起伏，seed 不同形状不同</summary>
+        public static Mesh Splat(int seed)
+        {
+            var rng = new System.Random(seed); float R() => (float)rng.NextDouble();
+            float p1 = R() * 6.28f, p2 = R() * 6.28f, p3 = R() * 6.28f, a1 = 0.1f + R() * 0.1f, a2 = 0.07f + R() * 0.08f, a3 = 0.03f + R() * 0.04f;
+            var v = new List<Vector3> { Vector3.zero }; var t = new List<int>(); const int N = 40;
+            for (int i = 0; i < N; i++)
+            {
+                float a = i * Mathf.PI * 2 / N, r = 0.5f * (1 + a1 * Mathf.Sin(2 * a + p1) + a2 * Mathf.Sin(3 * a + p2) + a3 * Mathf.Sin(5 * a + p3)) / (1 + a1 + a2 + a3) * 1.15f;
+                v.Add(new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r));
+            }
+            for (int i = 0; i < N; i++) { int a = 1 + i, b = 1 + (i + 1) % N; t.AddRange(new[] { 0, b, a }); }   // 从上往下看是顺时针 = 正面朝上
+            var n = new List<Vector3>(); foreach (var _ in v) n.Add(Vector3.up);
+            var m = new Mesh { name = "fx_splat" }; m.SetVertices(v); m.SetNormals(n); m.SetTriangles(t, 0); m.RecalculateBounds(); return m;
+        }
+
         /// <summary>八棱锥（底在 y=0，尖在 y=1，半径 0.5）：火舌</summary>
         public static Mesh Cone(int seg = 7)
         {

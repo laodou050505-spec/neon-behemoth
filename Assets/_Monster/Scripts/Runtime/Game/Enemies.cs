@@ -22,7 +22,7 @@ namespace Monster.Game
         public bool parked;   // 停在原地不开（教学：导弹车直接就位、很快发射）
         // 道路
         public Zone zone; public List<float> netA, netB; public int i, j, ni, nj, pi = -1, pj = -1; public float prog, segLen, a = -9, b = -9;
-        public int xi = -1, xj = -1; public float waitT;   // 12-13 开到路口前先选好的下一段（转弯走圆角）、被前车 / 路口堵着等了多久
+        public int xi = -1, xj = -1; public float waitT, yieldT;   // 12-13 开到路口前先选好的下一段（转弯走圆角）、被前车 / 路口堵着等了多久；yieldT 12-14 正在给顶住的车让路（原地往后倒、不往前开）还剩几秒
         // 飞行
         public float orbitA, orbitR, orbitH; public int passes; public string phase; public Vector3 diveTarget;
         public int burst; public float burstCd, recoil, lockT, hatch, dropT, hitCd, blockT;
@@ -84,11 +84,18 @@ namespace Monster.Game
         }
 
         // 路网节点 / 路段在不在地上（船在水面航道上，不看）：节点 (i, j) 在格子 (3i, 3j)，路段经过中间两格
-        static bool NodeLand(Enemy e, int i, int j) => e.type == "boat" || e.zone.mask == null || e.zone.CellLand(i * CityConst.RoadEvery, j * CityConst.RoadEvery);
+        /// <summary>12-14 VR：只走隐形屏障里面的路口（城边那一圈路在屏障外，敌人停在那儿就扔不到、大招也打不到）。表现层建屏障时赋值，MR 为 null</summary>
+        public static System.Func<Vector3, bool> InBounds;
+        /// <summary>还在屏障外（地面单位刚从城边入口开进来的那一段）</summary>
+        static bool Arriving(Enemy e) => InBounds != null && !Types[e.type].fly && !InBounds(e.pos);
+        static bool NodeLandRaw(Enemy e, int i, int j) => e.type == "boat" || e.zone.mask == null || e.zone.CellLand(i * CityConst.RoadEvery, j * CityConst.RoadEvery);
+        static bool NodeLand(Enemy e, int i, int j) => NodeLandRaw(e, i, j) && (InBounds == null || InBounds(NodePos(e, i, j)));
         static bool SegLand(Enemy e, int i0, int j0, int i1, int j1)
         {
+            bool outside = i1 < 0 || j1 < 0 || i1 >= e.netA.Count || j1 >= e.netB.Count;
+            if (InBounds != null && (outside || !InBounds(NodePos(e, i1, j1)))) return false;   // 12-14 VR：船、没有地块遮罩的城区也不往屏障外的路口开（MR 照旧，不改出生分布）
             if (e.type == "boat" || e.zone.mask == null) return true;
-            if (i1 < 0 || j1 < 0 || i1 >= e.netA.Count || j1 >= e.netB.Count) return false;
+            if (outside) return false;
             int R = CityConst.RoadEvery, gx = Mathf.Min(i0, i1) * R, gy = Mathf.Min(j0, j1) * R;
             if (i0 != i1) return e.zone.CellLand(gx + 1, gy) && e.zone.CellLand(gx + 2, gy) && NodeLand(e, i1, j1);
             return e.zone.CellLand(gx, gy + 1) && e.zone.CellLand(gx, gy + 2) && NodeLand(e, i1, j1);
@@ -105,19 +112,37 @@ namespace Monster.Game
             }
             e.zone = z; e.netA = na; e.netB = nb;
             // 12-08：城区缺了街区，路网也跟着缺 —— 从路网边上（少于四个方向能走）的路口进场
-            var edgeN = new List<(int, int)>(); var anyN = new List<(int, int)>();
+            var edgeN = new List<(int, int)>(); var anyN = new List<(int, int)>(); var entryN = new List<(int, int)>();
+            // 12-14 VR 有屏障：从屏障外的城边路口开进来（那个路口要有一段路通进屏障里，第一段路就是开进场的过程），之后只在屏障里走；空降的机甲直接落在里面
+            bool entry = InBounds != null && e.type != "mech";
             for (int i = 0; i < na.Count; i++)
                 for (int j = 0; j < nb.Count; j++)
                 {
-                    if (!Allowed(e, j) || !NodeLand(e, i, j)) continue;
-                    anyN.Add((i, j)); int k = 0;
+                    if (!Allowed(e, j) || !NodeLandRaw(e, i, j)) continue;
+                    bool inside = InBounds == null || InBounds(NodePos(e, i, j));
+                    int k = 0;
                     foreach (var (di, dj) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) }) if (SegLand(e, i, j, i + di, j + dj)) k++;
-                    if (k < 4) edgeN.Add((i, j));
+                    if (inside) anyN.Add((i, j));
+                    if (inside && k < 4) edgeN.Add((i, j));
+                    else if (entry && !inside && k > 0) entryN.Add((i, j));
                 }
+            if (entryN.Count > 0) edgeN = entryN;   // 有屏障外的入口就从入口开进来；没有（路网整个在屏障里）照旧从路网边上的路口进场
             if (TrafficNear != null && e.type != "mech")
             {
                 var clear = edgeN.FindAll(n => !TrafficNear(NodePos(e, n.Item1, n.Item2), R(e) + 0.02f * Scale));
                 if (clear.Count > 0) edgeN = clear;
+            }
+            // 12-14 VR：不从别的敌车正占着的入口进（一下来好几辆时挤在同一个入口排成一串，前车让车、后车顶着前车，全卡在屏障外打不到）
+            if (InBounds != null && tickGame != null && e.type != "mech")
+            {
+                float rr = 0.25f * Scale;
+                var free = edgeN.FindAll(n =>
+                {
+                    var np = NodePos(e, n.Item1, n.Item2);
+                    foreach (var o in tickGame.enemies) if (!o.dead && o.zone == z && Types.TryGetValue(o.type, out var To) && !To.fly && (o.pos - np).sqrMagnitude < rr * rr) return false;
+                    return true;
+                });
+                if (free.Count > 0) edgeN = free;
             }
             var pick = edgeN.Count > 0 ? edgeN : anyN.Count > 0 ? anyN : new List<(int, int)> { (0, 0) };
             (e.i, e.j) = rng.Pick(pick);
@@ -205,7 +230,7 @@ namespace Monster.Game
                 float reach = re + 0.012f * Scale + step, hw = re * 0.55f;
                 // 只让还在开的车流：MR 里怪兽一来车流就全部刹停、不再走 —— 那时照原设计冲过去（轻型撞飞、重型碾扁，见 GameView.RamCars），不然敌车一直等在停着的车后面不动
                 // 12-13 路口 / 弯道里：车头斜着，扫描带会扫到停在停止线前等它的车 —— 两边互相等死；这里只看车身真会不会碰上，尽快开出路口
-                if (corner || selfIn) { if (HitsCar(e, step, e.waitT < 4f)) return true; }   // 等了 4 秒还过不去（装甲车太长，转弯车头探进对向车道顶着停车线前的车）：城里车不再等，照常开，车头碰上就撞开（EnemyView → RamCars）；远景车一直让
+                if (corner || selfIn || Arriving(e) && e.waitT > 3f) { if (HitsCar(e, step, e.waitT < 4f)) return true; }   // 12-14 屏障外正开进场的：等 3 秒以后也只看车身真会不会碰上（不在城边一直排着、打不到也进不来）   // 等了 4 秒还过不去（装甲车太长，转弯车头探进对向车道顶着停车线前的车）：城里车不再等，照常开，车头碰上就撞开（EnemyView → RamCars）；远景车一直让
                 else
                 {
                     foreach (var tr in Monster.Traffic.Live) if (tr && tr.isActiveAndEnabled && !(Monster.Traffic.Halt && !tr.flowing) && tr.CarAhead(e.pos, e.fwd, reach, hw)) return true;
@@ -218,6 +243,7 @@ namespace Monster.Game
                 {
                     if (!ob.t) continue; var d = ob.t.position - e.pos; float along = Vector3.Dot(d, e.fwd);
                     if (along <= 0 || along > re + ob.r + 0.008f * Scale + step || Mathf.Abs(Vector3.Dot(d, right)) > re * 0.7f + ob.r * 0.5f) continue;
+                    if (e.waitT > 2.5f) ob.rammed = true;   // 12-14 军车不陪着堵：等 2.5 秒就硬顶（失控打横的车本来要堵 8～20 秒，敌车卡在入口进不来）
                     if (!ob.pushing) { ob.push = 99; ob.pushDir = Vector3.Dot(d, right) >= 0 ? right : -right; ob.pushScale = Scale; }   // 往它本来偏的那一侧顶（离开警车的行车线）
                     return true;
                 }
@@ -269,11 +295,12 @@ namespace Monster.Game
             bool turnOut = e.pi >= 0 && done < rc && Adjacent(e, e.pi, e.pj, e.i, e.j) && Vector2.Dot(Dir(e, e.pi, e.pj, e.i, e.j), d1) < 0.9f;
             if (turnIn || turnOut) speed *= 0.6f;   // 弯里减速
             float step = speed * dt;
+            if (e.yieldT > 0) { e.yieldT -= dt; return; }   // 12-14 正在让路：原地等（往后倒由顶住它的那辆每帧推着走，见 BackUp）
             if (Yield(e, step, turnIn || turnOut))
             {
                 e.waitT += dt;
                 // 被停着不动的车堵了 8 秒（等红灯排队不算 —— 一个红灯最多 5 秒多）：掉头换条路走（车头限速转过来，见下面）
-                if (e.waitT > 8 && e.prog < 0.7f) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; }
+                if (e.waitT > 8 && e.prog < 0.7f && !Arriving(e)) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; }   // 屏障外正进场的不掉头（掉回去还是屏障外的入口）
                 return;
             }
             float prog0 = e.prog, a0 = e.a, b0 = e.b;
@@ -296,9 +323,32 @@ namespace Monster.Game
             if (dm > mv) { p = e.pos + d * (mv / dm); d = p - e.pos; }
             var nf = e.fwd; if (d.sqrMagnitude > 1e-10f) nf = Vector3.RotateTowards(e.fwd, d.normalized, 200f * Mathf.Deg2Rad * dt, 0);
             // 12-13 兜底：这一步会压进别的敌车（或压得更深）就不走 —— 进度退回、算作等待（等 8 秒照样掉头换路，顶牛不会卡死）
-            if (BumpsEnemy(e, p, nf)) { e.prog = prog0; e.a = a0; e.b = b0; e.waitT += dt; if (e.waitT > 8 && e.prog < 0.7f) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; } return; }
+            bool bumped = BumpsEnemy(e, p, nf, out var blk);
+            if (bumped)
+            {
+                // 12-14 两车在路口互相等死（装甲车长，停在路口前的车头探进了横穿车的路线：它在等路口里的车先走，路口里的车又蹭不过它的车头）：挡路那辆停着的往后倒一点让开
+                // 它会一点点往前蹭（一动等待就清零），所以给它一个 1.2 秒的让路状态：不往前、只往后倒；自己正在让路的不能反过来叫别人让；只管同样开向这个路口的（已经开出路口的车让它自己开走，冻住它反而堵死）
+                if (e.waitT > 1.5f && e.yieldT <= 0 && blk != null && blk.ni == e.ni && blk.nj == e.nj && !blk.parked && blk.state == EState.Move && blk.type != "mech" && !Types[blk.type].fly) { blk.yieldT = 1.2f; BackUp(blk, speed * 0.4f * dt); }
+            }
+            if (bumped) { e.prog = prog0; e.a = a0; e.b = b0; e.waitT += dt; if (e.waitT > 8 && e.prog < 0.7f && !Arriving(e)) { (e.i, e.ni) = (e.ni, e.i); (e.j, e.nj) = (e.nj, e.j); e.prog = 1 - e.prog; e.xi = e.xj = -1; e.pi = -1; e.waitT = 0; } return; }
             e.waitT = 0;
             e.fwd = nf; e.pos = p;
+        }
+        // 12-14 沿自己的车道倒 d（世界单位）：倒到弯道里、会压上后面的敌车 / 民用车就不倒
+        static void BackUp(Enemy o, float d)
+        {
+            if (o.netA == null || o.segLen < 0.001f || o.type == "mech") return;
+            float rc = Mathf.Min(CornerR(o), o.segLen * 0.45f), done = o.prog * o.segLen - d;
+            if (done < rc + 0.002f) return;
+            float np = done / o.segLen; var d1 = Dir(o, o.i, o.j, o.ni, o.nj);
+            float a = Mathf.Lerp(o.netA[o.i], o.netA[o.ni], np), b = Mathf.Lerp(o.netB[o.j], o.netB[o.nj], np);
+            var ab = new Vector2(a, b) + new Vector2(d1.y, -d1.x) * (0.022f * Scale);
+            var p = o.zone.Point(ab.x, ab.y, 0.0004f);
+            if (BumpsEnemy(o, p, o.fwd)) return;
+            float re = R(o), reach = re + 0.012f * Scale, hw = re * 0.55f;
+            foreach (var tr in Monster.Traffic.Live) if (tr && tr.isActiveAndEnabled && tr.CarAhead(o.pos, -o.fwd, reach, hw)) return;
+            if (VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && VrTraffic.Inst.CarAhead(o.pos, -o.fwd, reach, hw)) return;
+            o.prog = np; o.a = a; o.b = b; o.pos = p;
         }
         // 两辆敌车的车身（按长方形：半长 0.95R、半宽 0.55R，随朝向转）重不重叠
         // 两个车身（长方形：a 半长 / 半宽 = A，b = B，随朝向转）重不重叠（分离轴，两边各看一遍）
@@ -310,8 +360,10 @@ namespace Monster.Game
             if (Mathf.Abs(Vector3.Dot(d, fa)) > A.x + B.x * c + B.y * sn || Mathf.Abs(Vector3.Dot(d, sa)) > A.y + B.x * sn + B.y * c) return false;
             return Mathf.Abs(Vector3.Dot(d, fb)) <= B.x + A.x * c + A.y * sn && Mathf.Abs(Vector3.Dot(d, sb)) <= B.y + A.x * sn + A.y * c;
         }
-        static bool BumpsEnemy(Enemy e, Vector3 p, Vector3 f)
+        static bool BumpsEnemy(Enemy e, Vector3 p, Vector3 f) => BumpsEnemy(e, p, f, out _);
+        static bool BumpsEnemy(Enemy e, Vector3 p, Vector3 f, out Enemy blk)
         {
+            blk = null;
             var g = tickGame; if (g == null || e.type == "mech") return false;   // 机甲直接踩过去
             var A = FootOf(e) + new Vector2(0.002f, 0.001f) * Scale;   // 留 2mm / 1mm 余量
             foreach (var o in g.enemies)
@@ -319,8 +371,8 @@ namespace Monster.Game
                 if (o == e || o.dead || o.air || o.zone != e.zone || !Types.TryGetValue(o.type, out var To) || To.fly) continue;
                 var B = FootOf(o);
                 if (!Overlap(p, f, A, o.pos, o.fwd, B)) continue;
-                if (!Overlap(e.pos, e.fwd, A, o.pos, o.fwd, B)) return true;                    // 本来没碰着：不许压进去
-                if ((p - o.pos).sqrMagnitude < (e.pos - o.pos).sqrMagnitude - 1e-9f) return true;   // 本来就碰着（比如刚生成）：只许往外走
+                if (!Overlap(e.pos, e.fwd, A, o.pos, o.fwd, B)) { blk = o; return true; }                    // 本来没碰着：不许压进去
+                if ((p - o.pos).sqrMagnitude < (e.pos - o.pos).sqrMagnitude - 1e-9f) { blk = o; return true; }   // 本来就碰着（比如刚生成）：只许往外走
             }
             return false;
         }
@@ -335,7 +387,7 @@ namespace Monster.Game
         public static Enemy Spawn(MonsterGame game, string type, Zone zone = null, int station = -1)
         {
             var T = Types[type];
-            var rng = game.rng;
+            var rng = game.rng; tickGame = game;   // 12-14 出生时就认当前这局（入口占用判断要看本局的敌车；重进关后 Tick 还没跑过时它指着上一局）
             var head = game.headPos;
             var e = new Enemy { id = eid++, type = type, hp = T.hp, maxHp = T.hp, station = station, cd = 1 + rng.Next() * 1.5f };
             if (T.ground)
@@ -352,7 +404,13 @@ namespace Monster.Game
                 if (zones.Count == 0) return null;
                 var zz = type == "mech" ? zones[0] : rng.Pick(zones);
                 PlaceOnRoad(e, zz, rng);
-                if (T.fixedPos) { e.i = e.ni = rng.Int(0, e.netA.Count - 1); e.j = e.nj = rng.Int(0, e.netB.Count - 1); e.prog = 1; e.pos = NodePos(e, e.i, e.j, 0.004f); }
+                if (T.fixedPos)
+                {
+                    // 12-14：原来随机挑任意路口（可能在水里 / 屏障外），现在只挑能站的路口（试 40 次，都不行才退回随机）
+                    int fi = rng.Int(0, e.netA.Count - 1), fj = rng.Int(0, e.netB.Count - 1);
+                    for (int k = 0; k < 40; k++) { int ti = rng.Int(0, e.netA.Count - 1), tj = rng.Int(0, e.netB.Count - 1); if (Allowed(e, tj) && NodeLand(e, ti, tj)) { fi = ti; fj = tj; break; } }
+                    e.i = e.ni = fi; e.j = e.nj = fj; e.prog = 1; e.pos = NodePos(e, e.i, e.j, 0.004f);
+                }
                 if (type == "mech")
                 {
                     // 11-13：空降要有过程 —— 先预警（落点上一个靶标，MechWarn 秒），再从高处减速降下来（MechFall 秒），落地蹲一下站起来（MechRise 秒）才开打
@@ -386,6 +444,7 @@ namespace Monster.Game
             var head = game.headPos;
             var rng = game.rng; tickGame = game;
             e.t += dt; e.cd -= dt;
+            if (Arriving(e)) e.cd = Mathf.Max(e.cd, 0.6f);   // 12-14 还在 VR 屏障外（正开进场）：不开火 —— 玩家打不到它，它也不打玩家
             if (e.type == "mech" && e.state == EState.Held) { TickMechHeld(game, e, dt); return; }
             if (e.state != EState.Move) return;
             if (game.Winning) { e.cd = Mathf.Max(e.cd, 9); e.burst = 0; e.charging = false; if (e.lockT > 0) { e.lockT = 0; e.cd = 9; } if (e.phase == "dive") e.phase = "leave"; }   // 胜利过程：全体停火（不再开火、取消导弹锁定、俯冲的拉起），等着撤离

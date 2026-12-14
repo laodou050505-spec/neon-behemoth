@@ -153,7 +153,7 @@ namespace Monster
         /// </summary>
         /// <summary>12-14 把这辆车（船）往 push（世界坐标）撞开，dur 秒后回到原线接着走</summary>
         public static void Kick(Car c, Vector3 push, float dur) { if (c == null) return; c.kick = push; c.kickT = 0; c.kickDur = dur; }
-        public class Obstacle { public Transform t; public float r, push, pushScale = 1; public Vector3 pushDir; public bool pushing, fixedObs; public Vector2 foot; public float holdUntil; }   // holdUntil：这之前不许被顶开（Time.time；失控打横的车要堵一阵）   // foot：占地半长 / 半宽（世界单位，0 = 按圆 r 算）   // fixedObs：推不动（倒在水里的岸桥），后面的车 / 船只能等它沉下去
+        public class Obstacle { public Transform t; public float r, push, pushScale = 1, ramFail; public Vector3 pushDir; public bool pushing, fixedObs, rammed; public Vector2 foot; public float holdUntil; }   // holdUntil：这之前不许被顶开（Time.time；失控打横的车要堵一阵）   // foot：占地半长 / 半宽（世界单位，0 = 按圆 r 算）   // fixedObs：推不动（倒在水里的岸桥），后面的车 / 船只能等它沉下去   // rammed：12-14 敌方装甲车在它后面等急了、要强行顶开（失控横着的车不再等司机回神）；ramFail：硬顶时找不到落点累计了多久（够 1.5 秒就碾过去）
         public static readonly List<Obstacle> Obstacles = new();
         /// <summary>12-13 世界坐标 p（半宽 hw，世界单位）压不压任何一条车道（顶开残骸前找落点用）</summary>
         public static bool OnAnyLane(Vector3 p, float hw)

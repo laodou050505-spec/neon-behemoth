@@ -280,10 +280,11 @@ namespace Monster.Game
                         if (d.age < 0.5f) d.t.rotation = d.rb * Quaternion.Euler(Mathf.Sin(d.age * 26f) * 3f * (1 - d.age / 0.5f), 0, 0);   // 停下那一下车身点头
                         else if (d.age < 0.6f) d.t.rotation = d.rb;
                         if (d.age > d.stuck && Mathf.Repeat(d.age, 0.5f) < dt) TryRecover(d);   // 回过神：每半秒试一次能不能回车道
-                        if (d.age > d.stuck + 10f) { d.phase = 3; d.obs.holdUntil = Time.time; }   // 一直回不去：司机弃车跑了，车留在那儿（后面的车把它顶开）
+                        if (d.age > d.stuck + 10f || d.obs.rammed) { d.phase = 3; d.obs.holdUntil = Time.time; }   // 12-14 后面的军车等急了硬顶：也当弃车（车身让它顶走）   // 一直回不去：司机弃车跑了，车留在那儿（后面的车把它顶开）
                         break;
                     case 2:
                     {
+                        if (d.obs.rammed) { d.phase = 3; d.age = 0; d.obs.holdUntil = Time.time; break; }   // 12-14 倒车回车道时被军车硬顶：不倒了，让它顶走
                         // 摆正：慢慢倒一点、打方向回到自己车道，车头对准车道方向
                         float u = Mathf.Clamp01(d.age / 1.6f), e = u * u * (3 - 2 * u);
                         d.t.SetPositionAndRotation(Bez2(d.ra2, d.rh2, d.b, e), Quaternion.Slerp(d.rb, d.rr, e));
