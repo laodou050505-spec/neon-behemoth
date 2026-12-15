@@ -66,10 +66,19 @@ namespace Monster.Game
             for (int i = -nh; i <= nh; i++) for (int j = -nh; j <= nh; j++) owner[i + NN, j + NN] = 1;
             // 12-12 港湾关：岸线以左是海（BuildHarbor 的海面一直铺到地平线），这些格子先占住不盖楼，分完街区再清零（没有街区 = 不画路、不跑车）
             float shore = VrLevels.On ? VrLevels.ShoreLeft : 0;
-            bool Wet(int i) => shore > 0 && i * P + (P - road) / 2 <= -shore + 0.01f;
+            // 12-15 有桥的关：海只到对岸（FarShore），对岸那边照常盖楼铺路
+            float far = VrLevels.On ? VrLevels.FarShore : 0;
+            bool Wet(int i) => shore > 0 && i * P + (P - road) / 2 <= -shore + 0.01f && (far <= 0 || i * P - (P - road) / 2 >= -far - 0.01f);
             if (shore > 0) for (int i = -NN; i <= NN; i++) if (Wet(i)) for (int j = -NN; j <= NN; j++) if (owner[i + NN, j + NN] == 0) owner[i + NN, j + NN] = -1;
             int nextId = 2;
             var blocks = new List<(int ci, int cj, int m, byte k)>();
+            // 12-15 对岸桥头堡那块街区（桥轴在玩家前方 1 个街区、对岸第一排）：铺成广场、不盖楼，VrBridge 在上面盖桥头堡
+            if (far > 0)
+            {
+                var bh = VrBridge.FarHeadBlock();
+                if (Mathf.Abs(bh.x) <= NN && Mathf.Abs(bh.y) <= NN && owner[bh.x + NN, bh.y + NN] == 0)
+                { int id = nextId++; owner[bh.x + NN, bh.y + NN] = id; kind[bh.x + NN, bh.y + NN] = 3; blocks.Add((bh.x, bh.y, 1, 3)); }
+            }
             // 大街区先占（外圈七合一 → 中圈三合一），剩下的格子再按小街区填
             foreach (var (m, r0) in new[] { (7, 22f), (3, 9f), (1, 0f) })
             {

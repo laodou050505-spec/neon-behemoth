@@ -14,6 +14,7 @@ namespace Monster.Game
             "police" => new PoliceBlock(),
             "market" => new MarketOpen(),
             "docks" => new DocksOpen(),
+            "bridge" => new BridgeOpen(),
             _ => null,
         };
     }
@@ -192,5 +193,25 @@ namespace Monster.Game
             if (!said && !quick && t > 4.6f) { said = true; MonsterAudio.Voice("vr4_horn", true); }
         }
         public void End() { if (d) d.LightAll(); }
+    }
+
+    /// <summary>12-15 2-2：吊桥亮灯 —— 睁眼后桥底下一艘货轮鸣笛，拉索从桥塔边上开始一对一对往两头亮起青光，桥面两侧的灯带跟着亮；
+    /// 码头模块（VrDocks）照样建：船能打</summary>
+    public class BridgeOpen : VrEntry.IOpening
+    {
+        VrDocks d; VrBridge b; Vector3 hornAt; bool horn; int lit;
+        public void Begin(CityLayout city, CityBuilder builder, GameView view, Vector3 c, Vector3 r, Vector3 f)
+        {
+            d = VrDocks.Build(builder, view, false);
+            b = VrBridge.Build(builder, view, false);
+            hornAt = c - r * (VrBridge.PylonL + 0.6f) + f * 0.6f + Vector3.up * 0.2f;   // 桥下航道
+        }
+        public void Tick(float t, bool quick)
+        {
+            float tHorn = quick ? 0.3f : 2.0f, tLamp = quick ? 0.6f : 3.2f, gap = quick ? 0.06f : 0.22f;
+            if (!horn && t > tHorn) { horn = true; MonsterAudio.Play("sfx_horn", hornAt, quick ? 0.5f : 0.8f, 1); }
+            if (b) while (lit < 11 && t > tLamp + lit * gap) b.LightStep(lit++);
+        }
+        public void End() { if (b) b.LightAll(); if (d) d.LightAll(); }
     }
 }

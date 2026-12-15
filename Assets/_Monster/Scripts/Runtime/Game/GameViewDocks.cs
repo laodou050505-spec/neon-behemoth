@@ -23,6 +23,7 @@ namespace Monster.Game
         readonly HashSet<Flying> flyHit = new();
         static readonly Color WaterC = new(0.62f, 0.86f, 0.98f, 0.6f), FoamC = new(0.8f, 0.95f, 1f, 0.5f);
         VrDocks docks; bool docksLooked;
+        VrBridge bridge; float bridgeLookT;   // 2-2 大桥（换关时城被清掉，bridge 变成 null，每秒重新找一次）
         VrDocks Docks { get { if (!docks && !docksLooked) { foreach (var s in propSources) if (s is VrDocks d) docks = d; docksLooked = docks; } return docks; } }
 
         /// <summary>水花：p 在水面上，size 是世界尺寸（水柱高约 1.2 倍）</summary>
@@ -64,12 +65,14 @@ namespace Monster.Game
             }
             UpdateKnocks(dt);
             // 扔出去的东西砸到码头（每样只算一次）
-            if (Docks)
+            if (!bridge && Time.time > bridgeLookT) { bridge = FindAnyObjectByType<VrBridge>(); bridgeLookT = Time.time + 1; }
+            if (Docks || bridge)
             {
                 foreach (var f in game.flying)
                 {
                     if (f.prop == null && f.chunk == null || flyHit.Contains(f)) continue;
-                    if (Docks.HitPoint(f.pos, f.vel, 0.012f, 2) > 0) flyHit.Add(f);
+                    if (Docks && Docks.HitPoint(f.pos, f.vel, 0.012f, 2) > 0) flyHit.Add(f);
+                    else if (bridge && bridge.HitPoint(f.pos, f.vel, 0.012f) > 0) flyHit.Add(f);   // 2-2 斜拉索：每样东西只断一次（最多两根），接着往前飞
                 }
                 if (flyHit.Count > 0) flyHit.RemoveWhere(f => !game.flying.Contains(f));
             }

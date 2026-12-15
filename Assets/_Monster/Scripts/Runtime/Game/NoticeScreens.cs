@@ -198,7 +198,7 @@ namespace Monster.Game
             Head(vrLevelDeco, "全境沉浸 · VR");
             for (int i = 0; i < VrLevels.All.Length; i++)
             {
-                int vi = i; float y = 0.055f - i * 0.055f, x = XL(y);
+                int vi = i; float y = 0.055f - i * (VrLevels.All.Length > 4 ? 0.046f : 0.055f), x = XL(y);   // 12-15 加了 2-2 共 5 关：行距收到 4.6cm，最后一行离“返回”还有 6cm
                 var d = VrLevels.All[i];
                 var it = new NoticeItem(paper, d.id + "  " + d.name, new Vector2(x, y), 0.032f, 0.2f, () => GoVr(vi), 1.6f);
                 it.enabled = i <= VrLevels.Unlocked;

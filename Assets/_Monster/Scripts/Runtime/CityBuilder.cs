@@ -536,7 +536,7 @@ namespace Monster
         };
 
         readonly Dictionary<string, Material> signMats = new();
-        Material SignMaterial(string n)
+        public Material SignMaterial(string n)
         {
             if (signMats.TryGetValue(n, out var m) && m) return m;
             m = new Material(CityMaterials.Toon) { name = "sign_" + n, enableInstancing = true };

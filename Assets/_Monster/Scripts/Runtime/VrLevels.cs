@@ -46,6 +46,9 @@ namespace Monster
             public string water;
             public int waterFrom = 2;        // 水从玩家视角的第几列往左（含）开始
             public Vector2Int[] yards;       // 集装箱堆场街区（不盖楼，堆集装箱当弹药）
+            // 12-15 2-2 霓虹大桥：斜拉桥从这块街区里的桥头堡开出来，往左跨海到对岸（Game/VrBridge.cs）。一个元素；这块不盖楼、不放塔站 / 立牌。
+            //   有桥的关不放岸桥 / 集装箱，海只到对岸（FarShore），船道挪到主跨底下
+            public Vector2Int[] bridge;
             public Def Copy() => (Def)MemberwiseClone();
         }
 
@@ -93,6 +96,19 @@ namespace Monster
                 rules = 4, time = "night", seal = 110, armor = 3, tip = "集装箱能整只抓起来扔：砸电站最快",
                 water = "left", opening = "docks", voice = "vr4_start",
             },
+            // 2-2 霓虹大桥（场景二 霓虹港湾）：左手边仍是海，但海那边 4.4 米处是对岸的城；一座倒 Y 单塔斜拉桥从左前方的桥头堡开出去、跨海落到对岸的桥头堡。
+            //   桥头堡伸手就砸得到；桥塔立在离岸 1.4 米的海里，塔顶高过眼睛；货轮从主跨底下过。
+            //   四座塔：左前第二圈（挨着桥头）、右前、正右、正后第二圈；电站各挨着自己的塔在近圈。规则借 MR「入夜大桥」（夜里、维修车）
+            new Def
+            {
+                id = "2-2", name = "霓虹大桥",
+                holes = new[] { new Vector2Int(4, 4) },
+                bridge = new[] { new Vector2Int(3, 5) },
+                towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(4, 2) },
+                stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
+                rules = 3, time = "night", seal = 110, armor = 3, tip = "斜拉索能打断：桥面没了拉索就会塌",
+                water = "left", opening = "bridge",
+            },
         };
 
         public static int Current;
@@ -122,7 +138,7 @@ namespace Monster
         {
             if (!Turned(d)) return d;
             var c = d.Copy();
-            c.holes = Z(d, d.holes); c.yards = Z(d, d.yards); c.avenues = Z(d, d.avenues); c.towers = Z(d, d.towers); c.stations = Z(d, d.stations);
+            c.holes = Z(d, d.holes); c.yards = Z(d, d.yards); c.bridge = Z(d, d.bridge); c.avenues = Z(d, d.avenues); c.towers = Z(d, d.towers); c.stations = Z(d, d.stations);
             if (d.board.HasValue) c.board = Z(d, d.board.Value);
             return c;
         }
@@ -130,6 +146,10 @@ namespace Monster
         public static Vector3 Front = Vector3.forward, Right = Vector3.right;
         /// <summary>港湾关：岸线离玩家多远（米，在玩家左边）；没有水 = 0</summary>
         public static float ShoreLeft;
+        /// <summary>12-15 有桥的关：对岸岸线离玩家多远（米，玩家左边；落在远景街区网格的一条马路内沿上）；0 = 海一直铺到地平线</summary>
+        public static float FarShore;
+        /// <summary>12-15 对岸离玩家隔几个远景街区（街区间距 3 格；对岸岸线 = 第 FarBlocks 条马路的内沿）</summary>
+        public const int FarBlocks = 7;
 
         /// <summary>按玩家此刻的位置 / 朝向摆城区（真实尺寸）：一整块方城，玩家在正中</summary>
         public static List<Zone> Zones(Vector3 head, Vector3 fwd, float groundY)
@@ -142,11 +162,12 @@ namespace Monster
             bool turned = Turned(d);
             Vector3 zu = turned ? fwd : right, zv = turned ? -right : fwd;   // 港湾关：u = 正前、v = 左（水在 v 正方向）
             var z = new Zone("vr", ZoneKind.Floor, c - zu * (W / 2) - zv * (W / 2), zu, zv, W, W, turned);
-            ShoreLeft = 0;
+            ShoreLeft = 0; FarShore = 0;
             if (turned)
             {
                 z.waterRows = cols - (1 + 3 * (d.blocks - 1 - d.waterFrom));   // 例：waterFrom 2 → 城区 zy ≥ 6 是水，最后一行陆地是沿岸那条路
                 ShoreLeft = (cols - z.waterRows) * CityConst.Cell * K - W / 2;
+                if (d.bridge != null) { float P = 3 * CityConst.Cell * K, road = CityConst.Cell * K; FarShore = (FarBlocks + 0.5f) * P - road / 2; }   // 例：7.5 × 0.6 − 0.1 = 4.4 米
             }
             var mask = new bool[d.blocks, d.blocks];
             for (int x = 0; x < d.blocks; x++) for (int y = 0; y < d.blocks; y++) mask[x, y] = true;
@@ -156,6 +177,7 @@ namespace Monster
             z.mask = mask; z.market = d.market;
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
             if (d.yards != null) { z.yards = new bool[d.blocks, d.blocks]; foreach (var y in d.yards) { mask[y.x, y.y] = false; z.yards[y.x, y.y] = true; } }
+            if (d.bridge != null) foreach (var b in d.bridge) mask[b.x, b.y] = false;   // 12-15 桥头堡那块：VrBridge 自己盖
             var bb = BoardBlock(d, out var bv); mask[bb.x, bb.y] = false; z.board = bb; z.boardView = bv;   // 12-12 状态立牌的空地：不盖楼
             z.signBlock = SignBlock(d, bb, bv);   // 12-12 关名灯箱的招牌楼
             return new List<Zone> { z };
@@ -188,7 +210,7 @@ namespace Monster
             if (d.board.HasValue) return d.board.Value;
             int mid = d.blocks / 2; turnedNow = Turned(d);
             var used = new HashSet<Vector2Int>();
-            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards }) if (a != null) foreach (var p in a) used.Add(p);
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge }) if (a != null) foreach (var p in a) used.Add(p);
             Vector2Int best = new(mid, mid + 2); float bestS = float.MaxValue;
             for (int bx = mid - 2; bx <= mid + 2; bx++) for (int by = mid - 2; by <= mid + 2; by++)
             {
@@ -227,7 +249,7 @@ namespace Monster
             var br = BlockRel(board.x, board.y, mid); float bth = Mathf.Atan2(br.x, br.y) * Mathf.Rad2Deg;
             float bHalf = BoardHalf(tut, view) + 3;   // 和 VrEntry.BuildSign 的遮挡判定一致
             var used = new HashSet<Vector2Int> { board };
-            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards }) if (a != null) foreach (var p in a) used.Add(p);
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge }) if (a != null) foreach (var p in a) used.Add(p);
             Vector2Int best = new(-1, -1); float bestS = float.MaxValue;
             for (int bx = mid - 3; bx <= mid + 3; bx++) for (int by = mid - 3; by <= mid + 3; by++)
             {

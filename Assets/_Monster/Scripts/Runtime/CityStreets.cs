@@ -821,6 +821,9 @@ namespace Monster
             // 12-12 VR 港湾：整片海一直铺到地平线（两头各伸 40 设计米、往外 45 设计米 ≈ 真实 80 / 90 米，远处融进地平线雾）
             bool sea = Monster.VrLevels.On;
             if (sea) { a0 = -40; a1 = z.w + 40; wid = 45; }
+            // 12-15 2-2 霓虹大桥：海只到对岸（远景城在 FarShore 那边接着盖）；这关是滨海大道，不放岸桥 / 集装箱 / 靠港货轮
+            bool farShore = sea && Monster.VrLevels.FarShore > 0, docks = !farShore;
+            if (farShore) wid = (Monster.VrLevels.FarShore - Monster.VrLevels.ShoreLeft) / Monster.VrLevels.K;
             // 12-08 外侧那条河（整片是水）：上游头接着更高一段河就齐着边，否则是一道岸；下游头齐着边（那里是瀑布口，见 CityRock.BuildRiverFall）
             bool riverStrip = z.rock && z.LandRows <= 0;
             if (riverStrip) { a0 = RiverAbove(z) ? 0 : 0.012f; a1 = z.w + 0.002f; }   // 港口在地块上：水面伸到地块边（设计尺寸 3.5cm ≈ 真实 2.5cm，地块外沿 3cm），对岸那侧着色器自己淡出
@@ -848,12 +851,17 @@ namespace Monster
             var quay = PM("#b9b0a2", 0.0016f); var quayDark = PM("#6b625a", 0.0012f);
             Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
             Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
+            if (farShore)
+            {   // 对岸岸沿：和这边同一种石砌岸沿（顶面在对岸陆地那侧、立面朝海）
+                Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb + wid + 0.004f, 0), new Vector3(z.w + 80, 0.006f, 0.008f), "FarQuayEdge", Face(z, Vector2.up));
+                Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + wid - 0.0008f, -0.002f), new Vector3(z.w + 80, 0.0075f, 0.0016f), "FarQuayWall", Face(z, Vector2.up));
+            }
             // 岸桥（三台）：门架腿（沿岸 ±5cm、垂直岸线 2.4cm）要落在码头作业带上、不压楼；不行就沿岸挪一挪
             var crane = HarborMesh("sts_crane", 2);
             var craneA = new List<float>();
             const float craneB = 0.038f;   // 岸桥中心离岸线（腿离岸边石沿留出 1cm）
             // 窄河道（地板上的河只有一行沿河路）：岸桥后伸臂会伸出城区压到旁边的桌子，不放
-            for (int k = 0; k < 3 && wb >= 0.16f; k++)
+            for (int k = 0; k < 3 && wb >= 0.16f && docks; k++)
             {
                 float a0c = 0.3f + k * (z.w - 0.6f) / 2f;
                 foreach (var d in new[] { 0f, 0.05f, -0.05f, 0.1f, -0.1f })
@@ -881,7 +889,7 @@ namespace Monster
                 }
             var box = new Dictionary<(bool, int), Mesh>();
             var rng = new Rng((uint)(z.w * 1000) + 77);
-            for (float a = 0.1f; a < z.w - 0.1f && wb >= 0.16f; a += 0.1f)   // 窄河道（只有一行沿河路）没有堆场，不放集装箱
+            for (float a = 0.1f; a < z.w - 0.1f && wb >= 0.16f && docks; a += 0.1f)   // 窄河道（只有一行沿河路）没有堆场，不放集装箱
             {
                 if (craneA.Any(ca => Mathf.Abs(ca - a) < 0.11f)) continue;   // 岸桥门架底下留空（腿离中心 5cm + 长箱半长 4.5cm + 1.5cm 余量）
                 if (!Free(z, a, wb - 0.03f, 0.045f, 0.02f)) continue;
@@ -895,7 +903,7 @@ namespace Monster
                     }
             }
             // 12-12 VR 港湾：中间那台岸桥底下靠着一艘装了半船箱子的货轮（概念图 19：码头正在装卸）
-            if (sea && craneA.Count > 0)
+            if (sea && craneA.Count > 0 && docks)
             {
                 float ca = craneA.OrderBy(x => Mathf.Abs(x - z.w / 2)).First();
                 var sm = HarborMesh("container_ship", 7);
@@ -910,8 +918,11 @@ namespace Monster
             // 船道两头各收进一座带顶建筑（城区外 GateE 处开口，见 CityLaneEnds.BuildBoatGates），终点在开口里 GateIn（再加车道的 0.05 起止余量）
             const float GateE = 4f;
             float ba0 = sea ? -GateE - GateIn - 0.05f : a0, ba1 = sea ? z.w + GateE + GateIn + 0.05f : a1;
-            if (sea) BuildBoatGates(z, t, wb, -GateE, z.w + GateE);
-            foreach (var (b, dir) in sea ? new[] { (wb + 0.2f, 1), (wb + 0.42f, -1) } : new[] { (wb + wid * 0.32f, 1), (wb + wid * 0.6f, -1) })
+            // 12-15 有桥的关：两条船道挪到主跨底下（离岸 0.9 / 1.12 设计米 = 玩家左边 2.8 / 3.24 米；桥塔在 2.4 米，桥面在这里离水 0.32 米以上，货轮 0.21 米过得去），
+            //   船闸 / 船台大棚跟着整体往海里挪（开口宽度不变，两条船道间距和 2-1 一样）
+            float laneShift = farShore ? 0.7f : 0;
+            if (sea) BuildBoatGates(z, t, wb + laneShift, -GateE, z.w + GateE);
+            foreach (var (b, dir) in sea ? new[] { (wb + 0.2f + laneShift, 1), (wb + 0.42f + laneShift, -1) } : new[] { (wb + wid * 0.32f, 1), (wb + wid * 0.6f, -1) })
             {
                 var L = new Traffic.Lane { alongU = true, p0 = z.Point(dir > 0 ? ba0 : ba1, b, 0.0006f), dir = z.u * dir, s0 = 0.05f, s1 = (ba1 - ba0) - 0.05f };
                 float s = L.s0 + rng.Range(0.05f, 0.4f);

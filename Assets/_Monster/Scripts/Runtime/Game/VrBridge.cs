@@ -1,0 +1,621 @@
+// 12-15 VR 2-2 霓虹大桥：倒 Y 单塔斜拉桥（概念图 概念图/19_全境沉浸_霓虹港湾/2-2_霓虹大桥.png；原创造型：单根倒 Y 钢灰塔 + 青色拉索）。
+// 世界坐标直接摆（不挂在放大 2 倍的城区根节点下），按玩家进关时的正前 F / 左 Lv：
+//   · 桥轴在玩家前方 fwd0（= 桥头堡那块街区的中线），沿 Lv 往左跨海；“L” = 离玩家往左的水平距离（米）
+//   · 近端桥头堡（Tools/blender_bridge.py 的 bridge_head）在近圈左前那块街区，车行门洞朝海；对岸同一个模型掉头放在对岸第一排街区
+//   · 桥塔（bridge_pylon）立在 L=PylonL 的海里；桥面顶高 H(L)（离水面）：两头 0.12（= 门洞底 8 米），主跨中间拱到 0.33，货轮从主跨底下过
+//   · 拉索 44 根：两个索面 × 边跨 / 主跨 × 11，上端在塔柱两侧锚块（和 Blender 同一公式），下端在桥面护栏顶
+// 模型比例：真实 1 米 = 世界 0.015 米（城区 0.0075 × VR 放大 2）。
+// 玩法（关卡提示“斜拉索能打断：桥面没了拉索就会塌”）：
+//   · 扔出去的东西擦到拉索（GameViewDocks 每帧问 HitPoint）→ 闪白、迸火花、钢索绷断声，断口两头各自回弹缩短：上半截挂在塔上晃，下半截甩过护栏垂下去，青光熄灭
+//   · 主跨断够 MainBreak 根 → 塌桥（凡事有过程）：预警（吱呀、灯带和剩下的索乱闪、桥面轻颤、桥上的车急刹）→ 剩下的索一根接一根崩、桥面从中间往下沉
+//     → 中间断开，两半各绕自己的支点翻下去（连车一起），砸进海里溅起水柱 → 慢慢沉没；两头的车停在断口前排队
+//   · 船（两条航道都在主跨底下）：预警一响，桥下的船鸣笛全速冲出去，没进桥下的停在桥外；桥下清空了才往下塌（最多等 6 秒），沉完放行
+//   · 边跨底下有两座墩撑着：索断了不塌
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Monster.Game
+{
+    public class VrBridge : MonoBehaviour
+    {
+        public const float S = 0.015f;                    // 真实米 → 世界米
+        public const float PylonL = 2.4f;                 // 桥塔离玩家（往左）
+        public const float H0 = 0.12f, Hc = 0.33f;        // 桥头 / 拱顶桥面高（离水面）
+        public const float CrestL = 3.0f, RampIn = 0.8f, RampOut = 4.6f;
+        public const float HalfW = 0.13f, Depth = 0.024f; // 桥面半宽（含护栏）/ 箱梁高
+        const float HeadNearL = 0.6f;                     // 近端桥头堡中心
+        public static float HeadFarL => VrLevels.FarShore + 0.4f;   // 对岸桥头堡中心（对岸第一排街区中线）
+
+        /// <summary>桥面顶离水面的高度：两头平、中间按余弦拱起（近岸一段缓、对岸一段陡一点）</summary>
+        public static float H(float L)
+        {
+            if (L <= RampIn || L >= RampOut) return H0;
+            if (L <= CrestL) return H0 + (Hc - H0) * (1 - Mathf.Cos(Mathf.PI * (L - RampIn) / (CrestL - RampIn))) * 0.5f;
+            return H0 + (Hc - H0) * (1 + Mathf.Cos(Mathf.PI * (L - CrestL) / (RampOut - CrestL))) * 0.5f;
+        }
+
+        /// <summary>桥头堡所在街区（玩家视角坐标，bx 右 / by 前）；没有桥 = null</summary>
+        public static Vector2Int? HeadBlock { get { var d = VrLevels.All[Mathf.Clamp(VrLevels.Current, 0, VrLevels.All.Length - 1)]; return d.bridge != null && d.bridge.Length > 0 ? d.bridge[0] : null; } }
+        /// <summary>对岸桥头堡在远景街区网格里的坐标（i 往右、j 往前；玩家所在街区 = 0,0）</summary>
+        public static Vector2Int FarHeadBlock() { var hb = HeadBlock ?? new Vector2Int(3, 5); return new Vector2Int(-(VrLevels.FarBlocks + 1), hb.y - 4); }
+
+        public class Cable { public Transform t; public MeshRenderer r; public Vector3 top, foot; public int side, span, k; public bool lit, broken; }
+        public readonly List<Cable> cables = new();
+        class Car { public Transform t; public float L, v; public int dir; }
+        /// <summary>断索的一半：绕锚点甩（角弹簧 + 阻尼）、长度回弹缩短；frozen = 已经跟着桥面掉下去，不再模拟</summary>
+        class Half { public Transform t; public Vector3 anchor, dir, w, target; public float len, lenT, flash, age; public bool frozen; public int seg = -1; }
+        readonly List<Half> halves = new();
+        /// <summary>桥面分段（按 L）：近端 / 塔区 / 主跨前半 / 主跨后半 / 对岸端。主跨两半各挂在自己的铰点（pivot）下，塌的时候绕铰点翻下去</summary>
+        class Seg { public float a, b; public Transform pivot, holder; public Vector3 axis, tip; public float ang, angV, sinkV; public bool loose, tipSplash, gone; public readonly List<MeshRenderer> leds = new(); }
+        Seg[] segs; int cur;
+        public const int MainBreak = 8;   // 主跨（22 根）断几根就塌
+        int cstate; float ct, snapT;
+        readonly List<Traffic> boats = new(); readonly Dictionary<Traffic.Car, (float cruise, float accel)> boatHeld = new(); bool hornDone;
+        GameView view; Material cableFlash;
+        public bool Collapsed => cstate >= 3;
+        public int State => cstate;   // 0 完好 / 1 预警 / 2 下沉 / 3 翻落 / 4 沉完（巡检脚本读）
+        readonly List<Car> cars = new();
+        public Transform root;
+        Vector3 C, F, Lv; float waterY, fwd0;
+        Material palMat, cableOn, cableOff, ledOn, ledOff;
+        public float speed = 0.11f;
+        public int Cables => cables.Count;
+
+        // ───── 坐标 ─────
+        /// <summary>桥面顶中线上一点（L：往左的距离；x：沿 F 的横向偏移；y：离桥面顶）</summary>
+        public Vector3 P(float L, float x = 0, float y = 0) => C + F * (fwd0 + x) + Lv * L + Vector3.up * (waterY - C.y + H(L) + y);
+        /// <summary>世界坐标 → 桥坐标 (L 往左距离, x 横向偏离桥轴, y 离桥面顶)：巡检 / 打击判定用</summary>
+        public Vector3 Local(Vector3 w) { float L = Vector3.Dot(w - C, Lv); return new Vector3(L, Vector3.Dot(w - C, F) - fwd0, w.y - (waterY + H(L))); }
+        public float NearHeadL => HeadNearL;
+        Vector3 Tan(float L) => (P(L + 0.01f) - P(L - 0.01f)).normalized;
+
+        public static VrBridge Build(CityBuilder builder, GameView view, bool lit)
+        {
+            var hb = HeadBlock; if (hb == null || view == null) return null;
+            var go = new GameObject("VrBridge"); go.transform.SetParent(builder.root, true); var b = go.AddComponent<VrBridge>(); b.root = go.transform;   // 挂在城市根下：换关时跟着城一起清掉
+            b.view = view; b.signMat = builder.SignMaterial("neonbay");
+            foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) if (tr.name == "Boats") b.boats.Add(tr);
+            var z = view.game.city.zones[0];
+            b.C = z.Center; b.F = VrLevels.Front; b.Lv = -VrLevels.Right;
+            b.waterY = b.C.y + 0.0028f * VrLevels.K;   // 和 CityStreets.Waterline 一致（城区比例 × VR 放大）
+            b.fwd0 = (hb.Value.y - 4) * 3 * CityConst.Cell * VrLevels.K;
+            b.BuildAll(lit);
+            return b;
+        }
+
+        // ───── 静态件合并：同材质的零件攒到一起，最后每种材质一个网格 ─────
+        readonly Dictionary<(int, Material), List<CombineInstance>> parts = new();
+        void Add(Mesh m, Matrix4x4 mx, Material mat)
+        {
+            if (!parts.TryGetValue((cur, mat), out var l)) parts[(cur, mat)] = l = new List<CombineInstance>();
+            l.Add(new CombineInstance { mesh = m, transform = mx });
+        }
+        int SegOf(float L) { for (int i = 0; i < segs.Length; i++) if (L < segs[i].b) return i; return segs.Length - 1; }
+        /// <summary>方块：底面中心在 pos，size = (沿桥, 高, 横向)，按桥轴摆（可再给一个额外旋转）</summary>
+        void Box(Vector3 pos, Vector3 size, Material mat, Quaternion? rot = null)
+        {
+            var q = rot ?? Quaternion.LookRotation(F, Vector3.up);   // 本地 z = 横向（F），x = 往右（-Lv）
+            Add(CityMeshes.Box(), Matrix4x4.TRS(pos, q, new Vector3(size.x, size.y, size.z)), mat);
+        }
+        void Flush()
+        {
+            foreach (var kv in parts)
+            {
+                var (si, mat) = kv.Key; var sg = segs[si];
+                var m = new Mesh { name = "bridge_" + mat.name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                m.CombineMeshes(kv.Value.ToArray(), true, true); m.RecalculateBounds();
+                var g = new GameObject("Bridge_" + mat.name); g.transform.SetParent(sg.holder, false);
+                g.AddComponent<MeshFilter>().sharedMesh = m;
+                var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat;
+                if (mat == ledOff || mat == ledOn) { sg.leds.Add(r); r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; }
+            }
+            parts.Clear();
+        }
+
+        static Material Toon(string hex, float outline = 0.0016f)
+        {
+            var m = new Material(CityMaterials.Toon) { name = "bridge_" + hex.TrimStart('#') };
+            m.SetColor("_BaseColor", CityMaterials.Hex(hex)); m.SetFloat("_OutlineWidth", outline);
+            return m;
+        }
+
+        /// <summary>Blender 模型（真实米）读进来按 S 缩放，色板格 0 换成 body 格</summary>
+        static Mesh Model(string n, int body)
+        {
+            var go = Resources.Load<GameObject>($"Modules/harbor/{n}");
+            var src = go ? go.GetComponentInChildren<MeshFilter>().sharedMesh : null;
+            if (!src) return null;
+            var m = Object.Instantiate(src); m.name = n;
+            var v = m.vertices; var uv = m.uv;
+            for (int i = 0; i < v.Length; i++) { v[i] *= S; if (uv[i].x < 1f / 16f) uv[i].x = (body + 0.5f) / 16f; }
+            m.vertices = v; m.uv = uv; CityMeshes.BakeSmoothNormals(m); m.RecalculateBounds();
+            return m;
+        }
+
+        void BuildAll(bool lit)
+        {
+            var (pal, emi) = CityBuilder.CarPalette();
+            palMat = new Material(CityMaterials.Toon) { name = "bridge_pal" };
+            palMat.SetTexture("_BaseMap", pal); palMat.SetTexture("_EmissionMap", emi);
+            palMat.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f)); palMat.SetFloat("_NightGlow", 1); palMat.SetFloat("_OutlineWidth", 0.0016f);
+            var asphalt = Toon("#2c2b33", 0.0012f); var conc = Toon("#8f97a3"); var concD = Toon("#5d6470"); var barrier = Toon("#b5bcc6", 0.0012f);
+            var steel = Toon("#9aa3ad", 0.001f);
+            var yellow = CityMaterials.Glow("#ffcf4a", 0.9f); var white = CityMaterials.Glow("#e9edf2", 0.7f);
+            ledOn = new Material(CityMaterials.Glow("#3ef0ff", 2.2f)) { name = "bridge_led_on" };
+            ledOff = new Material(CityMaterials.Glow("#0d2a33", 0.4f)) { name = "bridge_led_off" };
+            cableOn = new Material(CityMaterials.Glow("#3ef0ff", 1.8f)) { name = "bridge_cable_on" };
+            cableOff = new Material(CityMaterials.Glow("#1b3c47", 0.5f)) { name = "bridge_cable_off" };
+            var lampHead = CityMaterials.Glow("#fff1c8", 2.0f);
+
+            float La = HeadNearL, Lb = HeadFarL;
+            cableFlash = CityMaterials.Glow("#f4feff", 3.2f);
+            // 分段：铰点在箱梁底（主跨前半铰在塔区那头、后半铰在对岸墩那头）
+            float[] cut = { La, 2.25f, 2.55f, 3.42f, VrLevels.FarShore - 0.12f, Lb };
+            segs = new Seg[5];
+            for (int i = 0; i < 5; i++)
+            {
+                var sg = segs[i] = new Seg { a = cut[i], b = cut[i + 1] };
+                float hl = i == 3 ? sg.b : sg.a;
+                var hinge = P(hl, 0, -Depth);
+                sg.pivot = new GameObject("BridgeSeg" + i).transform; sg.pivot.SetParent(root, false); sg.pivot.SetPositionAndRotation(hinge, Quaternion.identity);
+                sg.holder = new GameObject("Holder").transform; sg.holder.SetParent(sg.pivot, false); sg.holder.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                if (i == 2 || i == 3)
+                {   // 翻下去的转轴：让自由端往下走
+                    var free = (i == 2 ? Lv : -Lv); var ax = Vector3.Cross(free, Vector3.down).normalized;
+                    if (Vector3.Dot(Quaternion.AngleAxis(5, ax) * free, Vector3.down) < 0) ax = -ax;
+                    sg.axis = ax; sg.tip = P(i == 2 ? sg.b : sg.a, 0, -Depth);
+                }
+            }
+            // ── 桥面：沿桥轴扫掠横截面（护栏 + 外挑翼缘 + 斜腹板 + 底板 + 沥青面 + 车道线 + 翼缘外侧的青色灯带），每段单独扫（段与段之间是伸缩缝）
+            for (cur = 0; cur < 5; cur++) {
+            float s0 = segs[cur].a, s1 = segs[cur].b;
+            var secs = new List<float>(); for (float L = s0; L < s1 - 0.005f; L += 0.04f) secs.Add(L); secs.Add(s1 - (cur < 4 ? 0.0015f : 0));
+            // 横截面折线（x 横向、y 离桥面顶）：从右侧护栏内侧开始绕一圈回到左侧护栏内侧
+            var loop = new (float x, float y, int mat)[]
+            {
+                (0.118f, 0f, 0), (0.118f, 0.012f, 0), (0.13f, 0.012f, 0), (0.13f, -0.006f, 1), (0.105f, -0.006f, 1), (0.08f, -Depth, 1),
+                (-0.08f, -Depth, 1), (-0.105f, -0.006f, 1), (-0.13f, -0.006f, 1), (-0.13f, 0.012f, 0), (-0.118f, 0.012f, 0), (-0.118f, 0f, 0),
+            };
+            Sweep(secs, loop, new[] { barrier, concD });
+            Sweep(secs, new[] { (-0.118f, 0f, 0), (0.118f, 0f, 0) }, new[] { asphalt }, open: true);   // 沥青面
+            Sweep(secs, new[] { (-0.0028f, 0.0004f, 0), (-0.0008f, 0.0004f, 0) }, new[] { yellow }, open: true);   // 中央双黄线
+            Sweep(secs, new[] { (0.0008f, 0.0004f, 0), (0.0028f, 0.0004f, 0) }, new[] { yellow }, open: true);
+            Sweep(secs, new[] { (0.1f, 0.0004f, 0), (0.104f, 0.0004f, 0) }, new[] { white }, open: true);         // 车行道边线
+            Sweep(secs, new[] { (-0.104f, 0.0004f, 0), (-0.1f, 0.0004f, 0) }, new[] { white }, open: true);
+            // 青色灯带：翼缘外侧面往外 0.8mm，一条 3mm 高
+            var ledMat = lit ? ledOn : ledOff;
+            Sweep(secs, new[] { (0.1308f, -0.0012f, 0), (0.1308f, -0.0045f, 0) }, new[] { ledMat }, open: true);   // 往下走 = 法线朝外
+            Sweep(secs, new[] { (-0.1308f, -0.0045f, 0), (-0.1308f, -0.0012f, 0) }, new[] { ledMat }, open: true);
+            }
+            cur = 0;
+
+            // ── 桥墩：边跨两座辅助墩 + 对岸岸边一座（主跨中间留给航道）：承台 + 双柱 + 盖梁 + 支座
+            foreach (float L in new[] { 1.15f, 1.8f, VrLevels.FarShore - 0.12f })
+            {
+                cur = L > 4 ? 4 : 0;
+                float top = waterY + H(L) - Depth;   // 箱梁底
+                var bp = C + F * fwd0 + Lv * L; bp.y = waterY - 0.02f;
+                Box(bp, new Vector3(0.07f, 0.03f, 0.26f), concD);                                   // 承台（露出水面 1cm）
+                foreach (var sx in new[] { -1f, 1f })
+                {
+                    var cp = bp + F * (sx * 0.075f); cp.y = waterY + 0.01f;
+                    Add(CityMeshes.Cylinder(10), Matrix4x4.TRS(cp, Quaternion.identity, new Vector3(0.024f, top - 0.012f - cp.y, 0.024f)), conc);
+                    var bb = bp + F * (sx * 0.075f); bb.y = top - 0.0022f;
+                    Box(bb, new Vector3(0.014f, 0.0024f, 0.014f), steel);                            // 支座
+                }
+                var cap = bp; cap.y = top - 0.012f; Box(cap, new Vector3(0.04f, 0.0098f, 0.24f), conc);   // 盖梁
+            }
+
+            // ── 桥塔 + 两头桥头堡（Blender 模型）
+            var py = Model("bridge_pylon", 6);
+            if (py) Place(py, C + F * fwd0 + Lv * PylonL + Vector3.up * (waterY - C.y), Lv, "BridgePylon");
+            var hd = Model("bridge_head", 6);
+            if (hd)
+            {
+                HeadSign(Place(hd, C + F * fwd0 + Lv * La + Vector3.up * (waterY - C.y + H0 - 8f * S), Lv, "BridgeHeadNear"));
+                HeadSign(Place(hd, C + F * fwd0 + Lv * Lb + Vector3.up * (waterY - C.y + H0 - 8f * S), -Lv, "BridgeHeadFar"));
+            }
+
+            // ── 路灯：两侧护栏内，每 0.32 米一盏（错开），灯臂伸向车道
+            int li = 0;
+            for (float L = 0.95f; L < VrLevels.FarShore - 0.05f; L += 0.16f, li++)
+            {
+                cur = SegOf(L);
+                float sx = li % 2 == 0 ? 1 : -1; var b = P(L, sx * 0.112f);
+                Box(b, new Vector3(0.0026f, 0.07f, 0.0026f), steel, Quaternion.LookRotation(F, Vector3.up));
+                var arm = P(L, sx * 0.104f, 0.068f); Box(arm, new Vector3(0.0022f, 0.0022f, 0.018f), steel);
+                Box(P(L, sx * 0.097f, 0.0655f), new Vector3(0.006f, 0.0025f, 0.008f), lampHead);
+            }
+
+            // ── 拉索
+            var pylonBase = C + F * fwd0 + Lv * PylonL + Vector3.up * (waterY - C.y);
+            for (int span = 0; span < 2; span++)
+                for (int k = 0; k < 11; k++)
+                    for (int side = 0; side < 2; side++)
+                    {
+                        float sx = side == 0 ? 1 : -1, sy = span == 0 ? -1 : 1;
+                        float zr = 78f + 2f * k, half = 3.6f + (2.7f - 3.6f) * (zr - 66.8f) / (100f - 66.8f);
+                        var top = pylonBase + F * (sx * (half + 0.45f) * S) + Lv * (sy * 1.2f * S) + Vector3.up * (zr * S);
+                        float Lf = span == 0 ? PylonL - (0.22f + k * 0.115f) : PylonL + 0.22f + k * 0.17f;
+                        var foot = P(Lf, sx * 0.124f, 0.012f);
+                        cur = SegOf(Lf);
+                        Box(foot + Vector3.down * 0.0015f, new Vector3(0.012f, 0.004f, 0.01f), steel);   // 锚头护罩（坐在护栏顶上）
+                        var c = new Cable { side = side, span = span, k = k, top = top, foot = foot };
+                        var g = new GameObject("BridgeCable"); g.transform.SetParent(root, false);
+                        var d = top - foot;
+                        g.transform.SetPositionAndRotation(foot, Quaternion.FromToRotation(Vector3.up, d));
+                        g.transform.localScale = new Vector3(0.0042f, d.magnitude, 0.0042f);
+                        g.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(6);
+                        c.r = g.AddComponent<MeshRenderer>(); c.r.sharedMaterial = lit ? cableOn : cableOff; c.r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        c.t = g.transform; c.lit = lit;
+                        cables.Add(c);
+                    }
+            cur = 0;
+            Flush();
+
+            // ── 桥上车流：两条车道（往对岸走右侧 = +F 一侧），从桥头堡门洞里的坡道上来、开进对岸门洞再沿坡道下去（不凭空出现 / 消失）
+            var rng = new System.Random(2202);
+            var carMat = new Material(CityMaterials.Toon) { name = "bridge_cars" };
+            carMat.SetTexture("_BaseMap", pal); carMat.SetTexture("_EmissionMap", emi);
+            carMat.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f)); carMat.SetFloat("_NightGlow", 1); carMat.SetFloat("_OutlineWidth", 0.0012f);
+            string[] kinds = { "sedan", "taxi", "suv", "van", "sedan", "sports", "pickup" };
+            foreach (int dir in new[] { 1, -1 })
+            {
+                // 一圈（CarL0 → CarL1，两头都藏在门洞里的坡道下）按车数均分再加点抖动：开到尽头跳回起点时接缝处的车距也够（以前随机摆，接缝处会叠车）
+                float ring = CarL1 - CarL0; int n = 7 + rng.Next(0, 3); float pitch = ring / n, off = (float)rng.NextDouble() * pitch;
+                for (int q = 0; q < n; q++)
+                {
+                    string kind = kinds[rng.Next(kinds.Length)];
+                    var m = CityBuilder.BakeCarMesh(kind, rng.Next(0, 9), false, VrLevels.K);
+                    if (!m) break;
+                    var g = new GameObject("BridgeCar"); g.transform.SetParent(root, false);
+                    g.AddComponent<MeshFilter>().sharedMesh = m; g.AddComponent<MeshRenderer>().sharedMaterial = carMat;
+                    float L = CarL0 + Mathf.Repeat(off + q * pitch + ((float)rng.NextDouble() - 0.5f) * pitch * 0.3f, ring);
+                    var car = new Car { t = g.transform, L = L, dir = dir, v = speed }; cars.Add(car); PoseCar(car);
+                }
+            }
+        }
+
+        const float CarL0 = 0.5f;
+        float CarL1 => HeadFarL + 0.1f;
+        void PoseCar(Car c)
+        {
+            float x = c.dir > 0 ? 0.05f : -0.05f;
+            // 门洞里的坡道：离开 / 进入桥头堡门洞 8cm 内往下沉到洞内路面以下（被楼板挡住）
+            float portalN = HeadNearL + 0.12f, portalF = HeadFarL - 0.12f;
+            float Sink(float L) => Mathf.Clamp01((portalN - L) / 0.08f) * 0.045f + Mathf.Clamp01((L - portalF) / 0.08f) * 0.045f;
+            Vector3 At(float L) => P(L, x) + Vector3.down * Sink(L);
+            var p = At(c.L);
+            var t = (At(c.L + c.dir * 0.01f) - At(c.L - c.dir * 0.01f)).normalized;
+            c.t.SetPositionAndRotation(p, Quaternion.LookRotation(t, Vector3.up));   // 车头顺着坡道 / 桥面纵坡
+        }
+
+        // ───── 打击：扔出去的东西擦到拉索 ─────
+        /// <summary>p / v：飞行物位置和速度，r：飞行物半径。这一帧扫过的线段离哪根没断的索够近就绷断它（每次最多两根）。返回断了几根</summary>
+        public int HitPoint(Vector3 p, Vector3 v, float r)
+        {
+            if (cstate >= 3) return 0;
+            var p0 = p - v * Mathf.Max(Time.deltaTime, 0.011f);   // 这一帧的起点：快的东西一帧能飞 4cm，只看终点会穿过去
+            int n = 0;
+            foreach (var c in cables)
+            {
+                if (c.broken) continue;
+                var (d, at) = SegDist(p0, p, c.foot, c.top);
+                if (d < r + 0.006f) { Snap(c, at, true); if (++n >= 2) break; }
+            }
+            return n;
+        }
+
+        /// <summary>两条线段的最近距离，返回（距离, 第二条线段上的最近点）</summary>
+        static (float, Vector3) SegDist(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
+        {
+            Vector3 u = a1 - a0, w = b1 - b0, r = a0 - b0;
+            float a = Vector3.Dot(u, u), e = Vector3.Dot(w, w), f = Vector3.Dot(w, r), s, t;
+            if (a < 1e-8f) { s = 0; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = Vector3.Dot(u, r), b = Vector3.Dot(u, w), den = a * e - b * b;
+                s = den > 1e-9f ? Mathf.Clamp01((b * f - c * e) / den) : 0;
+                t = (b * s + f) / e;
+                if (t < 0) { t = 0; s = Mathf.Clamp01(-c / a); } else if (t > 1) { t = 1; s = Mathf.Clamp01((b - c) / a); }
+            }
+            var pb = b0 + w * t; return (Vector3.Distance(a0 + u * s, pb), pb);
+        }
+
+        /// <summary>绷断一根索：原索藏掉，从断点拆成上下两半各自回弹。big = 被打断的（火花大、加怒气）；塌桥连锁崩断的 big=false</summary>
+        void Snap(Cable c, Vector3 at, bool big)
+        {
+            c.broken = true; c.r.enabled = false;
+            var d = c.top - c.foot; float len = d.magnitude, s = Mathf.Clamp(Vector3.Dot(at - c.foot, d) / (len * len), 0.08f, 0.92f);
+            Vector3 sx = F * (c.side == 0 ? 1 : -1), sy = Lv * (c.span == 0 ? -1 : 1);
+            // 上半截：挂在塔上的锚块，回弹缩短后朝下偏外垂着（往外、往跨中偏，避开往下张开的塔腿）
+            var up = MakeHalf(c.top, -d / len, len * (1 - s));
+            up.target = (Vector3.down + sx * 0.4f + sy * 0.3f).normalized; up.lenT = Mathf.Min(up.len * 0.3f, 0.3f);
+            up.w = Vector3.Cross(up.dir, up.target).normalized * 260f;   // 断那一下往外抽（度/秒）
+            // 下半截：锚在护栏顶，甩过护栏往外垂下去（不碰桥面、够不到水）
+            float Lf = Vector3.Dot(c.foot - C, Lv);
+            var lo = MakeHalf(c.foot, d / len, len * s);
+            lo.target = (Vector3.down * 0.8f + sx).normalized; lo.lenT = Mathf.Min(lo.len * 0.3f, H(Lf) * 0.55f, 0.12f);
+            lo.w = Vector3.Cross(lo.dir, lo.target).normalized * 320f; lo.seg = SegOf(Lf);
+            if (view)
+            {
+                view.Sparks(at, big ? 12 : 5, new Color(0.75f, 0.98f, 1f), big ? 0.3f : 0.18f);
+                if (big) { view.Shake(0.15f); view.game.AddRage(Cfg.RageMax * 0.03f); }
+            }
+            MonsterAudio.Play("sfx_twang", at, big ? 0.9f : 0.5f, Random.Range(0.92f, 1.12f));
+        }
+
+        Half MakeHalf(Vector3 anchor, Vector3 dir, float len)
+        {
+            var g = new GameObject("BridgeCableHalf"); g.transform.SetParent(root, false);
+            g.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(6);
+            var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = cableFlash; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var h = new Half { t = g.transform, anchor = anchor, dir = dir, len = len, flash = 0.15f };
+            halves.Add(h); PoseHalf(h); return h;
+        }
+        void PoseHalf(Half h)
+        {
+            h.t.SetPositionAndRotation(h.anchor, Quaternion.FromToRotation(Vector3.up, h.dir));
+            h.t.localScale = new Vector3(0.0042f, h.len, 0.0042f);
+        }
+        void UpdateHalves(float dt)
+        {
+            foreach (var h in halves)
+            {
+                if (h.frozen) continue;
+                if (h.flash > 0 && (h.flash -= dt) <= 0) h.t.GetComponent<MeshRenderer>().sharedMaterial = cableOff;   // 闪白 → 熄灭（断了就没电）
+                h.age += dt;
+                if (h.age < 1.5f && view && Random.value < dt * 7f) view.Sparks(h.anchor + h.dir * h.len, 2, new Color(0.75f, 0.98f, 1f), 0.08f);   // 断口还在漏电：间歇冒几颗火星，看得出这根断了
+                // 角弹簧：朝目标方向拉 + 阻尼，过冲几下停住（钢索甩两下才垂稳）
+                var torque = Vector3.Cross(h.dir, h.target) * (60f * Mathf.Rad2Deg) - h.w * 4f;
+                h.w += torque * dt;
+                float wm = h.w.magnitude; if (wm > 1e-3f) h.dir = (Quaternion.AngleAxis(wm * dt, h.w / wm) * h.dir).normalized;
+                h.len += (h.lenT - h.len) * (1 - Mathf.Exp(-9f * dt));   // 回弹缩短
+                PoseHalf(h);
+            }
+        }
+
+        // ───── 塌桥：0 完好 → 1 预警 → 2 下沉连锁崩索 → 3 断开翻落 → 4 沉完 ─────
+        void UpdateCollapse(float dt)
+        {
+            if (cstate == 0)
+            {
+                int n = 0; foreach (var c in cables) if (c.span == 1 && c.broken) n++;
+                if (n < MainBreak) return;
+                cstate = 1; ct = 0;
+                MonsterAudio.Play("sfx_creak", P(3.4f), 1f, 0.6f);
+                MonsterAudio.Play("sfx_skid", P(3.0f), 0.6f, 1f);
+                view?.Shake(0.3f);
+            }
+            ct += dt;
+            bool clear = cstate <= 3 && ClearBoats();   // 预警到翻落全程：桥下的船冲出去、新来的停在桥外
+            if (cstate == 1)
+            {   // 预警：灯带和剩下的主跨索乱闪、主跨轻颤，越来越厉害
+                float k = Mathf.Clamp01(ct / 1.6f);
+                bool on = Random.value > 0.25f + 0.5f * k;
+                for (int i = 2; i <= 3; i++) { foreach (var r in segs[i].leds) r.sharedMaterial = on ? ledOn : ledOff; segs[i].ang = Mathf.Sin(ct * 47f + i) * 0.25f * k; }
+                foreach (var c in cables) if (c.span == 1 && !c.broken && c.lit) c.r.sharedMaterial = Random.value > 0.3f + 0.4f * k ? cableOn : cableOff;
+                if (ct > 0.8f && ct - dt <= 0.8f) MonsterAudio.Play("sfx_creak", P(2.9f), 0.9f, 0.5f);
+                if (ct >= 1.6f && (clear || ct >= 6f)) { cstate = 2; ct = 0; snapT = 0; MonsterAudio.Play("sfx_collapse", P(3.4f), 1f, 0.8f); view?.Shake(0.45f); foreach (int i in new[] { 2, 3 }) foreach (var r in segs[i].leds) r.sharedMaterial = ledOff; }
+            }
+            else if (cstate == 2)
+            {   // 剩下的主跨索一根接一根崩（从跨中往塔），桥面从中间往下沉到 3°
+                if ((snapT -= dt) <= 0)
+                {
+                    snapT = 0.07f; Cable pick = null;
+                    foreach (var c in cables) if (c.span == 1 && !c.broken && (pick == null || c.k > pick.k)) pick = c;
+                    if (pick != null) Snap(pick, Vector3.Lerp(pick.foot, pick.top, Random.Range(0.3f, 0.7f)), false);
+                }
+                float k = Mathf.SmoothStep(0, 1, ct / 1.2f);
+                for (int i = 2; i <= 3; i++) segs[i].ang = 3f * k + Mathf.Sin(ct * 40f) * 0.15f;
+                if (ct >= 1.2f) BeginFall();
+            }
+            else if (cstate == 3)
+            {
+                bool all = true;
+                for (int i = 2; i <= 3; i++) { FallSeg(segs[i], dt); all &= segs[i].gone; }
+                if (all) { cstate = 4; ReleaseBoats(); }
+            }
+            for (int i = 2; i <= 3; i++) PoseSeg(segs[i]);
+        }
+
+        void BeginFall()
+        {
+            cstate = 3; ct = 0;
+            foreach (var c in cables) if (c.span == 1 && !c.broken) Snap(c, Vector3.Lerp(c.foot, c.top, 0.5f), false);
+            float a = segs[2].a, b = segs[3].b;
+            // 桥上的车、断索下半截跟着自己那段一起掉
+            for (int i = cars.Count - 1; i >= 0; i--)
+            {
+                var c = cars[i]; if (c.L <= a || c.L >= b) continue;
+                c.t.SetParent(segs[c.L < segs[2].b ? 2 : 3].holder, true); cars.RemoveAt(i);
+            }
+            foreach (var h in halves) if (h.seg == 2 || h.seg == 3) { h.frozen = true; h.t.SetParent(segs[h.seg].holder, true); }
+            MonsterAudio.Play("sfx_tower_down", P(3.4f), 1f, 0.9f);
+            if (view)
+            {
+                view.Shake(0.8f); view.HitStop(0.08f); view.game.AddRage(Cfg.RageMax * 0.3f);
+                // 跨中断口和两个铰点：混凝土崩碎的灰 + 钢筋拉断的火花
+                foreach (float L in new[] { segs[2].a, segs[2].b, segs[3].b }) { view.AddDust(P(L, 0, -Depth), 0.05f); view.Sparks(P(L, 0, -Depth * 0.5f), 10, new Color(1f, 0.8f, 0.45f), 0.25f); }
+            }
+        }
+
+        /// <summary>主跨的一半：先绕铰点加速翻（自由端砸水溅一下），翻到 70° 铰点那头也脱开整段掉下去（再溅一下），然后慢慢沉、沉没了藏掉</summary>
+        void FallSeg(Seg s, float dt)
+        {
+            if (s.gone) return;
+            if (!s.loose)
+            {
+                s.angV += (90f + s.ang * 6f) * dt; s.ang += s.angV * dt;
+                var tip = s.pivot.position + Quaternion.AngleAxis(s.ang, s.axis) * (s.tip - s.pivot.position);
+                if (!s.tipSplash && tip.y < waterY) { s.tipSplash = true; Splash(new Vector3(tip.x, waterY, tip.z), 0.22f); }
+                if (s.ang >= 70f) { s.loose = true; s.sinkV = 0.15f; }
+            }
+            else
+            {
+                float y0 = s.pivot.position.y;
+                s.sinkV = s.pivot.position.y > waterY ? s.sinkV + 1.4f * dt : Mathf.MoveTowards(s.sinkV, 0.04f, 2f * dt);   // 水上自由落体，入水后被水拖慢
+                s.pivot.position += Vector3.down * s.sinkV * dt;
+                s.ang = Mathf.MoveTowards(s.ang, 84f, 12f * dt);
+                if (y0 > waterY && s.pivot.position.y <= waterY) Splash(new Vector3(s.pivot.position.x, waterY, s.pivot.position.z), 0.18f);
+                if (s.pivot.position.y < waterY - 0.06f) { s.gone = true; s.pivot.gameObject.SetActive(false); }   // 最高的铰点那头也没进水里了：整段看不见，藏掉
+            }
+        }
+        void Splash(Vector3 p, float size)
+        {
+            view?.Splash(p, size); view?.Shake(0.35f);
+            MonsterAudio.Play("sfx_splash", p, 1f, 0.8f);
+        }
+        void PoseSeg(Seg s) { if (s.axis != Vector3.zero) s.pivot.rotation = Quaternion.AngleAxis(s.ang, s.axis); }
+
+        // ───── 车流：跟车（前车太近 / 前面是断口就刹），塌桥预警时全体急刹 ─────
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            UpdateHalves(dt);
+            UpdateCollapse(dt);
+            float ring = CarL1 - CarL0, gapA = segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;
+            foreach (var c in cars)
+            {
+                float target = speed;
+                if (cstate == 1 || cstate == 2) target = 0;
+                else
+                {
+                    float ahead = 9;
+                    foreach (var o in cars) if (o != c && o.dir == c.dir) { float d = Mathf.Repeat((o.L - c.L) * c.dir, ring); if (d > 1e-4f) ahead = Mathf.Min(ahead, d); }
+                    if (cstate >= 3)
+                    {
+                        if (c.dir > 0 && c.L < gapA) ahead = Mathf.Min(ahead, gapA - c.L + 0.05f);
+                        if (c.dir < 0 && c.L > gapB) ahead = Mathf.Min(ahead, c.L - gapB + 0.05f);
+                    }
+                    target = speed * Mathf.Clamp01((ahead - 0.1f) / 0.1f);
+                }
+                c.v = Mathf.MoveTowards(c.v, target, (target < c.v ? 0.35f : 0.12f) * dt);
+                c.L += c.dir * c.v * dt;
+                if (c.dir > 0 && c.L > CarL1) c.L -= ring;   // 减一整圈（保持车距），不是直接放回起点
+                if (c.dir < 0 && c.L < CarL0) c.L += ring;
+                PoseCar(c);
+            }
+        }
+
+        // ───── 船：塌桥前清空桥下 ─────
+        /// <summary>每帧（预警阶段）：压在桥面投影带里的船 + 它前面 2 米内的船全速冲出去；还没进来的停在带外。返回桥下是否已经清空</summary>
+        bool ClearBoats()
+        {
+            const float Band = HalfW + 0.03f;   // 桥面投影带半宽（加一点余量）
+            float La = segs[2].a - 0.15f, Lb = segs[3].b + 0.15f; bool clear = true;
+            var axis0 = C + F * fwd0;
+            foreach (var tr in boats)
+            {
+                if (!tr) continue;
+                foreach (var lane in tr.lanes)
+                {
+                    float fleeFrom = float.MaxValue;
+                    foreach (var c in lane.cars)
+                    {
+                        if (c.hidden || !c.t) continue;
+                        var pos = c.t.position; float L = Vector3.Dot(pos - C, Lv);
+                        if (L < La || L > Lb) continue;
+                        var fw = c.t.forward; float hl = c.len * tr.scale * 0.5f;
+                        float ext = hl * Mathf.Abs(Vector3.Dot(fw, F)) + hl * 0.45f * Mathf.Abs(Vector3.Dot(fw, Lv));
+                        float dz = Vector3.Dot(pos - axis0, F), head = Mathf.Sign(Vector3.Dot(lane.dir, F));
+                        bool inside = Mathf.Abs(dz) < ext + Band, before = dz * head < 0;   // before = 还没开到桥轴（正朝桥开）
+                        if (inside) { clear = false; Hold(c); c.cruise = 6f; c.accel = 0.3f; c.stopAt = -1; fleeFrom = Mathf.Min(fleeFrom, c.s); if (!hornDone) { hornDone = true; MonsterAudio.Play("sfx_horn", pos, 0.9f, 0.9f); } }
+                        else if (before)
+                        {   // 停在桥外：船头离投影带边 2 厘米（lane 坐标 = 世界 / scale）
+                            Hold(c); c.stopAt = c.s + (Mathf.Abs(dz) - ext - Band - 0.02f) / tr.scale; c.stopT = 9999;
+                        }
+                    }
+                    // 冲出去的船前面 2 米内的船也一起加速（别被前船挡在桥下）
+                    if (fleeFrom < float.MaxValue)
+                        foreach (var c in lane.cars) if (!c.hidden && c.t && c.s > fleeFrom && (c.s - fleeFrom) * tr.scale < 2f) { Hold(c); c.cruise = 6f; c.accel = 0.3f; c.stopAt = -1; }
+                }
+            }
+            return clear;
+        }
+        void Hold(Traffic.Car c) { if (!boatHeld.ContainsKey(c)) boatHeld[c] = (c.cruise, c.accel); }
+        /// <summary>桥沉完：放行停着的船，冲出去的恢复原速</summary>
+        void ReleaseBoats()
+        {
+            foreach (var kv in boatHeld) { var c = kv.Key; c.cruise = kv.Value.cruise; c.accel = kv.Value.accel; if (c.stopT > 999) { c.stopAt = -1; c.stopT = 0; } }
+            boatHeld.Clear();
+        }
+        void OnDestroy() { ReleaseBoats(); }
+
+        GameObject Place(Mesh m, Vector3 pos, Vector3 facing, string name)
+        {
+            var g = new GameObject(name); g.transform.SetParent(root, false);
+            g.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(facing, Vector3.up));
+            g.AddComponent<MeshFilter>().sharedMesh = m; g.AddComponent<MeshRenderer>().sharedMaterial = palMat;
+            return g;
+        }
+
+        Material signMat;
+        /// <summary>门楼门楣上的 NEON BAY 霓虹字牌：Blender 里留了 10.6×3.0 米的黑底板（前脸 y=11.35、中心 z=16.95），
+        /// 招牌图宽高比 4.4 → 9.67×2.2 米居中贴上，面片朝门洞外（模型本地 +Z），绝不拉伸</summary>
+        void HeadSign(GameObject head)
+        {
+            if (!signMat || !head) return;
+            var tex = signMat.GetTexture("_BaseMap"); float asp = tex ? tex.width / (float)tex.height : 4.4f;
+            float h = Mathf.Min(2.2f, 9.67f / asp), w = h * asp;
+            var g = new GameObject("NeonBaySign"); g.transform.SetParent(head.transform, false);
+            g.transform.localPosition = new Vector3(0, (16.95f - h * 0.5f) * S, 11.37f * S);
+            g.transform.localScale = new Vector3(w * S, h * S, 1);
+            g.AddComponent<MeshFilter>().sharedMesh = CityMeshes.SignQuad(0, 1);
+            var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = signMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        /// <summary>沿桥轴扫掠一条横截面折线（每段边单独法线 = 硬边）；open = 不闭合（单条面带）</summary>
+        void Sweep(List<float> secs, (float x, float y, int mat)[] prof, Material[] mats, bool open = false)
+        {
+            int n = prof.Length, segs = open ? n - 1 : n;
+            var vs = new List<Vector3>(); var ns = new List<Vector3>(); var uv = new List<Vector2>();
+            var tris = new List<int>[mats.Length]; for (int i = 0; i < mats.Length; i++) tris[i] = new List<int>();
+            for (int e = 0; e < segs; e++)
+            {
+                var a = prof[e]; var b = prof[(e + 1) % n]; int mi = Mathf.Clamp(a.mat, 0, mats.Length - 1);
+                for (int s = 0; s < secs.Count; s++)
+                {
+                    float L = secs[s]; var T = Tan(L); var N = Vector3.Cross(T, F).normalized; if (N.y < 0) N = -N;
+                    var o = P(L);
+                    var pa = o + F * a.x + N * a.y; var pb = o + F * b.x + N * b.y;
+                    var en = Vector3.Cross(T, pb - pa).normalized;   // 这条边的法线（朝截面外）
+                    vs.Add(pa); vs.Add(pb); ns.Add(en); ns.Add(en); uv.Add(new Vector2(0.5f, 0.5f)); uv.Add(new Vector2(0.5f, 0.5f));
+                    if (s > 0)
+                    {
+                        int i0 = vs.Count - 4;
+                        tris[mi].AddRange(new[] { i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2 });
+                    }
+                }
+            }
+            var m = new Mesh { name = "deck_sweep", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            m.SetVertices(vs); m.SetNormals(ns); m.SetUVs(0, uv); m.subMeshCount = mats.Length;
+            for (int i = 0; i < mats.Length; i++) m.SetTriangles(tris[i], i);
+            // 绕序：三角形法线要和边法线同向，反了就翻
+            for (int i = 0; i < mats.Length; i++)
+            {
+                var t = tris[i]; if (t.Count == 0) continue;
+                var fn = Vector3.Cross(vs[t[1]] - vs[t[0]], vs[t[2]] - vs[t[0]]);
+                if (Vector3.Dot(fn, ns[t[0]]) < 0) { for (int j = 0; j < t.Count; j += 3) (t[j + 1], t[j + 2]) = (t[j + 2], t[j + 1]); m.SetTriangles(t, i); }
+            }
+            m.RecalculateBounds();
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (tris[i].Count == 0) continue;
+                var sub = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; sub.SetVertices(vs); sub.SetNormals(ns); sub.SetUVs(0, uv); sub.SetTriangles(m.GetTriangles(i), 0);
+                Add(sub, Matrix4x4.identity, mats[i]);
+            }
+            Object.Destroy(m);
+        }
+
+        // ───── 开场“吊桥亮灯”：拉索从塔顶往两头一对一对亮，桥面灯带跟着亮 ─────
+        /// <summary>第 i 步点亮：同一个 k（离塔第几根）的四根索一起亮</summary>
+        public void LightStep(int k)
+        {
+            foreach (var c in cables) if (c.k == k && !c.broken && !c.lit) { c.lit = true; c.r.sharedMaterial = cableOn; }
+            if (k >= 3) SetLed(true);
+        }
+        public void LightAll() { for (int k = 0; k < 11; k++) LightStep(k); SetLed(true); }
+        void SetLed(bool on) { foreach (var s in segs) if (!(cstate >= 1 && (s == segs[2] || s == segs[3]))) foreach (var r in s.leds) r.sharedMaterial = on ? ledOn : ledOff; }
+    }
+}
