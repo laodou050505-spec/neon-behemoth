@@ -49,6 +49,12 @@ namespace Monster
             // 12-15 2-2 霓虹大桥：斜拉桥从这块街区里的桥头堡开出来，往左跨海到对岸（Game/VrBridge.cs）。一个元素；这块不盖楼、不放塔站 / 立牌。
             //   有桥的关不放岸桥 / 集装箱，海只到对岸（FarShore），船道挪到主跨底下
             public Vector2Int[] bridge;
+            // 12-15 场景三～五：场景件（"interchange" 立交 / "rail" 轻轨 / "terminal" 总站 / "hq" 集团总部 / "dome" 穹顶 / "summit" 之巅）
+            public string elev;
+            public Vector2Int[] clear;       // 空出来不盖楼的街区（匝道 / 站台 / 总站占的地）
+            public int mechStars, mechs;     // 机甲：通缉几星空降、一共几台（0 = 用借来那关的）
+            public bool chain;               // 4-1 电网：塔按顺序连成一串，前一座没倒，后一座的护盾打不掉
+            public bool finale;              // 5-2：最后一关，打赢接结局
             public Def Copy() => (Def)MemberwiseClone();
         }
 
@@ -107,7 +113,58 @@ namespace Monster
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(4, 2) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
                 rules = 3, time = "night", seal = 110, armor = 3, tip = "斜拉索能打断：桥面没了拉索就会塌",
-                water = "left", opening = "bridge",
+                water = "left", opening = "bridge", voice = "vr5_start",
+            },
+            // ═══ 场景三 霓虹枢纽（多层城市）═══
+            // 3-1 霓虹立交：两条高架快速路在右前方立体交叉 —— 低层（离地 0.15）从左到右横过正前方，高层（0.28）从身后到前方纵贯右手边，
+            //   右前那块街区空出来放一条弯匝道把两层接起来；两条路都一直伸到地平线的雾里，车流不断。每一跨高架都能打断（3 下），整跨砸到下面马路上当路障
+            new Def
+            {
+                id = "3-1", name = "霓虹立交",
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(6, 6) },
+                towers = new[] { new Vector2Int(3, 7), new Vector2Int(7, 4), new Vector2Int(2, 3), new Vector2Int(4, 2) },   // 不挨着高架线（护盾会擦到桥面）
+                stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(3, 4), new Vector2Int(4, 3) },
+                rules = 5, time = "night", seal = 115, armor = 3, tip = "高架一跨一跨都能打断：砸塌了砸到底下的车",
+                elev = "interchange", opening = "interchange", voice = "vr6_start",
+            },
+            new Def
+            {
+                id = "3-2", name = "霓虹轻轨",
+                holes = new[] { new Vector2Int(4, 4) },
+                towers = new[] { new Vector2Int(1, 6), new Vector2Int(6, 6), new Vector2Int(6, 3), new Vector2Int(5, 1) },   // 不挨着轻轨线（护盾会擦到桥面）
+                stations = new[] { new Vector2Int(5, 4), new Vector2Int(3, 3), new Vector2Int(5, 2), new Vector2Int(4, 6) },
+                rules = 6, time = "night", seal = 120, armor = 3, tip = "列车能整节抓下来扔；一巴掌拍上去整列脱轨",
+                elev = "rail", opening = "train", voice = "vr7_start",
+            },
+            new Def
+            {
+                id = "3-3", name = "霓虹总站",
+                holes = new[] { new Vector2Int(4, 4) },
+                clear = new[] { new Vector2Int(3, 6), new Vector2Int(4, 6), new Vector2Int(5, 6), new Vector2Int(3, 7), new Vector2Int(4, 7), new Vector2Int(5, 7), new Vector2Int(6, 5), new Vector2Int(6, 6), new Vector2Int(6, 7) },
+                towers = new[] { new Vector2Int(1, 4), new Vector2Int(2, 1), new Vector2Int(6, 2), new Vector2Int(7, 4) },
+                stations = new[] { new Vector2Int(4, 5), new Vector2Int(3, 3), new Vector2Int(5, 3), new Vector2Int(2, 5) },
+                rules = 7, time = "night", seal = 125, armor = 3, tip = "车队从右前方的高架上下来；穿过总站的列车照样能抓",
+                elev = "terminal", opening = "convoy", voice = "vr8_start",
+            },
+            new Def
+            {
+                id = "4-1", name = "霓虹电网",
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
+                // 链的顺序：左 → 左后 → 右后 → 右（沿外圈绕到身后再回来，链子都离玩家 1.5m 以上，不从头顶掠过）；电站 k 归塔 k，在它外侧隔壁。
+                //   前排留空给状态立牌（总部正前方不能挡）
+                towers = new[] { new Vector2Int(1, 5), new Vector2Int(2, 1), new Vector2Int(6, 1), new Vector2Int(7, 5) },
+                stations = new[] { new Vector2Int(1, 6), new Vector2Int(1, 1), new Vector2Int(7, 1), new Vector2Int(7, 6) },
+                rules = 5, time = "night", seal = 125, armor = 3, chain = true, tip = "电网串成一串：先拆第一座，下一座的护盾才会掉",
+                elev = "hq", opening = "broadcast", voice = "vr9_start",
+            },
+            new Def
+            {
+                id = "4-2", name = "霓虹卫队",
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
+                towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(6, 1), new Vector2Int(2, 1) },
+                stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(5, 2), new Vector2Int(3, 2) },
+                rules = 8, time = "night", seal = 125, armor = 3, mechStars = 1, mechs = 2, tip = "两台机甲守着总部：推它撞楼，撞出破绽再打",
+                elev = "hq", opening = "airdrop", voice = "vr10_start",
             },
         };
 
@@ -118,6 +175,8 @@ namespace Monster
             var d = Cur; var lv = Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].Clone();
             lv.name = d.name; if (d.time != null) lv.time = d.time; if (d.seal > 0) lv.seal = d.seal; if (d.armor > 0) lv.armor = d.armor; if (d.tip != null) lv.tip = d.tip;
             lv.towers = d.towers.Length; lv.power = Mathf.Max(1, d.stations.Length / Mathf.Max(1, d.towers.Length));
+            lv.backup = false;   // 12-15 VR 电站按手工表逐个取位：借来的备用电站会多占一个位置，VR 不用
+            if (d.mechStars > 0) lv.mechStars = d.mechStars; if (d.mechs > 0) lv.mechs = d.mechs;
             return lv;
         }
         // VR 自己的进度（和 MR 的区分开）：解锁到第几关、每关星数、进场演出看没看过（看过的再进走短版）
@@ -138,7 +197,7 @@ namespace Monster
         {
             if (!Turned(d)) return d;
             var c = d.Copy();
-            c.holes = Z(d, d.holes); c.yards = Z(d, d.yards); c.bridge = Z(d, d.bridge); c.avenues = Z(d, d.avenues); c.towers = Z(d, d.towers); c.stations = Z(d, d.stations);
+            c.holes = Z(d, d.holes); c.yards = Z(d, d.yards); c.bridge = Z(d, d.bridge); c.clear = Z(d, d.clear); c.avenues = Z(d, d.avenues); c.towers = Z(d, d.towers); c.stations = Z(d, d.stations);
             if (d.board.HasValue) c.board = Z(d, d.board.Value);
             return c;
         }
@@ -178,6 +237,7 @@ namespace Monster
             if (d.holes != null) { z.ruins = new bool[d.blocks, d.blocks]; foreach (var h in d.holes) z.ruins[h.x, h.y] = true; }   // 广场 = 塌楼，四周的路照常连通
             if (d.yards != null) { z.yards = new bool[d.blocks, d.blocks]; foreach (var y in d.yards) { mask[y.x, y.y] = false; z.yards[y.x, y.y] = true; } }
             if (d.bridge != null) foreach (var b in d.bridge) mask[b.x, b.y] = false;   // 12-15 桥头堡那块：VrBridge 自己盖
+            if (d.clear != null) { z.clear = new bool[d.blocks, d.blocks]; foreach (var b in d.clear) { mask[b.x, b.y] = false; z.clear[b.x, b.y] = true; } }   // 12-15 匝道 / 站台占的街区
             var bb = BoardBlock(d, out var bv); mask[bb.x, bb.y] = false; z.board = bb; z.boardView = bv;   // 12-12 状态立牌的空地：不盖楼
             z.signBlock = SignBlock(d, bb, bv);   // 12-12 关名灯箱的招牌楼
             return new List<Zone> { z };
@@ -210,7 +270,7 @@ namespace Monster
             if (d.board.HasValue) return d.board.Value;
             int mid = d.blocks / 2; turnedNow = Turned(d);
             var used = new HashSet<Vector2Int>();
-            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge }) if (a != null) foreach (var p in a) used.Add(p);
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge, d.clear }) if (a != null) foreach (var p in a) used.Add(p);
             Vector2Int best = new(mid, mid + 2); float bestS = float.MaxValue;
             for (int bx = mid - 2; bx <= mid + 2; bx++) for (int by = mid - 2; by <= mid + 2; by++)
             {
@@ -249,7 +309,7 @@ namespace Monster
             var br = BlockRel(board.x, board.y, mid); float bth = Mathf.Atan2(br.x, br.y) * Mathf.Rad2Deg;
             float bHalf = BoardHalf(tut, view) + 3;   // 和 VrEntry.BuildSign 的遮挡判定一致
             var used = new HashSet<Vector2Int> { board };
-            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge }) if (a != null) foreach (var p in a) used.Add(p);
+            foreach (var a in new[] { d.towers, d.stations, d.avenues, d.holes, d.yards, d.bridge, d.clear }) if (a != null) foreach (var p in a) used.Add(p);
             Vector2Int best = new(-1, -1); float bestS = float.MaxValue;
             for (int bx = mid - 3; bx <= mid + 3; bx++) for (int by = mid - 3; by <= mid + 3; by++)
             {
@@ -291,7 +351,7 @@ namespace Monster
         public static void Apply(LevelSpec s)
         {
             var d = Cur; s.vr = true; s.near = false;
-            s.towerBlocks = d.towers; s.stationBlocks = d.stations; s.towers = d.towers.Length;
+            s.towerBlocks = d.towers; s.stationBlocks = d.stations; s.towers = d.towers.Length; s.chain = d.chain;
         }
     }
 }

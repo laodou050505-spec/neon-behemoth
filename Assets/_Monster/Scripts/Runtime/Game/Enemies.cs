@@ -398,8 +398,9 @@ namespace Monster.Game
                 // 12-08：现实入侵的左翼是“陆地 + 一小片海湾”，陆地够大（≥ 3 行）就让地面单位进去，只有几乎全是水的城区才只放船
                 bool Wet(Zone z) => z.harbor && z.LandRows < 3;
                 if (type != "boat") { zones.RemoveAll(Wet); if (zone != null && Wet(zone)) zone = null; }
-                if (zone != null && (T.onlyZone == null || ZoneIs(zone, T.onlyZone))) zones = new List<Zone> { zone };   // 指定城区也要守“船只在港口”这类限制
-                else if (T.onlyZone != null) zones = zones.FindAll(z => ZoneIs(z, T.onlyZone)) is var f && f.Count > 0 ? f : game.city.zones.FindAll(z => ZoneIs(z, T.onlyZone));
+                var only = VrLevels.On && type == "mech" ? null : T.onlyZone;   // 12-15 VR 只有一个 Floor 城区：机甲（MR 限桌面城区）在 VR 里不挑城区，不然根本生不出来
+                if (zone != null && (only == null || ZoneIs(zone, only))) zones = new List<Zone> { zone };   // 指定城区也要守“船只在港口”这类限制
+                else if (only != null) zones = zones.FindAll(z => ZoneIs(z, only)) is var f && f.Count > 0 ? f : game.city.zones.FindAll(z => ZoneIs(z, only));
                 else if (zones.Count > 1 && rng.Chance(0.55f)) zones = zones.FindAll(z => z.kind == ZoneKind.Table) is var t2 && t2.Count > 0 ? t2 : zones;
                 if (zones.Count == 0) return null;
                 var zz = type == "mech" ? zones[0] : rng.Pick(zones);

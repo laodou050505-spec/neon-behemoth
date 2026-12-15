@@ -73,7 +73,7 @@ namespace Monster.Game
         {
             var hb = HeadBlock; if (hb == null || view == null) return null;
             var go = new GameObject("VrBridge"); go.transform.SetParent(builder.root, true); var b = go.AddComponent<VrBridge>(); b.root = go.transform;   // 挂在城市根下：换关时跟着城一起清掉
-            b.view = view; b.signMat = builder.SignMaterial("neonbay");
+            b.view = view; b.signMat = builder.SignMaterial("neonbay"); b.headMat = builder.ModuleMat(Monster.Style.Office);
             foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) if (tr.name == "Boats") b.boats.Add(tr);
             var z = view.game.city.zones[0];
             b.C = z.Center; b.F = VrLevels.Front; b.Lv = -VrLevels.Right;
@@ -209,11 +209,12 @@ namespace Monster.Game
             // ── 桥塔 + 两头桥头堡（Blender 模型）
             var py = Model("bridge_pylon", 6);
             if (py) Place(py, C + F * fwd0 + Lv * PylonL + Vector3.up * (waterY - C.y), Lv, "BridgePylon");
-            var hd = Model("bridge_head", 6);
+            // 12-15 用户：所有楼都要和城里的楼同一种风格 → 桥头门楼按城里 office 楼的图集做 UV（Tools/blender_part.py 图集模式），用同一份模块楼材质
+            var hd = headMat ? AtlasModel("bridge_head") : Model("bridge_head", 6);
             if (hd)
             {
-                HeadSign(Place(hd, C + F * fwd0 + Lv * La + Vector3.up * (waterY - C.y + H0 - 8f * S), Lv, "BridgeHeadNear"));
-                HeadSign(Place(hd, C + F * fwd0 + Lv * Lb + Vector3.up * (waterY - C.y + H0 - 8f * S), -Lv, "BridgeHeadFar"));
+                HeadSign(Place(hd, C + F * fwd0 + Lv * La + Vector3.up * (waterY - C.y + H0 - 8f * S), Lv, "BridgeHeadNear", headMat));
+                HeadSign(Place(hd, C + F * fwd0 + Lv * Lb + Vector3.up * (waterY - C.y + H0 - 8f * S), -Lv, "BridgeHeadFar", headMat));
             }
 
             // ── 路灯：两侧护栏内，每 0.32 米一盏（错开），灯臂伸向车道
@@ -471,6 +472,7 @@ namespace Monster.Game
         // ───── 车流：跟车（前车太近 / 前面是断口就刹），塌桥预警时全体急刹 ─────
         void Update()
         {
+            if (segs == null) return;   // 12-15 换场景那一帧还没搭好
             float dt = Time.deltaTime;
             UpdateHalves(dt);
             UpdateCollapse(dt);
@@ -542,12 +544,25 @@ namespace Monster.Game
         }
         void OnDestroy() { ReleaseBoats(); }
 
-        GameObject Place(Mesh m, Vector3 pos, Vector3 facing, string name)
+        GameObject Place(Mesh m, Vector3 pos, Vector3 facing, string name, Material mat = null)
         {
             var g = new GameObject(name); g.transform.SetParent(root, false);
             g.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(facing, Vector3.up));
-            g.AddComponent<MeshFilter>().sharedMesh = m; g.AddComponent<MeshRenderer>().sharedMaterial = palMat;
+            g.AddComponent<MeshFilter>().sharedMesh = m; g.AddComponent<MeshRenderer>().sharedMaterial = mat ? mat : palMat;
             return g;
+        }
+
+        Material headMat;
+        /// <summary>图集 UV 的 Blender 模型（城里模块楼同一张图集，uv2 = 每扇窗的随机号）：只按 S 缩放，UV 和硬边法线原样保留</summary>
+        static Mesh AtlasModel(string n)
+        {
+            var go = Resources.Load<GameObject>($"Modules/harbor/{n}");
+            var src = go ? go.GetComponentInChildren<MeshFilter>().sharedMesh : null;
+            if (!src) return null;
+            var m = Object.Instantiate(src); m.name = n;
+            var v = m.vertices; for (int i = 0; i < v.Length; i++) v[i] *= S;
+            m.vertices = v; m.RecalculateBounds();
+            return m;
         }
 
         Material signMat;

@@ -202,6 +202,7 @@ namespace Monster.Game
         public bool IsShielded(Building t)
         {
             if (t.kind != BuildingKind.Tower || t.shieldBroken || t.h <= 0) return false;
+            if (t.chainPrev >= 0 && city.byId.TryGetValue(t.chainPrev, out var pv) && pv.h > 0) return true;   // 12-15 电网：前一座塔还立着
             foreach (var id in t.powerIds) if (city.byId.TryGetValue(id, out var ps) && ps.online) return true;
             return t.backupId >= 0 && city.byId.TryGetValue(t.backupId, out var bk) && bk.online;
         }

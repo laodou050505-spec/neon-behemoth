@@ -79,5 +79,37 @@
   "vr4_start": {
     "zh": "霓虹港湾应急广播：目标已进入霓虹码头。集装箱区全部清场。巨兽，旁边就是海，你没有退路了！",
     "en": "Neon Harbor emergency broadcast: the target has entered Neon Docks. Clear the container yards. Creature, the sea is right beside you. There's nowhere left to run!"
+  },
+  "vr5_start": {
+    "zh": "霓虹港湾应急广播：目标正在逼近霓虹大桥。大桥双向封闭，桥上车辆立即下桥！重复，立即下桥！",
+    "en": "Neon Harbor emergency broadcast: the target is closing on Neon Bridge. The bridge is closed both ways. All vehicles get off the bridge now! I repeat, get off the bridge now!"
+  },
+  "vr6_start": {
+    "zh": "霓湾交通广播：目标进入霓虹立交。高架全线封闭，桥下车辆立即疏散！巨兽，这几层路你一跨都别想拆！",
+    "en": "Neon Bay traffic broadcast: the target has entered the Neon Interchange. All overpasses are closed. Vehicles under the bridges, evacuate now! Creature, you are not taking down a single span!"
+  },
+  "vr7_start": {
+    "zh": "轨道调度：全线列车注意，霓虹轻轨不停运！保持车速，不要停车！它抓不住跑起来的车！",
+    "en": "Rail control: all trains, Neon Light Rail stays in service! Keep your speed, do not stop! It can't catch a moving train!"
+  },
+  "vr8_start": {
+    "zh": "防卫指挥部呼叫车队：你们已经进城，就在总站门口。装甲车展开，坦克压上！把它堵在总站！",
+    "en": "Defense command to convoy: you're in the city, right at the terminal. APCs, spread out. Tanks, move up! Pin it at the terminal!"
+  },
+  "vr9_hq": {
+    "zh": "这里是霓虹动力集团。全城电网已经合闸，所有封印塔连成一串。塔还连着，护盾就不会掉。",
+    "en": "This is Neon Power Corporation. The city grid is online and every seal tower is linked. While the chain holds, the shields stay up."
+  },
+  "vr9_start": {
+    "zh": "霓虹动力集团安全部：目标已到总部门前。电网满负荷运行！各塔保持连接，一座都不许断！",
+    "en": "Neon Power security: the target is at headquarters. Grid at full load! All towers, stay linked. Not one link breaks!"
+  },
+  "vr10_mech": {
+    "zh": "安全部呼叫卫队：总部启动最高警戒。机甲准备空降，重复，机甲准备空降！",
+    "en": "Security to the Guard: headquarters at maximum alert. Mechs prepare to drop. I repeat, mechs prepare to drop!"
+  },
+  "vr10_start": {
+    "zh": "卫队注意：两台机甲守住总部正门。正面顶住它，别让它靠近总部大楼！",
+    "en": "Guard, listen up: two mechs hold the main gate. Take it head-on. Do not let it near the tower!"
   }
 }

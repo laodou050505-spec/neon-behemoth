@@ -236,6 +236,30 @@ namespace Monster
                 var rs = new System.Random(11);
                 for (int k = 0; k < 14; k++) { int sz = rs.Next(3, 7); R(bx0 + wk + rs.Next(2, inner - 8), by0 + wk + rs.Next(2, inner - 8), sz, sz - 1, stain); }
             }
+            // 12-15 VR 场景三空出来的街区（立交匝道 / 轻轨站台 / 总站占地）：路沿 + 人行道，里面是立交桥下常见的草坪绿化带（深浅两种草、零星灌木丛的深色斑块）
+            if (z.clear != null)
+                for (int cbx = 0; cbx < z.clear.GetLength(0); cbx++) for (int cby = 0; cby < z.clear.GetLength(1); cby++)
+                {
+                    if (!z.clear[cbx, cby]) continue;
+                    int bx0 = (1 + 3 * cbx) * px, by0 = (1 + 3 * cby) * px, bw0 = 2 * px;
+                    var grass = H_("#3f7d4c"); var grassL = H_("#4f8f58"); var shrub = H_("#2e5f3a");
+                    R(bx0, by0, bw0, bw0, curbC);
+                    R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
+                    if (VrLevels.On && VrLevels.Cur.elev is "terminal" or "hq")
+                    {
+                        // 3-3 总站站前广场 / 4 总部前广场：浅色石材铺地、深一号的分缝网格，零星深色树池
+                        var stone = H_("#a39d93"); var joint = H_("#8d877e"); var pit = H_("#4a4741");
+                        R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, stone);
+                        for (int t = wk + 6; t < bw0 - wk; t += 8) { R(bx0 + t, by0 + wk, 1, bw0 - wk * 2, joint); R(bx0 + wk, by0 + t, bw0 - wk * 2, 1, joint); }
+                        var rp = new System.Random(cbx * 17 + cby * 5);
+                        for (int k = 0; k < 3; k++) R(bx0 + wk + 4 + rp.Next(0, bw0 - wk * 2 - 12), by0 + wk + 4 + rp.Next(0, bw0 - wk * 2 - 12), 4, 4, pit);
+                        continue;
+                    }
+                    R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, grass);
+                    int inner = bw0 - wk * 2; var rs = new System.Random(cbx * 31 + cby);
+                    for (int k = 0; k < 10; k++) { int sz = rs.Next(6, 14); R(bx0 + wk + rs.Next(0, inner - sz), by0 + wk + rs.Next(0, inner - sz), sz, sz, grassL); }
+                    for (int k = 0; k < 16; k++) { int sz = rs.Next(2, 5); R(bx0 + wk + rs.Next(0, inner - sz), by0 + wk + rs.Next(0, inner - sz), sz, sz, shrub); }
+                }
             // 12-12 VR 2-1 集装箱堆场：整块码头水泥场地（偏暖的浅灰），一圈黄色安全线，箱位画成白色细框（集装箱就摆在框里，见 CityStreets.BuildYards），
             //   中间一条跨运车通道画黄色虚线；零星油渍
             if (z.yards != null)
@@ -432,6 +456,36 @@ namespace Monster
             return true;
         }
 
+        /// <summary>12-15 VR 场景件（集团总部 / 总站站房）用的楼：和城里的楼同一套模块（底座 + 标准层 A/B 交替 + 楼顶）、同一份材质（贴图窗格、夜里随机亮窗）、
+        /// 同一张楼顶设备表，只是不进逻辑层（拆不动）。pos = 底面中心，face = 正面（入口）朝向，width = 墙体宽（等比缩放），
+        /// height = 想要的总高（按整层取整）。frontZ = 正面墙离楼心多远，topY = 实际总高</summary>
+        public Transform ModuleTower(Style s, Transform parent, Vector3 pos, Vector3 face, float width, float height, int seed, out float frontZ, out float topY, string name = "ModuleTower")
+        {
+            frontZ = topY = 0;
+            var set = ModuleSet.Get(s); if (set == null) return null;
+            var mat = ModuleMaterial(s, set, (seed >> 4) % Mathf.Max(1, set.albedos.Count));
+            float k = width / set.size.x;
+            int mids = Mathf.Max(set.minMids, Mathf.RoundToInt((height / k - set.baseH - set.crownH) / set.storeyH));
+            var root = new GameObject(name).transform; root.SetParent(parent, true);
+            root.SetPositionAndRotation(pos, Quaternion.LookRotation(face, Vector3.up));
+            float y = 0; Transform last = null;
+            void Add(Mesh m, float h, string n)
+            {
+                var st = new GameObject(n).transform; st.SetParent(root, false); st.localPosition = new Vector3(0, y, 0);
+                Part(st, m, mat, Vector3.zero, Vector3.one * k, "Body", Quaternion.Euler(0, 180, 0));
+                y += h * k; last = st;
+            }
+            Add(set.baseMesh, set.baseH, "Storey_0");
+            for (int i = 0; i < mids; i++) Add(i % 2 == 0 ? set.storeyA : set.storeyB, set.storeyH, $"Storey_{i + 1}");
+            Add(set.crownMesh, set.crownH, "Crown");
+            AddRoofProps(s, seed, last, k, k, k);
+            frontZ = -set.storeyA.bounds.min.z * k; topY = y;
+            return root;
+        }
+
+        /// <summary>某一型模块楼的材质（总站玻璃顶这类场景件借用城里楼的贴图图集）</summary>
+        public Material ModuleMat(Style s, int variant = 0) { var set = ModuleSet.Get(s); return set == null ? null : ModuleMaterial(s, set, variant % Mathf.Max(1, set.albedos.Count)); }
+
         // ───────── 楼顶附件（Tools/blender_props.py，真实尺寸米）─────────
         // 坐标用 Blender 楼顶模块里的米：(bx, by) 平面位置、bz 楼顶表面高度；k 是附件放大倍数（真实楼顶设备比 1 米大）。
         // 附件挂在楼顶那一层下面，倒塌时一起掉；不投影子（小件，省性能）。
@@ -477,11 +531,12 @@ namespace Monster
             return propMat;
         }
 
-        void AddRoofProps(Building b, Transform crown, float sx, float sy, float sz)
+        void AddRoofProps(Building b, Transform crown, float sx, float sy, float sz) => AddRoofProps(b.style, b.seed, crown, sx, sy, sz);
+        void AddRoofProps(Style style, int seed, Transform crown, float sx, float sy, float sz)
         {
-            if (!RoofProps.TryGetValue(b.style, out var list)) return;
+            if (!RoofProps.TryGetValue(style, out var list)) return;
             var mat = PropMaterial();
-            var rng = new Rng((uint)b.seed + 71);
+            var rng = new Rng((uint)seed + 71);
             foreach (var p in list)
             {
                 var mesh = PropMesh(p.name);

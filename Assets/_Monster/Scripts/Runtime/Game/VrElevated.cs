@@ -1,0 +1,910 @@
+// 12-15 VR 场景三「霓虹枢纽」（多层城市）：高架快速路 / 轻轨高架。
+//   · 一条高架 = 一条中心线（控制点按玩家视角：x 往右、y 往前、h 离城区地面，米），拐角自动倒圆角；两头可以顺着方向一直伸进地平线的雾里（far 米）
+//   · 桥身：沿中心线扫掠箱梁截面（护栏 / 翼缘 / 斜腹板 / 底板 + 路面 + 车道线 + 护栏外侧霓虹灯带），城外每 6 米合成一块；
+//     城里按桥墩切成一跨一跨（每跨一个网格，能单独塌）。全部用一张 16 格色板贴图 + 一份材质（亮 / 暗两份），一块只要一次绘制
+//   · 桥墩：单柱 + 盖梁，只立在马路中央分隔带上（离路口 ≥ 0.17m，地面车道在路中线两边 0.05m，柱子半宽 0.015 碰不到车）或空出来的街区里
+//   · 桥上的车：每个方向两条车道，跟车行驶（前车 / 断口前停），开到雾里从另一头接回来；用实例化绘制（城里卡通描边材质、城外带雾的远景车材质）
+// 玩法：城里的每一跨都能打（手快速拍到 1 格、扔东西砸到 2 格，3 格塌）——
+//   凡事有过程：预警（裂缝火花、吱呀、桥面抖、桥上的车急刹）→ 被打那头先断、往下栽 → 另一头也断、整跨掉到下面的马路上
+//   → 落地扬尘、震屏、压扁底下的车，残骸横在路上当路障（地面车和敌车都过不去）；两头的车停在断口前排队
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Monster.Game
+{
+    public class VrElevated : MonoBehaviour, GameView.IHittable, GameView.IPropSource
+    {
+        public class Spec
+        {
+            public string name = "Viaduct", kind = "road";   // road = 快速路（双向四车道）/ rail = 轻轨（双线）
+            public Vector3[] ctl;                            // (x 右, y 前, h 离地)
+            public float fillet = 0.3f;
+            public bool extendStart = true, extendEnd = true; public float far = 40;
+            public bool loop;                                // 闭合环线（轻轨环线）
+            public bool cars = true;
+            public int hp = 3;
+        }
+        // ───── 色板（16 格）─────
+        public const int CAsphalt = 0, CConc = 1, CConcD = 2, CBarrier = 3, CYellow = 4, CWhite = 5, CLedPink = 6, CLamp = 7,
+            CSteel = 8, CSleeper = 9, CDark = 10, CRed = 11, CLedCyan = 12, CTile = 13, CGlass = 14, CPaint = 15;
+        static readonly (string hex, float emi)[] Pal =
+        {
+            ("#2c2b33", 0), ("#8f97a3", 0), ("#5d6470", 0), ("#b5bcc6", 0), ("#ffcf4a", 0.9f), ("#e9edf2", 0.7f), ("#ff4fd8", 2.2f), ("#fff1c8", 2.0f),
+            ("#9aa3ad", 0), ("#3a3a40", 0), ("#1d1e24", 0), ("#ff3040", 2.0f), ("#3ef0ff", 2.2f), ("#c9c2b5", 0), ("#7fd8ff", 1.1f), ("#eef0f2", 0),
+        };
+        static Texture2D palTex, emiTex;
+        public static Material LitMat, DarkMat;   // 共享：轻轨 / 总站也用
+        public static Vector2 UV(int cell) => new((cell + 0.5f) / 16f, 0.5f);
+        public static void EnsureMats()
+        {
+            if (LitMat) return;
+            palTex = new Texture2D(16, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "elev_pal" };
+            emiTex = new Texture2D(16, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "elev_emi" };
+            for (int i = 0; i < 16; i++)
+            {
+                var c = CityMaterials.Hex(Pal[i].hex); palTex.SetPixel(i, 0, c);
+                emiTex.SetPixel(i, 0, Pal[i].emi > 0 ? c * Mathf.Min(1, Pal[i].emi / 2.4f) : Color.black);
+            }
+            palTex.Apply(); emiTex.Apply();
+            Material Make(string n, float e)
+            {
+                var m = new Material(CityMaterials.Toon) { name = n, enableInstancing = true };
+                m.SetTexture("_BaseMap", palTex); m.SetTexture("_EmissionMap", emiTex);
+                m.SetColor("_EmissionColor", new Color(e, e, e)); m.SetFloat("_NightGlow", 1); m.SetFloat("_OutlineWidth", 0.0014f);
+                return m;
+            }
+            LitMat = Make("elev_lit", 2.4f); DarkMat = Make("elev_dark", 0.15f);
+        }
+
+        // ───── 网格拼装（色板 UV，硬边法线，按给定法线自动定绕序）─────
+        public class MB
+        {
+            public readonly List<Vector3> v = new(), n = new(); public readonly List<Vector2> uv = new(); public readonly List<int> t = new();
+            public void Tri(int a, int b, int c, Vector3 want)
+            {
+                var f = Vector3.Cross(v[b] - v[a], v[c] - v[a]);
+                if (Vector3.Dot(f, want) < 0) t.AddRange(new[] { a, c, b }); else t.AddRange(new[] { a, b, c });
+            }
+            // 12-15 图集模式（用户：所有楼都要和城里的楼同一种风格 → 总站这类场景件借城里模块楼的贴图图集和材质）：
+            //   atlas 给每个色板格对应的图集区域；一块四边形按真实尺寸（Tpm = 每米多少图集单位）在区域里取一小块，不拉伸；
+            //   玻璃格横向铺满一排窗、竖向一扇，uv2.x = 这块玻璃的随机号（着色器按它决定夜里亮不亮），其余 uv2.x = 2（不亮）
+            public System.Func<int, Rect> atlas; public System.Func<int, bool> glass; public float Tpm = 5f;
+            public readonly List<Vector2> uv2 = new(); int qn;
+            static float Hash(int i) { uint h = (uint)i * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; return (h & 0xffffff) / 16777216f; }
+            public int Vert(Vector3 p, Vector3 nn, int cell)
+            {
+                v.Add(p); n.Add(nn);
+                if (atlas == null) { uv.Add(UV(cell)); uv2.Add(new Vector2(2, 0)); return v.Count - 1; }
+                var r = atlas(cell); bool gl = glass != null && glass(cell);
+                uv.Add(gl ? new Vector2(r.x + r.width * 0.2f, r.y + r.height * 0.2f) : r.center); uv2.Add(new Vector2(2, 0));   // 单个顶点拼的面（扇形窗）：同一点取色、整块常亮，不逐顶点随机（会插值成雪花）
+                return v.Count - 1;
+            }
+            public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 nn, int cell)   // a b c d 绕一圈
+            {
+                if (atlas != null)
+                {
+                    var r = atlas(cell); bool gl = glass != null && glass(cell); qn++;
+                    Vector2 u0, u1;
+                    if (gl) { int row = qn % 2; u0 = new Vector2(r.x, r.y + row * r.height * 0.5f); u1 = new Vector2(r.xMax, u0.y + r.height * 0.5f); }
+                    else
+                    {
+                        float w = Mathf.Min(r.width, (b - a).magnitude * Tpm), h = Mathf.Min(r.height, (d - a).magnitude * Tpm);
+                        u0 = new Vector2(r.x + Hash(qn) * (r.width - w), r.y + Hash(qn * 7 + 3) * (r.height - h)); u1 = u0 + new Vector2(w, h);
+                    }
+                    float id = gl ? Hash(qn * 13 + 5) : 2;
+                    int k0 = v.Count;
+                    v.Add(a); v.Add(b); v.Add(c); v.Add(d); for (int i = 0; i < 4; i++) { n.Add(nn); uv2.Add(new Vector2(id, 0)); }
+                    uv.Add(u0); uv.Add(new Vector2(u1.x, u0.y)); uv.Add(u1); uv.Add(new Vector2(u0.x, u1.y));
+                    Tri(k0, k0 + 1, k0 + 2, nn); Tri(k0, k0 + 2, k0 + 3, nn);
+                    return;
+                }
+                int i0 = Vert(a, nn, cell), i1 = Vert(b, nn, cell), i2 = Vert(c, nn, cell), i3 = Vert(d, nn, cell);
+                Tri(i0, i1, i2, nn); Tri(i0, i2, i3, nn);
+            }
+            /// <summary>方块：底面中心 p，本地轴 (x 右, y 上, z 前) 由 q 给，size 全尺寸</summary>
+            public void Box(Vector3 p, Quaternion q, Vector3 size, int cell)
+            {
+                Vector3 X = q * Vector3.right * (size.x * 0.5f), Y = q * Vector3.up * size.y, Z = q * Vector3.forward * (size.z * 0.5f);
+                Vector3 c0 = p - X - Z, c1 = p + X - Z, c2 = p + X + Z, c3 = p - X + Z;
+                Quad(c0, c1, c2, c3, -Y.normalized, cell); Quad(c0 + Y, c1 + Y, c2 + Y, c3 + Y, Y.normalized, cell);
+                Quad(c0, c1, c1 + Y, c0 + Y, -Z.normalized, cell); Quad(c3, c2, c2 + Y, c3 + Y, Z.normalized, cell);
+                Quad(c0, c3, c3 + Y, c0 + Y, -X.normalized, cell); Quad(c1, c2, c2 + Y, c1 + Y, X.normalized, cell);
+            }
+            /// <summary>两点之间一根方梁（截面 w × h）</summary>
+            public void Beam(Vector3 a, Vector3 b, float w, float h, int cell)
+            {
+                var d = b - a; if (d.sqrMagnitude < 1e-10f) return;
+                var f = d.normalized; var up = Mathf.Abs(f.y) > 0.95f ? Vector3.forward : Vector3.up;
+                var sx = Vector3.Cross(up, f).normalized * (w * 0.5f); var u = Vector3.Cross(f, sx).normalized * (h * 0.5f);
+                Vector3 A0 = a - sx - u, A1 = a + sx - u, A2 = a + sx + u, A3 = a - sx + u, B0 = b - sx - u, B1 = b + sx - u, B2 = b + sx + u, B3 = b - sx + u;
+                Quad(A0, A1, A2, A3, -f, cell); Quad(B0, B1, B2, B3, f, cell);
+                Quad(A0, A1, B1, B0, -u.normalized, cell); Quad(A3, A2, B2, B3, u.normalized, cell);
+                Quad(A0, A3, B3, B0, -sx.normalized, cell); Quad(A1, A2, B2, B1, sx.normalized, cell);
+            }
+            public Mesh Make(string name)
+            {
+                var m = new Mesh { name = name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, uv); if (atlas != null) m.SetUVs(1, uv2); m.SetTriangles(t, 0); m.RecalculateBounds();
+                return m;
+            }
+            public bool Empty => t.Count == 0;
+        }
+
+        // ───── 中心线 ─────
+        public readonly List<Vector3> pts = new();   // 世界坐标（桥面顶中线）
+        public readonly List<float> ss = new();       // 累计弧长
+        readonly List<Vector2> flat = new();          // 玩家视角平面坐标（x 右, y 前）
+        Vector3 C, R, F; float groundY;
+        public Spec spec;
+        public float Length => ss.Count > 0 ? ss[^1] : 0;
+        bool Loop => spec.loop;
+
+        public Vector3 W(float x, float y, float h) => C + R * x + F * y + Vector3.up * h;
+        int Idx(float s)
+        {
+            if (Loop) s = Mathf.Repeat(s, Length);
+            int lo = 0, hi = ss.Count - 1;
+            while (hi - lo > 1) { int m = (lo + hi) >> 1; if (ss[m] <= s) lo = m; else hi = m; }
+            return lo;
+        }
+        public Vector3 At(float s)
+        {
+            if (Loop) s = Mathf.Repeat(s, Length); else s = Mathf.Clamp(s, 0, Length);
+            int i = Idx(s); int j = Mathf.Min(i + 1, pts.Count - 1); float d = ss[j] - ss[i];
+            return d > 1e-6f ? Vector3.Lerp(pts[i], pts[j], (s - ss[i]) / d) : pts[i];
+        }
+        public Vector3 Tan(float s) { var t = At(s + 0.01f) - At(s - 0.01f); return t.sqrMagnitude > 1e-10f ? t.normalized : F; }
+        public Vector3 Lat(float s) { var t = Tan(s); var r = Vector3.Cross(Vector3.up, t); r.y = 0; return r.sqrMagnitude > 1e-8f ? r.normalized : R; }
+        Vector2 FlatAt(float s)
+        {
+            if (Loop) s = Mathf.Repeat(s, Length); else s = Mathf.Clamp(s, 0, Length);
+            int i = Idx(s); int j = Mathf.Min(i + 1, flat.Count - 1); float d = ss[j] - ss[i];
+            return d > 1e-6f ? Vector2.Lerp(flat[i], flat[j], (s - ss[i]) / d) : flat[i];
+        }
+
+        void BuildPath()
+        {
+            var c = new List<Vector3>(spec.ctl);
+            if (!Loop)
+            {
+                if (spec.extendStart) { var d = new Vector2(c[0].x - c[1].x, c[0].y - c[1].y).normalized; c.Insert(0, new Vector3(c[0].x + d.x * spec.far, c[0].y + d.y * spec.far, c[0].z)); }
+                if (spec.extendEnd) { int n = c.Count; var d = new Vector2(c[n - 1].x - c[n - 2].x, c[n - 1].y - c[n - 2].y).normalized; c.Add(new Vector3(c[n - 1].x + d.x * spec.far, c[n - 1].y + d.y * spec.far, c[n - 1].z)); }
+            }
+            int N = c.Count;
+            // 圆角：每个拐点切掉 t = r·tan(θ/2)，中间放圆弧；记下每个控制点对应的弧长（圆弧中点）用来插高度
+            var outP = new List<Vector2>(); var ctlS = new List<float>(); var ctlH = new List<float>();
+            float sAcc = 0; Vector2? last = null;
+            void Push(Vector2 p) { if (last.HasValue) sAcc += Vector2.Distance(last.Value, p); outP.Add(p); last = p; }
+            for (int i = 0; i < N; i++)
+            {
+                var p = new Vector2(c[i].x, c[i].y);
+                bool corner = Loop || (i > 0 && i < N - 1);
+                if (!corner) { Push(p); ctlS.Add(sAcc); ctlH.Add(c[i].z); continue; }
+                var a = new Vector2(c[(i - 1 + N) % N].x, c[(i - 1 + N) % N].y); var b = new Vector2(c[(i + 1) % N].x, c[(i + 1) % N].y);
+                Vector2 da = (p - a).normalized, db = (b - p).normalized;
+                float th = Vector2.Angle(da, db) * Mathf.Deg2Rad;
+                if (th < 0.02f) { Push(p); ctlS.Add(sAcc); ctlH.Add(c[i].z); continue; }
+                float tl = Mathf.Min(spec.fillet * Mathf.Tan(th / 2), Vector2.Distance(a, p) * 0.48f, Vector2.Distance(p, b) * 0.48f);
+                float r = tl / Mathf.Tan(th / 2);
+                Vector2 p0 = p - da * tl, p1 = p + db * tl;
+                float sgn = Mathf.Sign(da.x * db.y - da.y * db.x);
+                var ctr = p0 + new Vector2(-da.y, da.x) * sgn * r;
+                int steps = Mathf.Max(2, Mathf.CeilToInt(th * r / 0.02f));
+                float a0 = Mathf.Atan2(p0.y - ctr.y, p0.x - ctr.x);
+                float sMid = 0;
+                for (int k = 0; k <= steps; k++)
+                {
+                    float ang = a0 + sgn * th * k / steps;
+                    Push(ctr + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * r);
+                    if (k == steps / 2) sMid = sAcc;
+                }
+                ctlS.Add(sMid); ctlH.Add(c[i].z);
+            }
+            if (Loop && outP.Count > 0) Push(outP[0]);
+            // 细分：直线段每 0.04m 一个截面（城外 0.25m）
+            flat.Clear(); pts.Clear(); ss.Clear();
+            float acc = 0;
+            for (int i = 0; i < outP.Count; i++)
+            {
+                if (i > 0)
+                {
+                    var a = outP[i - 1]; var b = outP[i]; float L = Vector2.Distance(a, b);
+                    float step = Mathf.Max(Mathf.Abs(a.x), Mathf.Abs(a.y)) > 4 ? 0.25f : 0.04f;
+                    int n = Mathf.Max(1, Mathf.CeilToInt(L / step));
+                    for (int k = 1; k <= n; k++) { var p = Vector2.Lerp(a, b, (float)k / n); acc += L / n; flat.Add(p); ss.Add(acc); }
+                }
+                else { flat.Add(outP[0]); ss.Add(0); }
+            }
+            // 高度：按控制点弧长分段平滑插值
+            float Hs(float s)
+            {
+                if (Loop && ctlS.Count > 0) { /* 环线：控制点之间插、首尾接上 */ }
+                if (s <= ctlS[0]) return ctlH[0];
+                for (int i = 1; i < ctlS.Count; i++)
+                    if (s <= ctlS[i]) { float u = Mathf.InverseLerp(ctlS[i - 1], ctlS[i], s); u = u * u * (3 - 2 * u); return Mathf.Lerp(ctlH[i - 1], ctlH[i], u); }
+                return ctlH[^1];
+            }
+            for (int i = 0; i < flat.Count; i++) pts.Add(W(flat[i].x, flat[i].y, Hs(ss[i])));
+            // 弧长按 3D 重算（坡道）
+            for (int i = 1; i < pts.Count; i++) ss[i] = ss[i - 1] + Vector3.Distance(pts[i - 1], pts[i]);
+        }
+
+        // ───── 截面 ─────
+        // 截面点 (x 横向往右, y 离桥面顶)，逆时针（从桥后面往前看）走一圈；每条边的外法线 = 边方向右转 90°（dy, -dx）
+        public float HalfW => 0.105f;   // 12-15 和城里马路一样宽（0.2 + 两边各挑出 5mm）：城里的车放大过，桥面窄了车比路宽
+        public const float Depth = 0.024f;
+        public static readonly float[] Tracks = { -0.048f, 0.048f };   // 轻轨两条线的中线（列车按城里车的比例放大，车宽约 0.07）
+        (float x, float y, int c)[] DeckLoop()
+        {
+            float hw = HalfW, ip = hw - 0.007f, ph = spec.kind == "rail" ? 0.016f : 0.011f;
+            int top = spec.kind == "rail" ? CConcD : CAsphalt;
+            return new[]
+            {
+                (0.05f, -Depth, CConcD), (hw - 0.012f, -0.006f, CConcD), (hw, -0.006f, CBarrier), (hw, ph, CBarrier), (ip, ph, CBarrier), (ip, 0f, top),
+                (-ip, 0f, CBarrier), (-ip, ph, CBarrier), (-hw, ph, CBarrier), (-hw, -0.006f, CConcD), (-hw + 0.012f, -0.006f, CConcD), (-0.05f, -Depth, CConcD),
+            };
+        }
+        /// <summary>沿一段点列 P 扫掠截面（每条边硬法线）</summary>
+        void Sweep(MB mb, List<Vector3> P, (float x, float y, int c)[] prof, bool closed)
+        {
+            int n = prof.Length, edges = closed ? n : n - 1;
+            for (int e = 0; e < edges; e++)
+            {
+                var a = prof[e]; var b = prof[(e + 1) % n];
+                float dx = b.x - a.x, dy = b.y - a.y; var n2 = new Vector2(dy, -dx).normalized;
+                int prev = -1;
+                for (int i = 0; i < P.Count; i++)
+                {
+                    var o = P[i]; var T = TanOf(P, i); var lat = LatOf(T); var up = Vector3.Cross(T, lat).normalized; if (up.y < 0) up = -up;
+                    var nn = (lat * n2.x + up * n2.y).normalized;
+                    int va = mb.Vert(o + lat * a.x + up * a.y, nn, a.c), vb = mb.Vert(o + lat * b.x + up * b.y, nn, a.c);
+                    if (prev >= 0) { mb.Tri(prev, prev + 1, vb, nn); mb.Tri(prev, vb, va, nn); }
+                    prev = va;
+                }
+            }
+        }
+        static Vector3 TanOf(List<Vector3> P, int i) { int a = Mathf.Max(0, i - 1), b = Mathf.Min(P.Count - 1, i + 1); var t = P[b] - P[a]; return t.sqrMagnitude > 1e-12f ? t.normalized : Vector3.forward; }
+        static Vector3 LatOf(Vector3 T) { var r = Vector3.Cross(Vector3.up, T); r.y = 0; return r.sqrMagnitude > 1e-8f ? r.normalized : Vector3.right; }
+
+        // ───── 跨 / 块 ─────
+        public class Span
+        {
+            public float s0, s1; public int i0, i1; public bool city; public Transform pivot, holder; public MeshRenderer r;
+            public int hp; public int state; public float t, cd, shake; public Vector3 hinge, drop, axis; public float tiltMax; public Quaternion q2; public Vector3 p2;
+            public Quaternion qEnd; public Vector3 pEnd; public bool lit; public readonly List<Transform> riders = new(); public Traffic.Obstacle obs;
+        }
+        public readonly List<Span> spans = new();
+        readonly List<float> piers = new();
+        public static bool OnRoadAxis(float c) => Mathf.Abs(Mathf.Repeat(c, 0.6f) - 0.3f) < 0.1f;
+        static float RoadOff(float c) => Mathf.Abs(Mathf.Repeat(c, 0.6f) - 0.3f);
+        System.Func<Vector2, bool> openBlock;   // 城里允许立墩的空街区（匝道穿过的街区）
+        bool PierOk(Vector2 p)
+        {
+            bool rx = RoadOff(p.x) < 0.1f, ry = RoadOff(p.y) < 0.1f;
+            if (rx && ry) return false;                       // 路口
+            if (rx) return RoadOff(p.x) < 0.012f && RoadOff(p.y) > 0.17f;   // 竖向马路的中央分隔带、离路口远
+            if (ry) return RoadOff(p.y) < 0.012f && RoadOff(p.x) > 0.17f;
+            return openBlock != null && openBlock(p);         // 街区里：只有空出来的街区
+        }
+        static bool InCity(Vector2 p) => Mathf.Abs(p.x) < 2.75f && Mathf.Abs(p.y) < 2.75f;
+
+        // ───── 车 ─────
+        class Car { public float s, v, off; public int dir, mesh, lane; public bool gone; }
+        readonly List<Car> cars = new();
+        readonly List<Mesh> carMeshes = new();
+        Material carNear, carFar;
+        readonly List<List<Matrix4x4>> batchNear = new(), batchFar = new();
+        public float cruise = 0.16f;
+        GameView view; MonsterGame game; CityBuilder builder;
+        public bool lit; float litAt = -1;
+        readonly List<(MeshRenderer r, float d)> ledChunks = new();
+
+        public static VrElevated Build(CityBuilder builder, GameView view, Spec spec, bool lit, System.Func<Vector2, bool> openBlock = null)
+        {
+            EnsureMats();
+            var go = new GameObject("VrElevated_" + spec.name); go.transform.SetParent(builder.root, true);
+            var e = go.AddComponent<VrElevated>(); e.spec = spec; e.view = view; e.game = view ? view.game : null; e.builder = builder; e.openBlock = openBlock;
+            var z = view.game.city.zones[0];
+            e.C = z.Center; e.groundY = e.C.y; e.R = VrLevels.Right; e.F = VrLevels.Front;
+            e.BuildPath(); e.BuildMeshes(); if (spec.cars && spec.kind == "road") e.BuildCars();
+            if (spec.cars && spec.kind == "rail") { e.BuildTrains(); if (view) view.propSources.Add(e); }
+            // 桥面投影范围里的行道树拿掉（树冠会戳进桥面；高架底下本来也不种树）
+            int cut = builder.ClearTreesWhere((p, r) => e.Covers(p, r + 0.035f));   // 棕榈斜着长、树冠偏向马路，多留 3.5cm
+            if (cut > 0) Debug.Log($"[怪兽][VR] 高架 {spec.name} 底下拿掉 {cut} 棵树");
+            e.lit = lit; e.SetLitAll(lit);
+            if (view) view.hittables.Add(e);
+            return e;
+        }
+
+        void BuildMeshes()
+        {
+            // 墩位：城里每 0.3m 一座（城外 0.6m），挪到合法位置
+            piers.Clear();
+            float sEnd = Length; float s = Loop ? 0 : 0.02f;
+            float firstCity = -1;
+            while (s < sEnd - 0.02f)
+            {
+                var p = FlatAt(s); float want = InCity(p) ? 0.3f : 0.6f;
+                float best = -1;
+                for (float d = 0; d <= 0.22f && best < 0; d += 0.01f)
+                {
+                    if (PierOk(FlatAt(s + d))) best = s + d;
+                }
+                if (best < 0) best = s + 0.22f;   // 找不到合法点（不该发生）：照立，后面巡检会报
+                if (best < sEnd) piers.Add(best);
+                s = best + want;
+            }
+            if (piers.Count == 0) piers.Add(Length * 0.5f);
+            // 跨：两墩之间；城里的跨单独成块，城外合到 6 米一块
+            var bounds = new List<float>(); if (!Loop) bounds.Add(0); bounds.AddRange(piers); if (!Loop) bounds.Add(Length); else bounds.Add(piers[0] + Length);
+            float chunkStart = bounds[0]; bool chunkCity = false;
+            for (int k = 0; k + 1 < bounds.Count; k++)
+            {
+                float a = bounds[k], b = bounds[k + 1]; bool city = InCity(FlatAt((a + b) * 0.5f)) && !(Loop && b > Length);
+                if (city) { if (k > 0 && chunkStart < a - 1e-4f && !chunkCity) MakeSpan(chunkStart, a, false); MakeSpan(a, b, true); chunkStart = b; chunkCity = true; continue; }
+                chunkCity = false;
+                if (b - chunkStart >= 6f || k + 2 == bounds.Count) { MakeSpan(chunkStart, b, false); chunkStart = b; }
+            }
+            // 桥墩：全部合进一块静态网格（城里城外各一块：城里的离玩家近、要描边）
+            var near = new MB(); var farM = new MB();
+            foreach (var ps in piers) BuildPier(InCity(FlatAt(ps)) ? near : farM, ps);
+            BuildEmbankment(near);
+            if (!near.Empty) Static(near.Make("piers_city"), "PiersCity");
+            if (!farM.Empty) Static(farM.Make("piers_far"), "PiersFar");
+        }
+        void Static(Mesh m, string n)
+        {
+            var g = new GameObject(n); g.transform.SetParent(transform, false); g.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            g.AddComponent<MeshFilter>().sharedMesh = m; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = DarkMat;
+            ledChunks.Add((r, 0));
+        }
+        int SampleAt(float s) { if (Loop) s = Mathf.Repeat(s, Length); return Idx(s); }
+
+        void MakeSpan(float a, float b, bool city)
+        {
+            var mb = new MB();
+            float gap = city ? 0.0015f : 0;
+            // 这一跨的点列：两端精确插值 + 中间所有中心线点（环线跨过起点时按弧长折回）
+            var P = new List<Vector3> { At(a + gap) };
+            for (int i = 0; i < ss.Count; i++) { float si = ss[i]; if (si > a + gap + 0.002f && si < b - gap - 0.002f) P.Add(pts[i]); }
+            if (Loop && b > Length) { for (int i = 0; i < ss.Count; i++) { float si = ss[i] + Length; if (si > Mathf.Max(a + gap, Length) + 0.002f && si < b - gap - 0.002f) P.Add(pts[i]); } }
+            P.Add(At(b - gap));
+            int n = P.Count - 1;
+            Sweep(mb, P, DeckLoop(), true);
+            float hw = HalfW, ph = spec.kind == "rail" ? 0.016f : 0.011f;
+            // 端面（伸缩缝两边看得到箱梁截面）
+            Cap(mb, P, 0, true); Cap(mb, P, n, false);
+            if (spec.kind == "road")
+            {
+                Sweep(mb, P, new[] { (0.0028f, 0.0004f, CYellow), (0.0008f, 0.0004f, CYellow) }, false);
+                Sweep(mb, P, new[] { (-0.0008f, 0.0004f, CYellow), (-0.0028f, 0.0004f, CYellow) }, false);
+                Sweep(mb, P, new[] { (0.0905f, 0.0004f, CWhite), (0.0885f, 0.0004f, CWhite) }, false);
+                Sweep(mb, P, new[] { (-0.0885f, 0.0004f, CWhite), (-0.0905f, 0.0004f, CWhite) }, false);
+            }
+            else
+            {
+                // 轻轨：两条线，每条线道床（深色碎石带）+ 两根钢轨
+                foreach (float tc in Tracks)
+                {
+                    Sweep(mb, P, new[] { (tc + 0.03f, 0.0006f, CSleeper), (tc - 0.03f, 0.0006f, CSleeper) }, false);
+                    foreach (float rr in new[] { -0.02f, 0.02f })
+                        Sweep(mb, P, new[] { (tc + rr + 0.0007f, 0.0006f, CSteel), (tc + rr + 0.0007f, 0.0024f, CSteel), (tc + rr - 0.0007f, 0.0024f, CSteel), (tc + rr - 0.0007f, 0.0006f, CSteel) }, false);
+                }
+            }
+            // 霓虹灯带：护栏外侧（快速路粉、轻轨青）
+            int led = spec.kind == "rail" ? CLedCyan : CLedPink;
+            Sweep(mb, P, new[] { (hw + 0.0008f, 0.002f, led), (hw + 0.0008f, 0.0075f, led) }, false);
+            Sweep(mb, P, new[] { (-hw - 0.0008f, 0.0075f, led), (-hw - 0.0008f, 0.002f, led) }, false);
+            // 路灯 / 接触网：离玩家 12m 以内
+            float dist = Vector3.Distance(Flat(P[n / 2]), Flat(C));
+            if (dist < 12f)
+            {
+                float segLen = 0; var cum = new List<float> { 0 }; for (int i = 1; i <= n; i++) { segLen += Vector3.Distance(P[i - 1], P[i]); cum.Add(segLen); }
+                float pitch = spec.kind == "rail" ? 0.25f : 0.3f;
+                for (float u = pitch * 0.5f; u < segLen; u += pitch)
+                {
+                    int i = 0; while (i < n - 1 && cum[i + 1] < u) i++;
+                    float f = (u - cum[i]) / Mathf.Max(1e-5f, cum[i + 1] - cum[i]);
+                    var o = Vector3.Lerp(P[i], P[i + 1], f); var T = (P[i + 1] - P[i]).normalized; var L = Vector3.Cross(Vector3.up, T).normalized;
+                    var q = Quaternion.LookRotation(T, Vector3.up);
+                    if (spec.kind == "road")
+                    {
+                        float side = (Mathf.RoundToInt((a + u) / pitch) & 1) == 0 ? 1 : -1;
+                        var basep = o + L * side * (hw - 0.0035f) + Vector3.up * ph;
+                        mb.Box(basep, q, new Vector3(0.0025f, 0.05f, 0.0025f), CSteel);                                          // 灯杆
+                        var top = basep + Vector3.up * 0.05f;
+                        mb.Beam(top, top - L * side * 0.03f, 0.002f, 0.002f, CSteel);                                           // 灯臂
+                        mb.Box(top - L * side * 0.03f - Vector3.up * 0.0022f, q, new Vector3(0.007f, 0.0022f, 0.004f), CLamp);  // 灯头
+                    }
+                    else
+                    {
+                        // 接触网支柱：一侧立柱 + 横臂伸到两条线上方 + 吊弦
+                        var basep = o + L * (hw - 0.004f) + Vector3.up * ph;
+                        mb.Box(basep, q, new Vector3(0.003f, 0.07f, 0.003f), CSteel);
+                        var top = basep + Vector3.up * 0.066f;
+                        mb.Beam(top, top - L * (2 * hw - 0.012f), 0.0022f, 0.0022f, CSteel);
+                    }
+                }
+                if (spec.kind == "rail")   // 接触线：两条线正上方各一根细线
+                    foreach (float tc in Tracks)
+                        Sweep(mb, P, new[] { (tc + 0.0006f, 0.0625f, CDark), (tc + 0.0006f, 0.0637f, CDark), (tc - 0.0006f, 0.0637f, CDark), (tc - 0.0006f, 0.0625f, CDark) }, true);
+            }
+
+            var sp = new Span { s0 = a, s1 = b, city = city, hp = spec.hp };
+            var hingeW = At(a);
+            sp.pivot = new GameObject(city ? "Span" : "Chunk").transform; sp.pivot.SetParent(transform, false); sp.pivot.SetPositionAndRotation(hingeW, Quaternion.identity);
+            sp.holder = new GameObject("Holder").transform; sp.holder.SetParent(sp.pivot, false); sp.holder.position = Vector3.zero; sp.holder.rotation = Quaternion.identity;
+            var go = new GameObject("Deck"); go.transform.SetParent(sp.holder, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mb.Make(city ? "span" : "chunk");
+            sp.r = go.AddComponent<MeshRenderer>(); sp.r.sharedMaterial = DarkMat;
+            if (!city) sp.r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            spans.Add(sp);
+            ledChunks.Add((sp.r, dist));
+        }
+        static Vector3 Flat(Vector3 p) { p.y = 0; return p; }
+        void Cap(MB mb, List<Vector3> Pl, int i, bool start)
+        {
+            var o = Pl[i]; var T = TanOf(Pl, i); var lat = LatOf(T); var up = Vector3.Cross(T, lat).normalized; if (up.y < 0) up = -up;
+            var nn = start ? -T : T;
+            // 扇形三角化（截面不是凸的：护栏凹进去，按两块分：桥身梯形 + 两侧护栏）
+            Vector3 Q(float x, float y) => o + lat * x + up * y;
+            float hw = HalfW, ip = hw - 0.007f, ph = spec.kind == "rail" ? 0.016f : 0.011f;
+            mb.Quad(Q(-0.05f, -Depth), Q(0.05f, -Depth), Q(hw - 0.012f, -0.006f), Q(-hw + 0.012f, -0.006f), nn, CConcD);
+            mb.Quad(Q(-hw, -0.006f), Q(hw, -0.006f), Q(hw, 0), Q(-hw, 0), nn, CConcD);
+            mb.Quad(Q(ip, 0), Q(hw, 0), Q(hw, ph), Q(ip, ph), nn, CBarrier);
+            mb.Quad(Q(-hw, 0), Q(-ip, 0), Q(-ip, ph), Q(-hw, ph), nn, CBarrier);
+        }
+        /// <summary>引道路堤：桥面底离地不到 7cm 的那段（匝道落地处）从地面实心垫到桥面底 —— 两侧是混凝土挡土墙、顶上一道压顶，末端封头</summary>
+        void BuildEmbankment(MB mb)
+        {
+            if (Loop) return;
+            for (float s = 0; s < Length; s += 0.04f)
+            {
+                float s1 = Mathf.Min(Length, s + 0.04f), sm = (s + s1) * 0.5f;
+                var top = At(sm); float hb = top.y - Depth - groundY; if (hb > 0.07f) continue;
+                if (hb < 0.001f) hb = 0.001f;
+                var T = Tan(sm); T.y = 0; T = T.sqrMagnitude > 1e-6f ? T.normalized : F; var q = Quaternion.LookRotation(T, Vector3.up);
+                var foot = new Vector3(top.x, groundY, top.z);
+                mb.Box(foot, q, new Vector3(HalfW * 2 - 0.004f, hb + 0.002f, s1 - s + 0.002f), CConcD);                       // 实心路堤
+                foreach (float sd in new[] { -1f, 1f })
+                    mb.Box(foot + q * Vector3.right * (sd * (HalfW - 0.002f)), q, new Vector3(0.006f, hb + 0.003f, s1 - s + 0.002f), CConc);   // 挡土墙面
+            }
+        }
+        void BuildPier(MB mb, float s)
+        {
+            var top = At(s); var T = Tan(s); T.y = 0; T = T.sqrMagnitude > 1e-6f ? T.normalized : F; var q = Quaternion.LookRotation(T, Vector3.up);
+            float hTop = top.y - Depth - groundY; if (hTop < 0.05f) return;   // 太矮的地方是引道路堤（BuildEmbankment），不立墩
+            var foot = new Vector3(top.x, groundY, top.z);
+            bool rail = spec.kind == "rail";
+            float cw = 0.026f;                                                                                // 柱宽：路中线两边的车道离中线 0.05，车半宽约 0.025
+            mb.Box(foot, q, new Vector3(cw + 0.008f, 0.004f, cw + 0.012f), CConcD);                            // 承台露头
+            mb.Box(foot, q, new Vector3(cw, hTop - 0.014f, cw), CConc);                                         // 柱
+            mb.Box(foot + Vector3.up * (hTop - 0.014f), q, new Vector3(HalfW * 1.6f, 0.014f, 0.032f), CConcD);  // 盖梁
+            mb.Box(foot + Vector3.up * (hTop * 0.55f), q, new Vector3(cw + 0.002f, 0.003f, cw + 0.002f), CConcD);   // 腰线
+        }
+
+        // ───── 车 ─────
+        void BuildCars()
+        {
+            var rng = new System.Random(spec.name.GetHashCode());
+            string[] kinds = { "sedan", "taxi", "suv", "van", "sedan", "sports", "pickup", "sedan", "bus" };
+            for (int k = 0; k < 8; k++)
+            {
+                string kind = kinds[rng.Next(kinds.Length)];
+                var m = CityBuilder.BakeCarMesh(kind, kind == "taxi" ? 4 : rng.Next(0, 9), false, VrLevels.K);
+                if (m) { carMeshes.Add(m); batchNear.Add(new List<Matrix4x4>()); batchFar.Add(new List<Matrix4x4>()); }
+            }
+            if (carMeshes.Count == 0) return;
+            var (pal, emi) = CityBuilder.CarPalette();
+            carNear = new Material(CityMaterials.Toon) { name = "elev_cars", enableInstancing = true };
+            carNear.SetTexture("_BaseMap", pal); carNear.SetTexture("_EmissionMap", emi);
+            carNear.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f)); carNear.SetFloat("_NightGlow", 1); carNear.SetFloat("_OutlineWidth", 0.0012f);
+            var vt = FindAnyObjectByType<VrTraffic>(); carFar = vt && vt.mat ? vt.mat : carNear;
+            float L = Length;
+            foreach (int dir in new[] { 1, -1 })
+                {
+                    float off = 0.05f, sp = 0, prevHalf = 0; int lane = dir > 0 ? 0 : 2;
+                    while (sp < L)
+                    {
+                        int mi = rng.Next(carMeshes.Count); float half = CarLen(mi) * 0.5f;
+                        sp += prevHalf + half + 0.05f + (float)rng.NextDouble() * (FlatAt(sp).magnitude < 4 ? 0.4f : 0.8f);
+                        if (sp >= L - 0.1f) break;
+                        cars.Add(new Car { s = sp, v = cruise, off = off * dir, dir = dir, mesh = mi, lane = lane });
+                        prevHalf = half;
+                    }
+                }
+        }
+        float CarLen(int mi) => carMeshes[mi].bounds.size.z;
+        bool SpanBroken(float s) { foreach (var sp in spans) if (sp.city && sp.state > 0 && s >= sp.s0 - 0.002f && s <= sp.s1 + 0.002f) return true; return false; }
+        float NextGap(float s, int dir)
+        {
+            float best = float.MaxValue;
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state == 0) continue;
+                float edge = dir > 0 ? sp.s0 : sp.s1, d = (edge - s) * dir;
+                if (d > -0.01f && d < best) best = d;
+            }
+            return best;
+        }
+        readonly List<Car>[] laneCars = { new(), new(), new(), new() };
+        void TickCars(float dt)
+        {
+            if (cars.Count == 0) return;
+            float L = Length;
+            foreach (var l in laneCars) l.Clear();
+            foreach (var c in cars) if (!c.gone) laneCars[c.lane].Add(c);
+            for (int li = 0; li < 4; li++)
+            {
+                var l = laneCars[li]; if (l.Count == 0) continue;
+                int dir = l[0].dir;
+                l.Sort((a, b) => (b.s * dir).CompareTo(a.s * dir));   // 车头在前
+                for (int k = 0; k < l.Count; k++)
+                {
+                    var c = l[k]; float limit = float.MaxValue;
+                    if (k > 0) limit = (l[k - 1].s - c.s) * dir - (CarLen(l[k - 1].mesh) + CarLen(c.mesh)) * 0.5f - 0.03f;
+                    float g = NextGap(c.s, dir); if (g < float.MaxValue) limit = Mathf.Min(limit, g - 0.05f);
+                    float want = limit < 0.01f ? 0 : limit < 0.12f ? cruise * limit / 0.12f : cruise;
+                    c.v = Mathf.MoveTowards(c.v, want, (want < c.v ? 0.9f : 0.25f) * dt);
+                    if (limit < 0.003f) c.v = 0;
+                    c.s += c.v * dir * dt;
+                    if (c.s > L - 0.05f) c.s -= L - 0.1f; else if (c.s < 0.05f) c.s += L - 0.1f;   // 雾里接回另一头
+                }
+            }
+        }
+        void DrawCars()
+        {
+            if (cars.Count == 0) return;
+            foreach (var b in batchNear) b.Clear(); foreach (var b in batchFar) b.Clear();
+            var cam = Camera.main; Vector3 cp = cam ? cam.transform.position : C; Vector3 cf = cam ? cam.transform.forward : F;
+            foreach (var c in cars)
+            {
+                if (c.gone) continue;
+                var p = At(c.s); var dd = p - cp; float d2 = dd.sqrMagnitude;
+                if (d2 > 42f * 42f) continue;
+                if (d2 > 9f && Vector3.Dot(dd, cf) < 0) continue;   // 身后远处的不画
+                var T = Tan(c.s); var lat = Vector3.Cross(Vector3.up, T).normalized;
+                var m = Matrix4x4.TRS(p + lat * c.off, Quaternion.LookRotation(T * c.dir, Vector3.up), Vector3.one);
+                var flatP = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F));
+                (InCity(flatP) || d2 < 9f ? batchNear : batchFar)[c.mesh].Add(m);
+            }
+            var rpN = new RenderParams(carNear) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false, worldBounds = new Bounds(C, Vector3.one * 100) };
+            var rpF = new RenderParams(carFar) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false, worldBounds = new Bounds(C, Vector3.one * 100) };
+            for (int i = 0; i < carMeshes.Count; i++)
+            {
+                if (batchNear[i].Count > 0) Graphics.RenderMeshInstanced(rpN, carMeshes[i], 0, batchNear[i]);
+                if (batchFar[i].Count > 0) Graphics.RenderMeshInstanced(rpF, carMeshes[i], 0, batchFar[i]);
+            }
+        }
+
+        // ───── 开场亮灯 ─────
+        /// <summary>亮灯波：离玩家 radius 以内的块点亮（灯带、路灯、车灯都在这一份材质里）</summary>
+        public void LightTo(float radius) { foreach (var (r, d) in ledChunks) if (r && d <= radius && r.sharedMaterial != LitMat) r.sharedMaterial = LitMat; if (radius > 40) lit = true; }
+        public void SetLitAll(bool on) { foreach (var (r, _) in ledChunks) if (r) r.sharedMaterial = on ? LitMat : DarkMat; lit = on; }
+
+        // ───── 打击 ─────
+        public int HitHand(HandIn h, float speed)
+        {
+            int n = 0;
+            int np = 1 + (h.pts != null ? Mathf.Min(h.nPts, 7) : 0);
+            for (int i = 0; i < np && n == 0; i++) { var p = i == 0 ? h.palm : h.pts[i - 1]; var tc = CarAt(p, 0.006f, out var tr); if (tc != null && !tr.derailed) { Derail(tr, p, true); n++; } }
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state > 0 || sp.cd > Time.time) continue;
+                for (int i = 0; i < np; i++)
+                {
+                    var p = i == 0 ? h.palm : h.pts[i - 1];
+                    if (Inside(sp, p, 0.008f)) { Damage(sp, p, h.vel, 1); n++; break; }
+                }
+            }
+            return n;
+        }
+        public bool HitFly(Vector3 p, Vector3 v, float r)
+        {
+            { var tc = CarAt(p, r, out var tr); if (tc != null && !tr.derailed) { Derail(tr, p, true); return true; } }
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state > 0) continue;
+                if (Inside(sp, p, r)) { Damage(sp, p, v, 2); return true; }
+            }
+            return false;
+        }
+        /// <summary>点在这一跨的桥身里（含护栏，往外 pad）</summary>
+        public bool Inside(Span sp, Vector3 p, float pad)
+        {
+            if (At((sp.s0 + sp.s1) * 0.5f).y - groundY < 0.1f) return false;   // 落地的引道段（下面是路堤）打不塌
+            // 在跨的弧长范围里找最近的中心线点（粗找 + 细找）
+            float best = float.MaxValue, bs = sp.s0;
+            for (float s = sp.s0; s <= sp.s1; s += 0.02f) { float d = (At(s) - p).sqrMagnitude; if (d < best) { best = d; bs = s; } }
+            for (float s = bs - 0.02f; s <= bs + 0.02f; s += 0.004f) { if (s < sp.s0 || s > sp.s1) continue; float d = (At(s) - p).sqrMagnitude; if (d < best) { best = d; bs = s; } }
+            var o = At(bs); var lat = Lat(bs); var q = p - o;
+            float x = Vector3.Dot(q, lat), y = q.y;
+            float along = Vector3.Dot(q, Tan(bs));
+            return Mathf.Abs(along) < 0.03f && Mathf.Abs(x) < HalfW + pad && y > -Depth - pad && y < (spec.kind == "rail" ? 0.05f : 0.035f) + pad;
+        }
+        void Damage(Span sp, Vector3 p, Vector3 v, int dmg)
+        {
+            sp.cd = Time.time + 0.35f; sp.hp -= dmg; sp.shake = 1;
+            if (view)
+            {
+                view.Sparks(p, 6, new Color(1f, 0.8f, 0.45f), 0.25f);
+                view.FxSmoke(p, Vector3.up * 0.02f, 0.025f, 0.9f, new Color(0.78f, 0.74f, 0.82f));
+            }
+            MonsterAudio.Play("sfx_smash", p, 0.45f, 0.8f);
+            if (game != null) game.AddRage(Cfg.RageMax * 0.01f);
+            if (sp.hp <= 0) StartCollapse(sp, p);
+        }
+        void StartCollapse(Span sp, Vector3 hit)
+        {
+            sp.state = 1; sp.t = 0;
+            // 被打那头先断（drop），另一头当铰点
+            var a = At(sp.s0); var b = At(sp.s1); bool dropB = (hit - b).sqrMagnitude < (hit - a).sqrMagnitude;
+            sp.hinge = (dropB ? a : b) + Vector3.down * Depth; sp.drop = (dropB ? b : a) + Vector3.down * Depth;
+            var dir = sp.drop - sp.hinge; dir.y = 0; float len = dir.magnitude; dir /= Mathf.Max(1e-5f, len);
+            sp.axis = Vector3.Cross(dir, Vector3.down).normalized;
+            if (Vector3.Dot(Quaternion.AngleAxis(5, sp.axis) * dir, Vector3.down) < 0) sp.axis = -sp.axis;
+            float h = sp.drop.y - groundY; sp.tiltMax = Mathf.Asin(Mathf.Clamp01(h / Mathf.Max(0.01f, len))) * Mathf.Rad2Deg * 0.92f;
+            // 支点换到铰点
+            var hold = sp.holder.position; sp.pivot.position = sp.hinge; sp.holder.position = hold;
+            sp.p2 = sp.pivot.position; sp.q2 = sp.pivot.rotation;
+            // 最终躺在马路上：整跨落到地面、绕桥轴歪一点
+            sp.pEnd = sp.hinge + Vector3.down * (sp.hinge.y - groundY - 0.002f);
+            float roll = Random.Range(-6f, 6f); var T = (sp.drop - sp.hinge).normalized;
+            sp.qEnd = Quaternion.AngleAxis(roll, T) * Quaternion.AngleAxis(Mathf.Atan2(0.004f, len) * Mathf.Rad2Deg, sp.axis);
+            MonsterAudio.Play("sfx_creak", (a + b) * 0.5f, 0.75f, 0.85f);
+            foreach (var tr in trains) foreach (var tc in tr.cars)
+            {
+                if (tc.taken || tc.fallen || !tc.t) continue;
+                float cs = Wrap(tr.s - tr.dir * tc.idx * CarPitch);
+                if (cs < sp.s0 - 0.05f || cs > sp.s1 + 0.05f) continue;
+                tc.fallen = true; tc.t.SetParent(sp.holder, true); sp.riders.Add(tc.t); Derail(tr, tc.t.position, false);
+            }
+            if (game != null) game.AddRage(Cfg.RageMax * 0.08f);
+            // 这一跨上的车：挂到跨上一起掉（转成普通物体）
+            foreach (var c in cars)
+            {
+                if (c.gone || c.s < sp.s0 || c.s > sp.s1) continue;
+                c.gone = true;
+                var g = new GameObject("ViaductCar"); g.transform.SetParent(sp.holder, true);
+                var T2 = Tan(c.s); var lat = Vector3.Cross(Vector3.up, T2).normalized;
+                g.transform.SetPositionAndRotation(At(c.s) + lat * c.off, Quaternion.LookRotation(T2 * c.dir, Vector3.up));
+                g.AddComponent<MeshFilter>().sharedMesh = carMeshes[c.mesh]; g.AddComponent<MeshRenderer>().sharedMaterial = carNear;
+                sp.riders.Add(g.transform);
+            }
+        }
+        const float TWarn = 0.8f, TTilt = 0.55f, TFall = 0.45f;
+        void TickSpans(float dt)
+        {
+            foreach (var sp in spans)
+            {
+                if (!sp.city) continue;
+                if (sp.state == 0)
+                {
+                    if (sp.shake > 0) { sp.shake = Mathf.Max(0, sp.shake - dt * 4); float a = Mathf.Sin(Time.time * 70) * 0.0012f * sp.shake; sp.holder.localPosition = -sp.pivot.position + Vector3.up * a; }
+                    continue;
+                }
+                if (sp.state >= 4) continue;
+                sp.t += dt; var mid = (sp.hinge + sp.drop) * 0.5f;
+                if (sp.state == 1)
+                {   // 预警：抖、两头迸火花
+                    float a = Mathf.Sin(Time.time * 55) * 0.0018f;
+                    sp.pivot.position = sp.p2 + Vector3.up * a;
+                    if (Random.value < dt * 8 && view) view.Sparks(Random.value < 0.6f ? sp.drop : sp.hinge, 3, new Color(1f, 0.75f, 0.4f), 0.2f);
+                    if (sp.t >= TWarn) { sp.state = 2; sp.t = 0; MonsterAudio.Play("sfx_clang", sp.drop, 0.6f, 0.6f); if (view) { view.Sparks(sp.drop, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.AddDust(sp.drop, 0.05f); } }
+                }
+                else if (sp.state == 2)
+                {   // 断开那头往下栽（绕铰点，越来越快）
+                    float u = Mathf.Clamp01(sp.t / TTilt); u *= u;
+                    sp.pivot.SetPositionAndRotation(sp.p2, Quaternion.AngleAxis(sp.tiltMax * u, sp.axis) * sp.q2);
+                    if (sp.t >= TTilt) { sp.state = 3; sp.t = 0; sp.p2 = sp.pivot.position; sp.q2 = sp.pivot.rotation; MonsterAudio.Play("sfx_clang", sp.hinge, 0.5f, 0.55f); if (view) view.Sparks(sp.hinge, 10, new Color(1f, 0.85f, 0.5f), 0.3f); }
+                }
+                else if (sp.state == 3)
+                {   // 铰点也断：整跨掉到马路上
+                    float u = Mathf.Clamp01(sp.t / TFall); float e = u * u;
+                    sp.pivot.SetPositionAndRotation(Vector3.Lerp(sp.p2, sp.pEnd, e), Quaternion.Slerp(sp.q2, sp.qEnd, e));
+                    if (sp.t >= TFall)
+                    {
+                        sp.state = 4; Land(sp);
+                    }
+                }
+            }
+        }
+        void Land(Span sp)
+        {
+            var a = new Vector3(sp.hinge.x, groundY, sp.hinge.z); var b = new Vector3(sp.drop.x, groundY, sp.drop.z); var mid = (a + b) * 0.5f;
+            MonsterAudio.Play("sfx_collapse", mid, 0.8f, 1.1f);
+            if (view)
+            {
+                view.Shake(0.35f); view.HitStop(0.05f);
+                for (int i = 0; i <= 4; i++) view.AddDust(Vector3.Lerp(a, b, i / 4f), 0.07f);
+                view.Pow("crash", mid + Vector3.up * 0.08f);
+                var z = game != null && game.city.zones.Count > 0 ? game.city.zones[0] : null;
+                if (z != null) view.FlattenCarsAlong(a, b, HalfW, z);
+            }
+            // 残骸横在马路上：车过不去
+            var o = new GameObject("ViaductRubble").transform; o.SetParent(transform, false);
+            var d = b - a; o.SetPositionAndRotation(mid, Quaternion.LookRotation(d.sqrMagnitude > 1e-8f ? d.normalized : F, Vector3.up));
+            sp.obs = new Traffic.Obstacle { t = o, r = d.magnitude * 0.5f, foot = new Vector2(d.magnitude * 0.5f + 0.01f, HalfW), fixedObs = true };
+            Traffic.Obstacles.Add(sp.obs);
+            foreach (var r in sp.riders) if (r && view) view.Sparks(r.position, 2, new Color(1f, 0.6f, 0.3f), 0.15f);
+        }
+
+        // ═══════════ 轻轨列车（kind = rail）═══════════
+        // 每列 3 节，两条线各几列，往两头开、在雾里接回；跟车 / 断口前停。伸手能把一节整个抓下来扔（IPropSource），
+        // 打到 / 砸到 → 整列急刹脱轨：车厢歪斜、迸火花、刹车尖叫、冒烟，停在原地当路障（后面的列车停在它后面）
+        class TrainCar { public Transform t; public MeshRenderer r; public int idx; public bool taken, fallen; public float roll, yaw; }
+        class Train { public float s, v; public int dir; public float off; public readonly List<TrainCar> cars = new(); public bool derailed; public float derailT = -1; }
+        readonly List<Train> trains = new();
+        public const float CarLenT = 0.22f, CarPitch = 0.232f;
+        public float trainCruise = 0.45f;
+        static Mesh trainMesh;
+        public int TrainCount => trains.Count;
+        float Wrap(float x) { float L = Length; return 0.05f + Mathf.Repeat(x - 0.05f, L - 0.1f); }
+        /// <summary>一节轻轨车厢（本地 z 向前、y 向上、底面在轨面）：白车身 + 青色腰线 + 亮灯车窗 + 黑色裙边和转向架 + 两头车灯（车头前灯、车尾红灯，两头对称，按开的方向看就是对的）</summary>
+        static Mesh TrainMesh()
+        {
+            if (trainMesh) return trainMesh;
+            var mb = new MB(); float L = CarLenT * 0.5f, W = 0.034f, y0 = 0.012f, y1 = 0.058f;
+            var q = Quaternion.identity;
+            foreach (float z in new[] { -L + 0.035f, L - 0.035f }) mb.Box(new Vector3(0, 0.0024f, z), q, new Vector3(0.05f, 0.011f, 0.04f), CDark);   // 转向架
+            mb.Box(new Vector3(0, y0, 0), q, new Vector3(W * 2, 0.008f, L * 2 - 0.004f), CDark);                       // 裙边
+            mb.Box(new Vector3(0, y0 + 0.008f, 0), q, new Vector3(W * 2, 0.008f, L * 2), CPaint);                     // 下车身
+            mb.Box(new Vector3(0, y0 + 0.016f, 0), q, new Vector3(W * 2 + 0.001f, 0.004f, L * 2 + 0.001f), CLedCyan); // 青色腰线
+            mb.Box(new Vector3(0, y0 + 0.02f, 0), q, new Vector3(W * 2, 0.018f, L * 2), CGlass);                      // 车窗带（车里亮着灯）
+            // 窗间柱：每 0.03 一根白柱，把窗带分成一扇一扇
+            for (float z = -L + 0.02f; z <= L - 0.02f; z += 0.03f) mb.Box(new Vector3(0, y0 + 0.02f, z), q, new Vector3(W * 2 + 0.0012f, 0.018f, 0.004f), CPaint);
+            mb.Box(new Vector3(0, y0 + 0.038f, 0), q, new Vector3(W * 2, 0.008f, L * 2), CPaint);                     // 车顶
+            mb.Box(new Vector3(0, y1 - 0.002f, 0), q, new Vector3(0.03f, 0.004f, 0.08f), CSteel);                    // 车顶空调
+            mb.Box(new Vector3(0, y1 + 0.002f, -L * 0.3f), q, new Vector3(0.004f, 0.006f, 0.004f), CDark);          // 受电弓底座
+            foreach (float sz in new[] { -1f, 1f })
+            {
+                foreach (float sx in new[] { -1f, 1f }) mb.Box(new Vector3(sx * 0.022f, y0 + 0.01f, sz * (L + 0.0006f)), q, new Vector3(0.008f, 0.004f, 0.002f), sz > 0 ? CLamp : CRed);
+                mb.Box(new Vector3(0, y0 + 0.022f, sz * (L + 0.0004f)), q, new Vector3(W * 1.6f, 0.014f, 0.0012f), CGlass);   // 端窗
+            }
+            trainMesh = mb.Make("lightrail_car");
+            return trainMesh;
+        }
+        void BuildTrains()
+        {
+            var rng = new System.Random(spec.name.GetHashCode() ^ 77); float L = Length;
+            foreach (int dir in new[] { 1, -1 })
+            {
+                int n = Mathf.Max(4, Mathf.RoundToInt((L - 0.1f) / 3.5f)); float pitch = (L - 0.1f) / n;   // 约 3.5m 一列：城区里随时看得到一两列
+                for (int k = 0; k < n; k++)
+                {
+                    var tr = new Train { s = Wrap(k * pitch + (float)rng.NextDouble() * pitch * 0.4f + (dir < 0 ? pitch * 0.5f : 0)), v = trainCruise, dir = dir, off = Tracks[dir > 0 ? 1 : 0] };
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var g = new GameObject("TrainCar"); g.transform.SetParent(transform, false);
+                        g.AddComponent<MeshFilter>().sharedMesh = TrainMesh(); var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = LitMat;
+                        tr.cars.Add(new TrainCar { t = g.transform, r = r, idx = i });
+                    }
+                    trains.Add(tr); PoseTrain(tr);
+                }
+            }
+        }
+        void PoseTrain(Train tr)
+        {
+            foreach (var c in tr.cars)
+            {
+                if (c.taken || c.fallen || !c.t) continue;
+                float cs = Wrap(tr.s - tr.dir * c.idx * CarPitch);
+                Vector3 f = At(cs + tr.dir * 0.075f), b = At(cs - tr.dir * 0.075f);
+                var T = (f - b).normalized; var lat = Vector3.Cross(Vector3.up, T); lat.y = 0; lat.Normalize();
+                // 走的那条线：off 是相对“桥的正方向”右手边，车往反方向开时右手边是另一侧
+                var pos = (f + b) * 0.5f + LatAt0(cs) * tr.off;
+                var rot = Quaternion.LookRotation(T, Vector3.up) * Quaternion.Euler(0, c.yaw, c.roll);
+                c.t.SetPositionAndRotation(pos + Vector3.up * 0.0006f, rot);
+                bool vis = (Flat(pos) - Flat(C)).sqrMagnitude < 14f * 14f;   // 14m 外关掉渲染（雾里本来看不清），省 draw call
+                if (c.r && c.r.enabled != vis) c.r.enabled = vis;
+            }
+        }
+        Vector3 LatAt0(float s) => Lat(s);
+        void TickTrains(float dt)
+        {
+            if (trains.Count == 0) return;
+            float L = Length;
+            foreach (var tr in trains)
+            {
+                if (tr.derailed)
+                {
+                    if (tr.derailT >= 0 && tr.derailT < 0.5f)
+                    {
+                        tr.derailT += dt; float u = Mathf.Clamp01(tr.derailT / 0.5f);
+                        tr.s = Wrap(tr.s + tr.dir * tr.v * dt); tr.v = Mathf.MoveTowards(tr.v, 0, 1.2f * dt);   // 急刹滑一小段
+                        foreach (var c in tr.cars) { c.roll = Mathf.Lerp(0, (c.idx % 2 == 0 ? 1 : -1) * (6 + c.idx * 3), u * u); c.yaw = Mathf.Lerp(0, (c.idx - 1) * 7f, u); }
+                        if (Random.value < dt * 20 && view) foreach (var c in tr.cars) if (c.t && !c.taken && !c.fallen) view.Sparks(c.t.position, 2, new Color(1f, 0.8f, 0.4f), 0.15f);
+                        PoseTrain(tr);
+                    }
+                    else if (Random.value < dt * 1.5f && view) foreach (var c in tr.cars) if (c.t && !c.taken && !c.fallen) { view.FxSmoke(c.t.position + Vector3.up * 0.05f, Vector3.up * 0.03f, 0.02f, 1.4f, new Color(0.5f, 0.48f, 0.55f)); break; }
+                    continue;
+                }
+                // 前方最近的列车（同一条线）车尾 / 断口
+                float limit = float.MaxValue, tail = 3 * CarPitch;
+                foreach (var o in trains)
+                {
+                    if (o == tr || o.dir != tr.dir) continue;
+                    float d = Mathf.Repeat((o.s - tr.s) * tr.dir, L - 0.1f) - tail - 0.05f;
+                    if (d < limit) limit = d;
+                }
+                float g = NextGap(tr.s, tr.dir); if (g < float.MaxValue) limit = Mathf.Min(limit, g - 0.06f);
+                float want = limit < 0.01f ? 0 : limit < 0.4f ? trainCruise * limit / 0.4f : trainCruise;
+                tr.v = Mathf.MoveTowards(tr.v, want, (want < tr.v ? 1.0f : 0.25f) * dt);
+                if (limit < 0.003f) tr.v = 0;
+                tr.s = Wrap(tr.s + tr.dir * tr.v * dt);
+                PoseTrain(tr);
+            }
+        }
+        void Derail(Train tr, Vector3 at, bool loud)
+        {
+            if (tr.derailed) return;
+            tr.derailed = true; tr.derailT = 0;
+            MonsterAudio.Play("sfx_skid", at, 0.7f, 0.75f);
+            if (loud) { MonsterAudio.Play("sfx_clang", at, 0.6f, 0.9f); if (view) { view.Sparks(at, 10, new Color(1f, 0.8f, 0.4f), 0.3f); view.Pow("crash", at + Vector3.up * 0.05f); } }
+            if (game != null) game.AddRage(Cfg.RageMax * 0.04f);
+        }
+        TrainCar CarAt(Vector3 p, float r, out Train owner)
+        {
+            owner = null; TrainCar best = null; float bd = float.MaxValue;
+            foreach (var tr in trains) foreach (var c in tr.cars)
+            {
+                if (c.taken || c.fallen || !c.t) continue;
+                var q = c.t.InverseTransformPoint(p);
+                var o = new Vector3(Mathf.Max(0, Mathf.Abs(q.x) - 0.034f), Mathf.Max(0, Mathf.Abs(q.y - 0.035f) - 0.025f), Mathf.Max(0, Mathf.Abs(q.z) - CarLenT * 0.5f));
+                float d = o.magnitude; if (d < r && d < bd) { bd = d; best = c; owner = tr; }
+            }
+            return best;
+        }
+        public bool Peek(Vector3 p, float r, out Vector3 at) { var c = CarAt(p, r, out _); at = c != null ? c.t.position + c.t.up * 0.035f : default; return c != null; }
+        public Transform Take(Vector3 p, float r)
+        {
+            var c = CarAt(p, r, out var tr); if (c == null) return null;
+            c.taken = true; c.t.SetParent(null, true); if (c.r) c.r.enabled = true;
+            MonsterAudio.Play("sfx_clang", c.t.position, 0.55f, 0.7f);
+            if (view) view.Sparks(c.t.position, 8, new Color(1f, 0.82f, 0.45f), 0.2f);
+            Derail(tr, c.t.position, false);
+            return c.t;
+        }
+        /// <summary>开场：第 i 列车（离玩家最近、正朝玩家开过来的那列）现在的车头位置</summary>
+        public Vector3 TrainHead(int i) => i < trains.Count ? At(trains[i].s) : C;
+        public void PlaceTrainNear(int dir, float distAhead)
+        {
+            // 把 dir 方向的第一列车挪到玩家前方 distAhead 米（沿线离玩家最近点往来车方向退），开场让它正好从眼前呼啸而过
+            float s0 = 0, bd = float.MaxValue; for (float s = 0; s < Length; s += 0.05f) { float d = (Flat(At(s)) - Flat(C)).sqrMagnitude; if (d < bd) { bd = d; s0 = s; } }
+            foreach (var tr in trains) if (tr.dir == dir) { tr.s = Wrap(s0 - dir * distAhead); tr.v = trainCruise; PoseTrain(tr); break; }
+        }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            if (view && view.paused) dt = 0;
+            TickSpans(dt);
+            TickCars(dt);
+            DrawCars();
+            TickTrains(dt);
+        }
+        void OnDestroy() { foreach (var sp in spans) if (sp.obs != null) Traffic.Obstacles.Remove(sp.obs); }
+
+        public int Broken { get { int n = 0; foreach (var sp in spans) if (sp.city && sp.state > 0) n++; return n; } }
+        public int CitySpans { get { int n = 0; foreach (var sp in spans) if (sp.city) n++; return n; } }
+        public IEnumerable<float> Piers => piers;
+        public Vector2 FlatOf(float s) => FlatAt(s);
+        public Vector3 PointAt(float s) => At(s);
+        /// <summary>平面点 p（半径 r）是否落在桥面投影里（只看城区一带；按最近采样点的横向距离）</summary>
+        public bool Covers(Vector3 p, float r)
+        {
+            var q = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F));
+            if (q.magnitude > 4.5f) return false;
+            for (float s = 0; s < Length; s += 0.02f)
+            {
+                var f = FlatAt(s); if ((f - q).sqrMagnitude > 0.25f) continue;
+                var w = At(s); var d = p - w; d.y = 0; var l = Lat(s);
+                float along = Mathf.Abs(d.x * l.z - d.z * l.x), lat = Mathf.Abs(Vector3.Dot(d, l));
+                if (along < 0.012f && lat < HalfW + r) return true;
+            }
+            return false;
+        }
+        public Vector3 LatAtS(float s) => Lat(s);
+        public float HalfWidth => HalfW;
+    }
+}

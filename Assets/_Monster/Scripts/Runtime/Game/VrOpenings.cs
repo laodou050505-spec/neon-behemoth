@@ -15,6 +15,11 @@ namespace Monster.Game
             "market" => new MarketOpen(),
             "docks" => new DocksOpen(),
             "bridge" => new BridgeOpen(),
+            "interchange" => new InterchangeOpen(),
+            "train" => new TrainOpen(),
+            "convoy" => new ConvoyOpen(),
+            "broadcast" => new BroadcastOpen(),
+            "airdrop" => new AirdropOpen(),
             _ => null,
         };
     }

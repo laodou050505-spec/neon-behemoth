@@ -248,6 +248,18 @@ namespace Monster.Game
             ["拆！"] = "WRECK!",
             ["捏一下继续"] = "PINCH TO CONTINUE",
             ["捏一下开始"] = "PINCH TO START",
+            // 12-15 VR 场景二～五的关名 / 提示 / 总部大屏
+            ["霓虹大桥"] = "Neon Bridge", ["霓虹立交"] = "Neon Interchange", ["霓虹轻轨"] = "Neon Light Rail", ["霓虹总站"] = "Neon Terminal",
+            ["霓虹电网"] = "Neon Grid", ["霓虹卫队"] = "Neon Guard", ["霓虹穹顶"] = "Neon Dome", ["霓虹之巅"] = "Neon Summit",
+            ["2-2  霓虹大桥"] = "2-2  Neon Bridge", ["3-1  霓虹立交"] = "3-1  Neon Interchange", ["3-2  霓虹轻轨"] = "3-2  Neon Light Rail", ["3-3  霓虹总站"] = "3-3  Neon Terminal",
+            ["4-1  霓虹电网"] = "4-1  Neon Grid", ["4-2  霓虹卫队"] = "4-2  Neon Guard", ["5-1  霓虹穹顶"] = "5-1  Neon Dome", ["5-2  霓虹之巅"] = "5-2  Neon Summit",
+            ["高架一跨一跨都能打断：砸塌了砸到底下的车"] = "Every span of the overpass can break: bring it down on the cars below",
+            ["列车能整节抓下来扔；一巴掌拍上去整列脱轨"] = "Grab a whole train car and throw it; one slap derails the whole train",
+            ["车队从右前方的高架上下来；穿过总站的列车照样能抓"] = "The convoy comes down the ramp ahead on the right; trains through the terminal can still be grabbed",
+            ["电网串成一串：先拆第一座，下一座的护盾才会掉"] = "The grid is chained: wreck the first tower before the next one's shield can drop",
+            ["两台机甲守着总部：推它撞楼，撞出破绽再打"] = "Two mechs guard the HQ: shove them into buildings to open a weak spot",
+            ["霓虹动力"] = "NEON POWER", ["紧急广播"] = "EMERGENCY BROADCAST", ["电网合闸"] = "GRID ONLINE", ["全城封印塔已串联"] = "ALL SEAL TOWERS LINKED",
+            ["守住电网"] = "HOLD THE GRID", ["安保系统启动"] = "SECURITY ONLINE", ["警告"] = "WARNING", ["卫队出动"] = "GUARD DEPLOYED",
         };
     }
 }

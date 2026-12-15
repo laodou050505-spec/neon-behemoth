@@ -116,17 +116,18 @@ def bridgehead():
     """桥门楼（12-15 第三版：原来塔楼叠两段像写字楼 → 改成真正的桥头门楼）
     车行门洞朝 +y、洞底 z=DECK_Z、洞宽 ±PORTAL_HW、暗隧道尽头在 -D+1 —— 这些和 Unity 对位，不能动。
     造型：石材裙楼 → 门洞两侧一对方门塔（青铜四坡顶 + 灯笼 + 红色航空灯）→ 两塔之间厚门楣挂 NEON BAY 字牌 → 门楣后面是矮的平顶收费大厅"""
-    m = Part()
+    # 12-15 用户：所有楼都要和城里的楼同一种风格 → 图集模式（城里 office 楼同一张图集），Unity 里用同一份模块楼材质
+    m = Part(atlas={WARM: 'wall', CONC: 'frame', TRIM: 'base', BLACK: 'metal', GLASS: 'glass', LAMP: 'glass', HEAD: 'glass', 3: 'rail', TAIL: 'neon'})
     W, D = 11.5, 11.0            # 半宽 / 半深（23 × 22 米，落在 26.7 米的街区里）
     H = 6.2                      # 门洞净高
     ZP = DECK_Z + H              # 门洞顶 14.2
     # ── 裙楼（门洞以下）：勒脚 + 石材 + 底层暗色橱窗
     m.box(-W, -D, 0.0, W, D, 0.6, TRIM)
     m.box(-W + 0.2, -D + 0.2, 0.6, W - 0.2, D - 0.2, DECK_Z - 0.4, WARM)
-    for sy in (-1, 1):
-        m.box(-W + 1.5, sy * (D - 0.05), 1.2, W - 1.5, sy * (D - 0.25), 4.6, GLASS)
-    for sx in (-1, 1):
-        m.box(sx * (W - 0.05), -D + 1.5, 1.2, sx * (W - 0.25), D - 1.5, 4.6, GLASS)
+    for k, sy in enumerate((-1, 1)):                                # 底层橱窗：一扇一扇（不是一整条玻璃）
+        panes(m, ('y', sy * (D - 0.15), sy), -W + 1.5, W - 1.5, 1.2, 3.4, k + 7)
+    for k, sx in enumerate((-1, 1)):
+        panes(m, ('x', sx * (W - 0.15), sx), -D + 1.5, D - 1.5, 1.2, 3.4, k + 9)
     m.box(-W, -D, DECK_Z - 0.4, W, D, DECK_Z, TRIM)                 # 门洞层楼板外缘线
     # ── 隧道：尽头暗墙 + 洞内路面
     m.box(-PORTAL_HW, -D + 1.0, DECK_Z, PORTAL_HW, -D + 1.6, ZP, BLACK)
@@ -138,8 +139,9 @@ def bridgehead():
         x0, x1 = sorted((sx * PORTAL_HW, sx * W))
         m.box(x0, -D, DECK_Z, x1, TW, ZW, WARM)
         m.box(x0 - 0.1, -D - 0.1, ZW, x1 + 0.1, TW, ZW + 0.5, CONC)    # 女儿墙压顶（浅钢灰，俯看不黑）
-        panes(m, ('x', sx * W, sx), -D + 1.4, TW - 1.0, DECK_Z + 2.4, 2.4, k)
-        panes(m, ('y', -D, -1), x0 + 0.8, x1 - 0.8, DECK_Z + 2.4, 2.4, k + 2)
+        for j, zz in enumerate((DECK_Z + 2.0, DECK_Z + 5.4)):           # 两翼每层一条窗带（和城里楼一样层层有窗）
+            panes(m, ('x', sx * W, sx), -D + 1.4, TW - 1.0, zz, 2.4, k + j * 5)
+            panes(m, ('y', -D, -1), x0 + 0.8, x1 - 0.8, zz, 2.4, k + 2 + j * 5)
     # ── 收费大厅：门洞顶上、门楣后面的平顶（浅灰屋面 + 一圈压顶 + 两台屋顶设备）
     m.box(-PORTAL_HW, -D, ZP, PORTAL_HW, TW + 4.0, ZW, WARM)
     m.box(-PORTAL_HW, -D - 0.1, ZW, PORTAL_HW, -D + 0.5, ZW + 0.5, CONC)
@@ -163,10 +165,10 @@ def bridgehead():
         m.box(x0, TW, DECK_Z, x1, D, ZT, WARM)
         for i, (xa, xb) in enumerate(((x0 - 0.15, x0 + 0.5), (x1 - 0.5, x1 + 0.15))):
             m.box(xa, D - 0.6, DECK_Z, xb, D + 0.15, ZT, CONC)                       # 正面两根壁柱
-        for j, zz in enumerate((ZW + 1.2, ZW + 4.6)):                              # 正面竖窗：两段
+        for j, zz in enumerate((ZW + 1.2, ZW + 4.6)):                              # 正面竖窗：门洞以上每层一扇
             r = (k * 3 + j) % 3
             m.box(cx - 0.75, D - 0.2, zz, cx + 0.75, D + 0.05, zz + 2.6, LAMP if r == 0 else GLASS)
-        for j, zz in enumerate((ZW + 1.2, ZW + 4.6)):                              # 外侧面两格
+        for j, zz in enumerate((DECK_Z + 2.0, DECK_Z + 5.4, ZW + 1.2, ZW + 4.6)):   # 外侧面每层一排
             panes(m, ('x', sx * W, sx), TW + 1.2, D - 1.2, zz, 2.6, k * 2 + j + 4)
         m.box(x0 - 0.3, TW - 0.3, ZT, x1 + 0.3, D + 0.3, ZT + 0.6, CONC)          # 塔檐
         m.prism(rect(x0 - 0.1, x1 + 0.1, TW - 0.1, D + 0.1), ZT + 0.6, ZT + 3.2, 3,   # 青铜四坡顶（色板 3 青）

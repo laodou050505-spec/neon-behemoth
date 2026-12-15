@@ -44,7 +44,7 @@ namespace Monster
         public float WaterB => LandRows * cell;
         public Quaternion Rotation => Quaternion.LookRotation(v, Vector3.up);
         /// <summary>按设计尺寸（真实尺寸 ÷ k）复制一份，标记都带上</summary>
-        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, market = market, board = board, boardView = boardView, signBlock = signBlock, yards = yards, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
+        public Zone Resized(float k) => new(id, kind, origin, u, v, w / k, h / k, harbor) { furniture = furniture, rock = rock, waterRows = waterRows, mask = mask, ruins = ruins, avenue = avenue, market = market, board = board, boardView = boardView, signBlock = signBlock, yards = yards, clear = clear, lots = lots, sA0 = sA0, sA1 = sA1, sB0 = sB0, sB1 = sB1 };
         // 12-08 用户：城市边缘别留太空 —— lots[bx, by] = 这个街区位置没有街区，但挨着街区：做成“郊区小地块”（草地上几栋矮楼，不铺马路）
         public bool[,] lots;
         public bool HasLot(int bx, int by) => lots != null && bx >= 0 && by >= 0 && bx < lots.GetLength(0) && by < lots.GetLength(1) && lots[bx, by] && !HasBlock(bx, by);
@@ -69,7 +69,7 @@ namespace Monster
             if (x >= BX) return Seam(sA1, y) && HasBlock(BX - 1, y);
             if (y < 0) return Seam(sB0, x) && HasBlock(x, 0);
             if (y >= BY) return Seam(sB1, x) && HasBlock(x, BY - 1);
-            return HasBlock(x, y) || Ruin(x, y) || Avenue(x, y) > 0 || Board(x, y) || Yard(x, y);
+            return HasBlock(x, y) || Ruin(x, y) || Avenue(x, y) > 0 || Board(x, y) || Yard(x, y) || Clear(x, y);
         }
         // 12-10 VR：玩家脚下那个街区是塌掉的楼（VrRuin）—— 不盖楼，但它四周那圈路照常是路（路连通、车照常绕着开），不再是一块专门留出来的空地
         public bool[,] ruins;
@@ -87,6 +87,8 @@ namespace Monster
         public bool SignBlock(int bx, int by) => signBlock.x == bx && signBlock.y == by;
         // 12-12 VR 2-1 霓虹码头：集装箱堆场街区 —— 不盖楼，地面画成码头水泥场地，上面堆集装箱（CityStreets.BuildYards），能抓起来扔（VrDocks）
         public bool[,] yards;
+        public bool[,] clear;   // 12-15 VR 场景三：匝道 / 站台 / 总站占的街区（不盖楼，地面铺广场）
+        public bool Clear(int bx, int by) => clear != null && bx >= 0 && by >= 0 && bx < clear.GetLength(0) && by < clear.GetLength(1) && clear[bx, by];
         public bool Yard(int bx, int by) => yards != null && bx >= 0 && by >= 0 && bx < yards.GetLength(0) && by < yards.GetLength(1) && yards[bx, by];
         public int Avenue(int bx, int by) => avenue != null && bx >= 0 && by >= 0 && bx < avenue.GetLength(0) && by < avenue.GetLength(1) ? avenue[bx, by] : 0;
         public int BX => Mathf.Max(0, (Cols - 1 + 2) / 3);
@@ -145,6 +147,7 @@ namespace Monster
         public int towerId = -1;            // 电站属于哪座塔
         public bool backup;                 // 备用电站
         public List<int> powerIds = new();  // 塔连着的电站
+        public int chainPrev = -1;          // 12-15 电网：链上的前一座塔（它没倒，这座的护盾就一直在）
         public int backupId = -1;
         // ── 玩法状态（MonsterGame 读写）──
         public float fire, burn, hitCd, scanUntil = -1, repair, countdown, bounceCd;   // 着火时长 / 烧到塌一层的计时 / 受击冷却 / 被盯住显示到何时 / 维修进度 / 备用电站倒计时 / 护盾弹手冷却
@@ -177,7 +180,7 @@ namespace Monster
         public int towers = 2, power = 1; public bool backup, near;
         // 12-10 VR「全境沉浸」手工布局：塔 / 电站放在第一块城区的哪个街区（街区坐标 bx, by）；null = 照旧随机。
         // vr = 城市围着玩家一圈（玩家在城区正中）：塔 / 电站在街区里取离玩家最近的那块地
-        public Vector2Int[] towerBlocks, stationBlocks; public bool vr;
+        public Vector2Int[] towerBlocks, stationBlocks; public bool vr; public bool chain;   // chain：12-15 VR 4-1 电网，塔按 towerBlocks 顺序连成一串
         public static LevelSpec Tutorial => new() { towers = 2, power = 1, near = true };
     }
 
@@ -437,6 +440,7 @@ namespace Monster
                 for (int k = 0; k < level.power; k++) { var s = AddStation(t, false); if (s != null) t.powerIds.Add(s.id); }
                 if (level.backup) { var s = AddStation(t, true); if (s != null) t.backupId = s.id; }
             }
+            if (level.chain) for (int k = 1; k < c.towers.Count; k++) c.towers[k].chainPrev = c.towers[k - 1].id;
 
             // 塔 / 电站街区里剩下的地块：盖小体量的矮楼（不挡塔、不压护盾罩）
             foreach (var (pz, pblk, rest) in partial)

@@ -134,6 +134,88 @@ namespace Monster
 
         // ───────── 六种遮挡物 ─────────
         // 局部坐标：原点在洞口（车进出的那一面）中间的路面上，+z 朝路（车从这里开出来），整个东西在 z ∈ [-CapD, 0]，x 左右
+        // 12-15 用户：所有楼都要和城里的楼同一种风格 → 车库 / 洗车房 / 货运仓库 / 商场入口这些“楼”的墙、楼板、屋面、玻璃改用城里模块楼的图集和材质
+        //   （AtlasCube：和 CityMeshes.Box 同形的单位方块，每个面按实际尺寸在图集对应区域里取一块，不拉伸；玻璃面 uv2 带随机号，夜里随机亮）
+        static readonly Dictionary<string, (Rect r, Vector2 span)> AtlasRegion = new()
+        {
+            ["wall"] = (new Rect(0f, 0.5f, 0.5f, 0.5f), new Vector2(6f, 4f)), ["glass"] = (new Rect(0.5f, 0.5f, 0.5f, 0.5f), new Vector2(3.4f, 3.6f)),
+            ["frame"] = (new Rect(0f, 0.4f, 0.25f, 0.1f), new Vector2(1f, 1f)), ["slab"] = (new Rect(0.25f, 0.4f, 0.25f, 0.1f), new Vector2(4f, 0.5f)),
+            ["roof"] = (new Rect(0.5f, 0.25f, 0.25f, 0.25f), new Vector2(8f, 8f)), ["rail"] = (new Rect(0.75f, 0.25f, 0.25f, 0.25f), new Vector2(3f, 3f)),
+            ["base"] = (new Rect(0f, 0f, 0.5f, 0.4f), new Vector2(8f, 5f)), ["metal"] = (new Rect(0.5f, 0f, 0.25f, 0.25f), new Vector2(2f, 2f)),
+        };
+        const float RealM = 0.0045f;   // 城区单位里 1 真实米（城里模块楼的实际缩放）
+        readonly Dictionary<string, Mesh> atlasCubes = new();
+        Mesh AtlasCube(string region, Vector3 size)
+        {
+            string key = $"{region}_{size.x:F4}_{size.y:F4}_{size.z:F4}";
+            if (atlasCubes.TryGetValue(key, out var m) && m) return m;
+            var (R, span) = AtlasRegion[region]; bool gl = region == "glass";
+            var vs = new List<Vector3>(); var ns = new List<Vector3>(); var uv = new List<Vector2>(); var uv2 = new List<Vector2>(); var tris = new List<int>();
+            int fi = 0;
+            void Face(Vector3 n, Vector3 right, Vector3 up, float du, float dv)
+            {
+                int i = vs.Count; var c = n * 0.5f + Vector3.up * 0.5f;
+                vs.Add(c - right * 0.5f - up * 0.5f); vs.Add(c + right * 0.5f - up * 0.5f); vs.Add(c + right * 0.5f + up * 0.5f); vs.Add(c - right * 0.5f + up * 0.5f);
+                for (int k = 0; k < 4; k++) ns.Add(n);
+                // 小面按真实尺寸取区域里的一块（偏移随面变），大面整块铺满
+                float fu = Mathf.Min(1, du / RealM / span.x), fv = Mathf.Min(1, dv / RealM / span.y);
+                float h1 = Mathf.Abs(Mathf.Sin(fi * 12.9898f + size.x * 78.233f + size.z * 37.719f) * 43758.5453f) % 1f, h2 = Mathf.Abs(Mathf.Sin(fi * 39.346f + size.y * 11.135f) * 24634.6345f) % 1f;
+                var u0 = new Vector2(R.x + h1 * (1 - fu) * R.width, R.y + h2 * (1 - fv) * R.height); var u1 = u0 + new Vector2(fu * R.width, fv * R.height);
+                uv.Add(u0); uv.Add(new Vector2(u1.x, u0.y)); uv.Add(u1); uv.Add(new Vector2(u0.x, u1.y));
+                float id = gl && Mathf.Abs(n.y) < 0.5f ? h1 : 2;
+                for (int k = 0; k < 4; k++) uv2.Add(new Vector2(id, 0));
+                tris.AddRange(new[] { i, i + 2, i + 1, i, i + 3, i + 2 }); fi++;
+            }
+            Face(Vector3.forward, Vector3.left, Vector3.up, size.x, size.y);
+            Face(Vector3.back, Vector3.right, Vector3.up, size.x, size.y);
+            Face(Vector3.right, Vector3.forward, Vector3.up, size.z, size.y);
+            Face(Vector3.left, Vector3.back, Vector3.up, size.z, size.y);
+            Face(Vector3.up, Vector3.right, Vector3.forward, size.x, size.z);
+            Face(Vector3.down, Vector3.right, Vector3.back, size.x, size.z);
+            m = new Mesh { name = "acube_" + key };
+            m.SetVertices(vs); m.SetNormals(ns); m.SetUVs(0, uv); m.SetUVs(1, uv2); m.SetTriangles(tris, 0);
+            CityMeshes.BakeSmoothNormals(m); m.RecalculateBounds();
+            atlasCubes[key] = m;
+            return m;
+        }
+
+        /// <summary>任意单位网格（楔形屋顶等）按面朝向重映射到图集区域：按 size 缩放后的真实尺寸取块，同朝向的面共用一套投影（不出缝）</summary>
+        Mesh AtlasRemap(Mesh src, string region, Vector3 size)
+        {
+            string key = $"{src.name}_{region}_{size.x:F4}_{size.y:F4}_{size.z:F4}";
+            if (atlasCubes.TryGetValue(key, out var m) && m) return m;
+            var (R, span) = AtlasRegion[region];
+            var sv = src.vertices; var st = src.triangles;
+            var vs = new List<Vector3>(); var ns = new List<Vector3>(); var pr = new List<Vector2>(); var tris = new List<int>(); var grp = new List<int>();
+            var keys = new List<Vector3Int>();
+            for (int i = 0; i < st.Length; i += 3)
+            {
+                Vector3 a = sv[st[i]], b = sv[st[i + 1]], c = sv[st[i + 2]];
+                Vector3 A = Vector3.Scale(a, size), B = Vector3.Scale(b, size), C = Vector3.Scale(c, size);
+                var n = Vector3.Cross(B - A, C - A); if (n.sqrMagnitude < 1e-14f) continue; n.Normalize();
+                Vector3 ax, ay;
+                if (Mathf.Abs(n.y) > 0.7f) { ax = Vector3.right; ay = Vector3.forward; } else { ax = new Vector3(-n.z, 0, n.x).normalized; ay = Vector3.up; }
+                var k = Vector3Int.RoundToInt(n * 20); int g = keys.IndexOf(k); if (g < 0) { keys.Add(k); g = keys.Count - 1; }
+                foreach (var (p0, q) in new[] { (a, A), (b, B), (c, C) }) { vs.Add(p0); ns.Add(n); pr.Add(new Vector2(Vector3.Dot(q, ax), Vector3.Dot(q, ay))); grp.Add(g); tris.Add(vs.Count - 1); }
+            }
+            var mn = new Vector2[keys.Count]; var mx = new Vector2[keys.Count];
+            for (int g = 0; g < keys.Count; g++) { mn[g] = Vector2.one * 1e9f; mx[g] = -Vector2.one * 1e9f; }
+            for (int i = 0; i < pr.Count; i++) { mn[grp[i]] = Vector2.Min(mn[grp[i]], pr[i]); mx[grp[i]] = Vector2.Max(mx[grp[i]], pr[i]); }
+            var uv = new List<Vector2>(); var uv2 = new List<Vector2>();
+            for (int i = 0; i < pr.Count; i++)
+            {
+                var d = Vector2.Max(mx[grp[i]] - mn[grp[i]], Vector2.one * 1e-6f);
+                float fu = Mathf.Min(1, d.x / RealM / span.x), fv = Mathf.Min(1, d.y / RealM / span.y);
+                var t = (pr[i] - mn[grp[i]]) / d;
+                uv.Add(new Vector2(R.x + t.x * fu * R.width, R.y + t.y * fv * R.height)); uv2.Add(new Vector2(2, 0));
+            }
+            m = new Mesh { name = "aremap_" + key };
+            m.SetVertices(vs); m.SetNormals(ns); m.SetUVs(0, uv); m.SetUVs(1, uv2); m.SetTriangles(tris, 0);
+            CityMeshes.BakeSmoothNormals(m); m.RecalculateBounds();
+            atlasCubes[key] = m;
+            return m;
+        }
+
         void BuildCap(Transform root, Zone z, LaneCap cap, Rng rng)
         {
             var axis = cap.alongA ? z.u : z.v; var inDir = -cap.side * axis;   // 朝路里面
@@ -144,6 +226,9 @@ namespace Monster
             float W = cap.outward ? CapW + 0.014f : CapW;
             var dark = PM("#15111c", 0.0008f);
             void B(Material m, float x, float y, float zz, float sx, float sy, float sz, string n = "p", Quaternion? rot = null) => Part(t, CityMeshes.Box(), m, new Vector3(x, y, zz), new Vector3(sx, sy, sz), n, rot);
+            // 图集方块：st = 借哪一型城里楼的图集（墙色跟那型楼一样），region = 图集区域
+            void BA(Style st, string region, float x, float y, float zz, float sx, float sy, float sz, string n = "p")
+            { var mm = ModuleMat(st); if (mm) Part(t, AtlasCube(region, new Vector3(sx, sy, sz)), mm, new Vector3(x, y, zz), new Vector3(sx, sy, sz), n); else B(PM("#8b8794"), x, y, zz, sx, sy, sz, n); }
             void Cyl(Material m, float x, float y, float zz, float d, float h, string n = "c", Quaternion? rot = null) => Part(t, CityMeshes.Cylinder(12), m, new Vector3(x, y, zz), new Vector3(d, h, d), n, rot);
             void Ball(Material m, float x, float y, float zz, float d, string n = "s") => Part(t, CityMeshes.Sphere(8, 5), m, new Vector3(x, y, zz), new Vector3(d, d, d), n);
             // 洞里黑着：里墙 + 顶棚底面 + 地面压暗（往里看是深的，看不到车缩小）
@@ -181,12 +266,12 @@ namespace Monster
                     for (int k = 1; k <= 3; k++)
                     {
                         float y = lv * k;
-                        B(slab, 0, y - 0.003f, -CapD / 2, W, 0.004f, CapD, "Deck");
-                        B(band, 0, y + 0.001f, 0.0005f, W, 0.007f, 0.003f, "BandF"); B(band, 0, y + 0.001f, -CapD + 0.0015f, W, 0.007f, 0.003f, "BandB");
-                        foreach (int s in new[] { -1, 1 }) B(band, s * (W / 2 - 0.0015f), y + 0.001f, -CapD / 2, 0.003f, 0.007f, CapD, "BandS");
+                        BA(Style.Garage, "slab", 0, y - 0.003f, -CapD / 2, W, 0.004f, CapD, "Deck");
+                        BA(Style.Garage, "frame", 0, y + 0.001f, 0.0005f, W, 0.007f, 0.003f, "BandF"); BA(Style.Garage, "frame", 0, y + 0.001f, -CapD + 0.0015f, W, 0.007f, 0.003f, "BandB");
+                        foreach (int s in new[] { -1, 1 }) BA(Style.Garage, "frame", s * (W / 2 - 0.0015f), y + 0.001f, -CapD / 2, 0.003f, 0.007f, CapD, "BandS");
                         if (k < 3) B(CityMaterials.Glow("#fff1d0", 1.3f), 0, y - 0.0042f, -0.006f, W * 0.75f, 0.0012f, 0.0024f, "DeckLight");
                     }
-                    foreach (int s in new[] { -1, 1 }) foreach (float zz in new[] { -0.003f, -CapD / 2, -CapD + 0.003f }) B(col, s * (W / 2 - 0.003f), 0, zz, 0.005f, H, 0.005f, "Column");
+                    foreach (int s in new[] { -1, 1 }) foreach (float zz in new[] { -0.003f, -CapD / 2, -CapD + 0.003f }) BA(Style.Garage, "wall", s * (W / 2 - 0.003f), 0, zz, 0.005f, H, 0.005f, "Column");
                     // P 牌：蓝底 + 发光白字（竖 + 上 / 中横 + 右竖）
                     float px = -W / 2 + 0.016f, py = H + 0.004f, pz = -0.006f;
                     B(col, px, H, pz - 0.002f, 0.003f, 0.006f, 0.003f, "SignPost");
@@ -205,12 +290,12 @@ namespace Monster
                     var wall = PM("#e6ebf0", 0.001f); var roof = PM("#2fb3d6", 0.0012f); var fas = PM("#1d5f8f", 0.001f);
                     float H = 0.036f;
                     Inside(H, W - 0.014f);
-                    B(wall, -W / 2 + 0.004f, 0, -CapD / 2, 0.008f, H, CapD, "WallL"); B(wall, W / 2 - 0.004f, 0, -CapD / 2, 0.008f, H, CapD, "WallR");
-                    B(roof, 0, H, -CapD / 2, W + 0.004f, 0.007f, CapD + 0.004f, "Roof");
-                    B(fas, 0, H - 0.006f, 0.002f, W + 0.006f, 0.016f, 0.004f, "Fascia");
+                    BA(Style.Shop, "wall", -W / 2 + 0.004f, 0, -CapD / 2, 0.008f, H, CapD, "WallL"); BA(Style.Shop, "wall", W / 2 - 0.004f, 0, -CapD / 2, 0.008f, H, CapD, "WallR");
+                    BA(Style.Shop, "roof", 0, H, -CapD / 2, W + 0.004f, 0.007f, CapD + 0.004f, "Roof");
+                    BA(Style.Shop, "metal", 0, H - 0.006f, 0.002f, W + 0.006f, 0.016f, 0.004f, "Fascia");
                     string[] nc = { "#ff4fa3", "#38e8ff", "#f4f7ff" };
                     for (int i = 0; i < 3; i++) B(CityMaterials.Glow(nc[i], 1.7f), 0, H - 0.003f + i * 0.004f, 0.0043f, W * 0.86f, 0.0018f, 0.0008f, "Neon");
-                    foreach (int s in new[] { -1, 1 }) for (int k = 0; k < 4; k++) B(CityMaterials.Glow("#7fe9ff", 1.3f), s * (W / 2 + 0.0002f), 0.014f, -0.016f - k * 0.024f, 0.0008f, 0.008f, 0.014f, "Window");
+                    foreach (int s in new[] { -1, 1 }) for (int k = 0; k < 4; k++) BA(Style.Shop, "glass", s * (W / 2 + 0.0002f), 0.014f, -0.016f - k * 0.024f, 0.0008f, 0.008f, 0.014f, "Window");
                     Cyl(PM("#ff4fa3", 0.0008f), -0.035f, 0.002f, -0.02f, 0.016f, 0.028f, "BrushL"); Cyl(PM("#3c7dff", 0.0008f), 0.035f, 0.002f, -0.02f, 0.016f, 0.028f, "BrushR");
                     Cyl(PM("#ffd23f", 0.0008f), 0.03f, 0.03f, -0.03f, 0.012f, 0.06f, "BrushTop", Quaternion.Euler(0, 0, 90));
                     for (int i = 0; i < 6; i++) Ball(PM("#ffffff", 0.0006f), rng.Range(-W * 0.45f, W * 0.45f), H + 0.005f, rng.Range(-0.012f, -0.002f), rng.Range(0.006f, 0.011f), "Foam");
@@ -245,11 +330,11 @@ namespace Monster
                     var wall = PM("#7e858e", 0.001f); var rib = PM("#959ca5", 0.0005f); var roofM = PM("#545862", 0.0012f);
                     float H = 0.05f, door = 0.036f;
                     Inside(door, W - 0.016f);
-                    foreach (int s in new[] { -1, 1 }) B(wall, s * (W / 2 - 0.005f), 0, -CapD / 2, 0.010f, H, CapD, "Wall");
-                    B(wall, 0, door, 0f, W, H - door, 0.006f, "Header");
-                    B(roofM, 0, H, -CapD / 2, W + 0.006f, 0.006f, CapD + 0.006f, "Roof");
-                    foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 13; i++) B(rib, s * (W / 2 + 0.0004f), 0, -0.004f - i * 0.0082f, 0.0012f, H, 0.0016f, "Rib");
-                    for (int i = 0; i < 12; i++) B(rib, -W / 2 + 0.006f + i * (W - 0.012f) / 11f, door, 0.0034f, 0.0016f, H - door, 0.0012f, "RibF");
+                    foreach (int s in new[] { -1, 1 }) BA(Style.Warehouse, "wall", s * (W / 2 - 0.005f), 0, -CapD / 2, 0.010f, H, CapD, "Wall");
+                    BA(Style.Warehouse, "wall", 0, door, 0f, W, H - door, 0.006f, "Header");
+                    BA(Style.Warehouse, "roof", 0, H, -CapD / 2, W + 0.006f, 0.006f, CapD + 0.006f, "Roof");
+                    foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 13; i++) BA(Style.Warehouse, "wall", s * (W / 2 + 0.0004f), 0, -0.004f - i * 0.0082f, 0.0012f, H, 0.0016f, "Rib");
+                    for (int i = 0; i < 12; i++) BA(Style.Warehouse, "wall", -W / 2 + 0.006f + i * (W - 0.012f) / 11f, door, 0.0034f, 0.0016f, H - door, 0.0012f, "RibF");
                     Cyl(PM("#c9ccd1", 0.0008f), W / 2 - 0.012f, door - 0.006f, -0.006f, 0.009f, W - 0.024f, "DoorCoil", Quaternion.Euler(0, 0, 90));
                     foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 4; i++) B(PM(i % 2 == 0 ? "#f2c230" : "#1c1a22", 0.0006f), s * (W / 2 - 0.014f), i * 0.006f, 0.005f, 0.005f, 0.006f, 0.005f, "Bumper");
                     B(PM("#f28c28", 0.0008f), 0, H - 0.008f, 0.0036f, W, 0.005f, 0.001f, "Band");
@@ -263,10 +348,10 @@ namespace Monster
                     var glass = PM("#3b5b78", 0.001f); var frame = PM("#2a2433", 0.001f); var roofM = PM("#d9d3c8", 0.0012f);
                     float H = 0.04f;
                     Inside(H, W - 0.012f);
-                    foreach (int s in new[] { -1, 1 }) B(glass, s * (W / 2 - 0.004f), 0, -CapD / 2, 0.008f, H, CapD, "Glass");
+                    foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 5; i++) BA(Style.Mixed, "glass", s * (W / 2 - 0.004f), 0, -(i + 0.5f) * CapD / 5f, 0.008f, H, CapD / 5f, "Glass");   // 一扇一扇（整面一组窗会显得窗巨大）
                     foreach (int s in new[] { -1, 1 }) for (int i = 0; i < 5; i++) B(CityMaterials.Glow("#ff3d9a", 1.6f), s * (W / 2 + 0.0004f), 0.004f, -0.008f - i * 0.022f, 0.0008f, H - 0.008f, 0.002f, "Fin");
-                    B(roofM, 0, H, -CapD / 2 + 0.008f, W + 0.008f, 0.006f, CapD + 0.016f, "Canopy");   // 雨棚往洞口外挑 1.2cm（车从底下过，高 4cm > 公交 2.6cm）
-                    B(frame, 0, H - 0.003f, 0.012f, W + 0.008f, 0.004f, 0.004f, "CanopyEdge");
+                    BA(Style.Mixed, "roof", 0, H, -CapD / 2 + 0.008f, W + 0.008f, 0.006f, CapD + 0.016f, "Canopy");   // 雨棚往洞口外挑 1.2cm（车从底下过，高 4cm > 公交 2.6cm）
+                    BA(Style.Mixed, "metal", 0, H - 0.003f, 0.012f, W + 0.008f, 0.004f, 0.004f, "CanopyEdge");
                     B(CityMaterials.Glow("#ff3d9a", 1.9f), 0, H - 0.0045f, 0.0142f, W + 0.006f, 0.0016f, 0.0008f, "CanopyNeon");
                     for (int i = 0; i < 4; i++) B(CityMaterials.Glow("#fff1d0", 1.4f), -0.036f + i * 0.024f, H - 0.0008f, 0.006f, 0.005f, 0.0008f, 0.005f, "Downlight");
                     foreach (float x in new[] { -0.03f, 0.03f })
@@ -276,7 +361,7 @@ namespace Monster
                         Ball(PM("#3f8a4a", 0.001f), x, H + 0.02f, -CapD * 0.5f, 0.02f, "Crown");
                     }
                     float sx = -W / 2 + 0.006f;
-                    B(frame, sx, 0, 0.008f, 0.006f, 0.075f, 0.006f, "Pylon");
+                    BA(Style.Mixed, "metal", sx, 0, 0.008f, 0.006f, 0.075f, 0.006f, "Pylon");
                     for (int i = 0; i < 3; i++) foreach (int s in new[] { -1, 1 }) B(CityMaterials.Glow("#38e8ff", 1.8f), sx + s * 0.0022f, 0.05f - i * 0.012f, 0.0112f, 0.0016f, 0.0072f, 0.0008f, "Chevron", Quaternion.Euler(0, 0, s * 40f));
                     break;
                 }
@@ -305,6 +390,11 @@ namespace Monster
                 void Cyl(Material m, float b, float y, float zz, float d, float h, string n = "c") => Part(t, CityMeshes.Cylinder(12), m, new Vector3(X(b), y, zz), new Vector3(d, h, d), n);
                 void Ball(Material m, float b, float y, float zz, float d, string n = "s") => Part(t, CityMeshes.Sphere(8, 5), m, new Vector3(X(b), y - d / 2, zz), new Vector3(d, d, d), n);
                 void Wedge(Material m, float b, float y, float zz, float sx, float sy, float sz, string n = "w") => Part(t, CityMeshes.Wedge(), m, new Vector3(X(b), y, zz), new Vector3(sx, sy, sz), n);
+                // 12-15 图集版（城里模块楼同一张图集和材质）：BA 方块、WA 楔形
+                void BA(Style st, string region, float b, float y, float zz, float sx, float sy, float sz, string n = "p")
+                { var mm = ModuleMat(st); if (mm) Part(t, AtlasCube(region, new Vector3(sx, sy, sz)), mm, new Vector3(X(b), y, zz), new Vector3(sx, sy, sz), n); else B(PM("#8b8794"), b, y, zz, sx, sy, sz, n); }
+                void WA(Style st, string region, float b, float y, float zz, float sx, float sy, float sz, string n = "w")
+                { var mm = ModuleMat(st); if (mm) Part(t, AtlasRemap(CityMeshes.Wedge(), region, new Vector3(sx, sy, sz)), mm, new Vector3(X(b), y, zz), new Vector3(sx, sy, sz), n); else Wedge(PM("#8b8794"), b, y, zz, sx, sy, sz, n); }
                 var yel = PM("#f2c230", 0.0008f); var blk = PM("#1d1d22", 0.0008f);
                 void Hazard(float b, float y0, float zz, float w, float h, bool vertical)   // 黄黑警示条
                 {
@@ -325,23 +415,23 @@ namespace Monster
                     // ── 造船厂船台大棚 ──
                     var annex = PM("#4b5b6e", 0.001f); var wall = PM("#c4cad3", 0.001f); var rib = PM("#8e97a3", 0.0008f);
                     var roof = PM("#2f6e78", 0.0012f); var ridge = PM("#d9dde2", 0.0008f); var warm = CityMaterials.Glow("#ffd9a0", 1.6f);
-                    B(annex, 0.06f, 0, -D / 2, 0.13f, 0.17f, D, "Annex");                                  // 岸侧办公楼（同时是大棚的岸侧墙）
+                    BA(Style.Office, "wall", 0.06f, 0, -D / 2, 0.13f, 0.17f, D, "Annex");                                  // 岸侧办公楼（同时是大棚的岸侧墙）
                     for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++)
-                        B(rng.Chance(0.8f) ? warm : PM("#26303c", 0.0006f), 0.022f + c * 0.038f, 0.03f + r * 0.045f, 0.0006f, 0.024f, 0.018f, 0.002f, "Window");
+                        BA(Style.Office, "glass", 0.022f + c * 0.038f, 0.03f + r * 0.045f, 0.0006f, 0.024f, 0.018f, 0.002f, "Window");
                     B(CityMaterials.Glow("#ff5fb4", 1.8f), 0.06f, 0.172f, -0.008f, 0.11f, 0.009f, 0.003f, "RoofNeon");
                     B(PM("#8a909a", 0.0008f), 0.035f, 0.17f, -0.12f, 0.04f, 0.018f, 0.05f, "AC"); B(PM("#8a909a", 0.0008f), 0.085f, 0.17f, -0.25f, 0.035f, 0.015f, 0.04f, "AC");
-                    B(wall, 0.515f, 0, -D / 2, 0.04f, 0.15f, D, "SeaWall");                              // 海侧墙
-                    for (int k = 0; k < 12; k++) B(rib, 0.536f, 0, -0.015f - k * 0.035f, 0.004f, 0.15f, 0.004f, "Rib");
-                    B(wall, 0.31f, 0, -D + 0.002f, 0.38f, 0.15f, 0.006f, "BackWall");
-                    B(wall, 0.31f, Hc, -0.01f, 0.37f, 0.015f, 0.022f, "Lintel");                       // 门楣
+                    BA(Style.Warehouse, "wall", 0.515f, 0, -D / 2, 0.04f, 0.15f, D, "SeaWall");                              // 海侧墙
+                    for (int k = 0; k < 12; k++) BA(Style.Warehouse, "wall", 0.536f, 0, -0.015f - k * 0.035f, 0.004f, 0.15f, 0.004f, "Rib");
+                    BA(Style.Warehouse, "wall", 0.31f, 0, -D + 0.002f, 0.38f, 0.15f, 0.006f, "BackWall");
+                    BA(Style.Warehouse, "slab", 0.31f, Hc, -0.01f, 0.37f, 0.015f, 0.022f, "Lintel");                       // 门楣
                     Hazard(0.31f, Hc + 0.002f, 0.0025f, 0.36f, 0.009f, false);
                     Hazard(0.122f, 0, 0.0025f, 0.006f, Hc, true); Hazard(0.498f, 0, 0.0025f, 0.006f, Hc, true);
                     Cyl(PM("#3a3f48", 0.0008f), 0.31f, Hc - 0.016f, 0.004f, 0.016f, 0.001f, "DoorDrum");   // 卷帘门卷筒（下面再加一条长条）
                     B(PM("#3a3f48", 0.0008f), 0.31f, Hc - 0.016f, 0.004f, 0.36f, 0.014f, 0.012f, "DoorRoll");
-                    Wedge(roof, 0.33f, 0.15f, -D / 2, 0.43f, 0.07f, D + 0.02f, "Roof");                 // 坡屋顶（两坡）
-                    Wedge(wall, 0.33f, 0.15f, 0.012f, 0.38f, 0.058f, 0.004f, "Gable");                  // 山墙（比屋顶小一圈，露出檐口）
+                    WA(Style.Warehouse, "rail", 0.33f, 0.15f, -D / 2, 0.43f, 0.07f, D + 0.02f, "Roof");                 // 坡屋顶（两坡）
+                    WA(Style.Warehouse, "wall", 0.33f, 0.15f, 0.012f, 0.38f, 0.058f, 0.004f, "Gable");                  // 山墙（比屋顶小一圈，露出檐口）
                     B(warm, 0.33f, 0.162f, 0.0145f, 0.13f, 0.013f, 0.002f, "GableWindow");
-                    B(ridge, 0.33f, 0.218f, -D / 2, 0.012f, 0.004f, D + 0.03f, "Ridge");
+                    BA(Style.Warehouse, "frame", 0.33f, 0.218f, -D / 2, 0.012f, 0.004f, D + 0.03f, "Ridge");
                     for (int k = 0; k < 3; k++) Cyl(PM("#9aa2ac", 0.0008f), 0.33f, 0.214f, -0.09f - k * 0.12f, 0.016f, 0.02f, "Vent");
                     Ball(CityMaterials.Glow("#ff3030", 2f), 0.33f, 0.23f, 0.006f, 0.008f, "AirLight");
                     for (int k = 0; k < 4; k++) B(warm, 0.31f, Hc - 0.007f, -0.03f - k * 0.09f, 0.2f, 0.002f, 0.006f, "HallLamp");
@@ -370,23 +460,23 @@ namespace Monster
                     // ── 防潮船闸 ──
                     var con = PM("#9a96a0", 0.0012f); var conD = PM("#77737e", 0.001f); var band = PM("#c9c4bb", 0.0008f);
                     var steel = PM("#3d4a5c", 0.001f); var cyan = CityMaterials.Glow("#5ff2ff", 1.8f); var glass = PM("#1b2a3a", 0.0008f);
-                    B(con, 0.0625f, 0, -D / 2, 0.135f, 0.165f, D, "LandWall");
-                    B(con, 0.535f, 0, -D / 2, 0.09f, 0.165f, D, "SeaWall");
-                    B(conD, 0.31f, Hc, -D / 2, 0.37f, 0.03f, D, "Deck");                                 // 闸顶平台（盖住闸室）
-                    B(con, 0.31f, 0, -D + 0.002f, 0.38f, Hc, 0.006f, "BackGate");
+                    BA(Style.Modern, "base", 0.0625f, 0, -D / 2, 0.135f, 0.165f, D, "LandWall");
+                    BA(Style.Modern, "base", 0.535f, 0, -D / 2, 0.09f, 0.165f, D, "SeaWall");
+                    BA(Style.Modern, "roof", 0.31f, Hc, -D / 2, 0.37f, 0.03f, D, "Deck");                                 // 闸顶平台（盖住闸室）
+                    BA(Style.Modern, "base", 0.31f, 0, -D + 0.002f, 0.38f, Hc, 0.006f, "BackGate");
                     foreach (var (b, w) in new[] { (0.0625f, 0.135f), (0.535f, 0.09f) })
                     {
-                        B(band, b, 0.08f, 0.0005f, w, 0.008f, 0.002f, "Band");
+                        BA(Style.Modern, "slab", b, 0.08f, 0.0005f, w, 0.008f, 0.002f, "Band");
                         Hazard(b, 0.004f, 0.0012f, w, 0.012f, false);
-                        B(conD, b, 0.165f, -0.08f, w - 0.015f, 0.1f, 0.15f, "Tower");                     // 控制塔
-                        B(glass, b, 0.265f, -0.08f, w - 0.005f, 0.034f, 0.16f, "Cabin");
+                        BA(Style.Modern, "wall", b, 0.165f, -0.08f, w - 0.015f, 0.1f, 0.15f, "Tower");                     // 控制塔
+                        for (int k = 0; k < 4; k++) BA(Style.Modern, "glass", b, 0.265f, -0.08f + (k - 1.5f) * 0.04f, w - 0.005f, 0.034f, 0.04f, "Cabin");   // 一扇一扇
                         B(cyan, b, 0.272f, 0.0005f, w - 0.02f, 0.016f, 0.002f, "CabinGlow");
-                        B(conD, b, 0.299f, -0.08f, w + 0.005f, 0.006f, 0.17f, "CabinRoof");
+                        BA(Style.Modern, "roof", b, 0.299f, -0.08f, w + 0.005f, 0.006f, 0.17f, "CabinRoof");
                         Cyl(PM("#c9c4bb", 0.0004f), b, 0.305f, -0.1f, 0.003f, 0.05f, "Antenna");
                         Ball(CityMaterials.Glow("#ff3030", 2f), b, 0.36f, -0.1f, 0.007f, "AirLight");
                         for (int k = 0; k < 3; k++) B(PM("#5c5866", 0.0006f), b, 0.175f + k * 0.03f, 0.0005f, w - 0.025f, 0.004f, 0.002f, "TowerGroove");
                     }
-                    for (int k = 0; k < 10; k++) B(conD, 0.581f, 0, -0.02f - k * 0.04f, 0.004f, 0.165f, 0.008f, "Buttress");
+                    for (int k = 0; k < 10; k++) BA(Style.Modern, "base", 0.581f, 0, -0.02f - k * 0.04f, 0.004f, 0.165f, 0.008f, "Buttress");
                     // 抬起的闸门：挂在开口上方、两根导轨之间，底边黄黑条、上沿青色灯带、正面竖肋
                     foreach (float b in new[] { 0.118f, 0.502f }) { B(steel, b, 0, 0.012f, 0.014f, 0.27f, 0.02f, "GuideRail"); Cyl(PM("#2a313c", 0.0008f), b, 0.27f, 0.012f, 0.03f, 0.012f, "Sheave"); }
                     B(steel, 0.31f, 0.17f, 0.012f, 0.37f, 0.085f, 0.016f, "LiftGate");

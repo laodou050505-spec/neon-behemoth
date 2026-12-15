@@ -1136,7 +1136,7 @@ namespace Monster
                 var mr = c.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
             // 重建这一块：清掉合并网格，把剩下的树按登记的部件重新摆出来再合并
-            foreach (Transform c in best.cell.Cast<Transform>().ToList()) Object.Destroy(c.gameObject);
+            foreach (Transform c in best.cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }   // 12-15：先摘下来再删（Destroy 要到帧末才生效，不摘的话下面合批会把旧网格又合进去，捏走的树留残影）
             foreach (var t in treeRecs)
             {
                 if (t.taken || t.cell != best.cell) continue;
@@ -1149,6 +1149,34 @@ namespace Monster
             }
             CombineStatic(best.cell);
             return go;
+        }
+
+        /// <summary>12-15：把满足条件的树整棵去掉（不生成手里的树），受影响的区块重建合并。高架 / 轻轨底下不种树（树冠会戳进桥面）。返回去掉几棵</summary>
+        public int ClearTreesWhere(System.Func<Vector3, float, bool> hit)
+        {
+            var dirty = new HashSet<Transform>(); int n = 0;
+            foreach (var t in treeRecs)
+            {
+                if (t.taken || !t.cell) continue;
+                if (!hit(t.cell.TransformPoint(t.pos), t.r * t.cell.lossyScale.x)) continue;
+                t.taken = true; dirty.Add(t.cell); n++;
+            }
+            foreach (var cell in dirty)
+            {
+                foreach (Transform c in cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }
+                foreach (var t in treeRecs)
+                {
+                    if (t.taken || t.cell != cell) continue;
+                    foreach (var (mesh, mat, m) in t.parts)
+                    {
+                        var c = new GameObject("part"); c.transform.SetParent(cell, false);
+                        c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
+                        c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    }
+                }
+                CombineStatic(cell);
+            }
+            return n;
         }
 
         // ───────── 静态小件合并：按材质合成一个网格（路灯、树、红绿灯杆、停车场的车……）─────────
