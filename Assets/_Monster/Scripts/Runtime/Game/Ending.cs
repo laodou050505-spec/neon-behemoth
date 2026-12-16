@@ -28,18 +28,22 @@ namespace Monster.Game
         readonly List<(Vector3 p, Vector3 n, float t)> bursts = new();
         Vector3 gather, chest; bool gathered;
         Caption cap;
+        VrBackdrop backdrop; HqScreen[] screens;   // VR 城区外一圈圈远景楼：窗灯不走 _Blackout，走它自己的亮灯半径
         static readonly Color Cy = new(0.06f, 0.6f, 0.95f), Pk = new(0.95f, 0.1f, 0.55f);   // 和能量波同一套青 / 粉（深一档：特效着色器会提亮）
 
         void Start()
         {
             if (!cam) cam = Camera.main;
-            Progress.Unlocked = level + 1; Progress.SetStars(level, game.Rating());
+            if (VrLevels.On) { VrLevels.Unlocked = VrLevels.Current + 1; VrLevels.SetStars(VrLevels.Current, game.Rating()); }   // VR 结局只记 VR 的进度
+            else { Progress.Unlocked = level + 1; Progress.SetStars(level, game.Rating()); }
             seen = Progress.EndingSeen;
             origin = view.WinAt;
             reach = 0.5f; foreach (var b in game.city.buildings) reach = Mathf.Max(reach, Vector3.Distance(b.Base, origin));
             reach += 0.5f;
+            if (VrLevels.On) reach = Mathf.Max(reach * 1.5f, 70f);   // VR：城区外还有一圈圈远景楼一直到地平线，熄灯要一路灭过去
             view.powerOff = p => Vector3.Distance(p, origin) < blackR;
             sky = GetComponent<DuskSky>();
+            if (VrLevels.On) { backdrop = FindAnyObjectByType<VrBackdrop>(); screens = FindObjectsByType<HqScreen>(); }
             sun = RenderSettings.sun; if (!sun) foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None)) if (l.type == LightType.Directional) sun = l;
             if (sun) { sunC0 = sun.color; sunI0 = sun.intensity; }
             amb0 = RenderSettings.ambientSkyColor; amb1 = RenderSettings.ambientEquatorColor; amb2 = RenderSettings.ambientGroundColor; gotLight = true;
@@ -79,6 +83,12 @@ namespace Monster.Game
                 float a = Mathf.Clamp(Vector3.Dot(head - z.origin, z.u), Mathf.Min(0.25f, z.w * 0.5f), Mathf.Max(z.w - 0.25f, z.w * 0.5f));
                 var p = z.Point(a, 0.02f);
                 p.y = Mathf.Min(Mathf.Max(MonsterMR.CityTopY, z.origin.y + 0.2f) + 0.075f, head.y + 0.1f);
+                if (VrLevels.On)
+                {
+                    // VR：城是一圈围着玩家的，没有“城区远边”—— 立在玩家正前方 1.15 米、视线下方约 18°：不压总部大屏，也不挡天上汇过来的光束
+                    var fw = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up); if (fw.sqrMagnitude < 1e-4f) fw = Vector3.forward;
+                    p = head + fw.normalized * 1.15f + Vector3.down * 0.38f;
+                }
                 cap = new Caption(p, cam);
             }
         }
@@ -87,6 +97,7 @@ namespace Monster.Game
         {
             Shader.SetGlobalVector("_Blackout", Vector4.zero); Shader.SetGlobalFloat("_Relight", 0);
             if (view) view.powerOff = null;
+            if (backdrop) backdrop.SetLights(1, -1000);
             if (gotLight)
             {
                 if (sun) { sun.color = sunC0; sun.intensity = sunI0; }
@@ -114,6 +125,7 @@ namespace Monster.Game
             blackR = t > TLights ? reach * Mathf.Pow(k1, 1.6f) : 0;   // 先慢后快：面前这张桌子上的灯是一圈一圈慢慢灭的（前 2.5 秒只扩出去 80cm），远处的城区最后一下带过
             Shader.SetGlobalVector("_Blackout", new Vector4(origin.x, origin.y, origin.z, blackR));
             if (t > TLights) Cue(1, () => MonsterAudio.Play("sfx_blackout", origin, 0.9f));
+            if (screens != null) foreach (var hs in screens) if (hs && Vector3.Distance(hs.transform.position, origin) < blackR) hs.PowerOff();   // VR 总部大屏：熄灯圈扫到就黑屏
 
             // ② 力量回来
             float P = t - TPower;
@@ -166,6 +178,8 @@ namespace Monster.Game
 
             // ④ 亮灯：窗户一格一格自己亮起来（5.5 秒亮完）
             Shader.SetGlobalFloat("_Relight", Mathf.Clamp01((t - TRelight) / 5.5f));
+            // VR 远景：熄灯时跟着熄灯圈一路灭到地平线；亮灯时反过来，从地平线一圈圈亮回近处（和开场睁眼亮灯同一种做法）
+            if (backdrop) backdrop.SetLights(1, t < TRelight ? blackR : Mathf.Lerp(reach + 10, -5, Ease((t - TRelight) / 5.5f)));
             if (t > TRelight) Cue(8, () => MonsterAudio.Play("sfx_star_up", null, 0.3f, 0.45f));
 
             // ⑤ 天亮
@@ -207,6 +221,7 @@ namespace Monster.Game
             float grow = Ease((P - 2.0f) / 2.6f), dive = Mathf.Clamp01((P - 4.9f) / 0.7f); dive *= dive;
             var orb = Vector3.Lerp(gather, chest, dive); float orbR = Mathf.Lerp(0.022f, 0.07f, grow) * (1 - 0.55f * dive);
             int ti = 0;
+            float fs = VrLevels.On && view.builder != null ? Mathf.Max(1, view.builder.scale / 0.7f) : 1f;   // VR 城是桌面城的约 2.9 倍、塔离得更远：柱脚那头的粗细、上冲高度、光环按城市比例放大（汇到胸前的能量球不变）
             foreach (var tw in game.city.towers)
             {
                 var p0 = tw.Base + Vector3.up * 0.004f;
@@ -216,7 +231,7 @@ namespace Monster.Game
                 // 生长：0～2.3 秒从柱脚一路长到能量球；收尾：4.3 秒起从柱脚那一头收走。
                 float gHead = Ease(P / 2.3f), gTail = Ease((P - 4.3f) / 0.7f);
                 var side = Vector3.Cross(Vector3.up, (orb - p0).normalized) * (0.07f * Mathf.Sin(ti * 2.4f + 1));
-                var c1 = p0 + Vector3.up * (0.34f + 0.03f * (ti % 3));                                  // 竖直往上
+                var c1 = p0 + Vector3.up * ((0.34f + 0.03f * (ti % 3)) * fs);                                  // 竖直往上
                 var c2 = orb + Vector3.up * 0.26f + side + (p0 - orb).normalized * 0.1f;               // 从上方、略偏外侧落进能量球
                 Vector3 B(float u) { float v = 1 - u; return v * v * v * p0 + 3 * v * v * u * c1 + 3 * v * u * u * c2 + u * u * u * orb; }
                 if (gHead > 0 && gTail < 1)
@@ -226,7 +241,7 @@ namespace Monster.Game
                     {
                         float u0 = Mathf.Max(gTail, (float)i / N), u1 = Mathf.Min(gHead, (float)(i + 1) / N); if (u1 <= u0) continue;
                         float um = (u0 + u1) * 0.5f, pulse = 0.8f + 0.35f * Mathf.Pow(0.5f + 0.5f * Mathf.Sin(um * 11 - tm * 8 + ti), 3);
-                        float w = Mathf.Lerp(0.034f, 0.012f, Mathf.SmoothStep(0, 1, um * 1.25f)) * pulse;   // 柱脚粗、往上连续收细
+                        float w = Mathf.Lerp(0.034f * fs, 0.012f, Mathf.SmoothStep(0, 1, um * 1.25f)) * pulse;   // 柱脚粗、往上连续收细
                         var q0 = B(u0); var q1 = B(u1); q1 += (q1 - q0) * 0.1f;                             // 每节多伸一点，节与节之间不露缝
                         var co = Pk; co.a = 0.5f; view.FxTube(q0, q1, w, co, 2);
                         var cm = Cy; cm.a = 0.88f; view.FxTube(q0, q1, w * 0.6f, cm, 1);
@@ -235,8 +250,8 @@ namespace Monster.Game
                     if (gHead < 1) { var hp = B(gHead); view.FxBlob(hp, 0.03f, Color.white); var hc = Cy; hc.a = 0.5f; view.FxBlob(hp, 0.055f, hc); }   // 光束的头：一颗亮点带着它往前走
                     // 柱脚：光环一圈圈往外荡，细小的光点绕着光束往上升
                     float foot = 1 - gTail;
-                    for (int j = 0; j < 2; j++) { float f = Mathf.Repeat(P * 0.9f + j * 0.5f + ti * 0.2f, 1); var rc = j == 0 ? Cy : Pk; rc.a = (1 - f) * 0.8f * foot; float rr = Mathf.Lerp(0.02f, 0.075f, f); view.FxRingQ(p0 + Vector3.up * 0.004f, Quaternion.identity, new Vector3(rr, rr * 0.2f, rr), rc); }
-                    for (int j = 0; j < 4; j++) { float f = Mathf.Repeat(P * 1.1f + j * 0.25f + ti * 0.13f, 1) * Mathf.Min(gHead, 0.4f), a = j * 1.57f + tm * 3 + ti; var bp = B(f); view.FxBlob(bp + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.022f, 0.008f * foot, Color.white); }
+                    for (int j = 0; j < 2; j++) { float f = Mathf.Repeat(P * 0.9f + j * 0.5f + ti * 0.2f, 1); var rc = j == 0 ? Cy : Pk; rc.a = (1 - f) * 0.8f * foot; float rr = Mathf.Lerp(0.02f, 0.075f, f) * fs; view.FxRingQ(p0 + Vector3.up * 0.004f, Quaternion.identity, new Vector3(rr, rr * 0.2f, rr), rc); }
+                    for (int j = 0; j < 4; j++) { float f = Mathf.Repeat(P * 1.1f + j * 0.25f + ti * 0.13f, 1) * Mathf.Min(gHead, 0.4f), a = j * 1.57f + tm * 3 + ti; var bp = B(f); view.FxBlob(bp + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.022f * fs, 0.008f * fs * foot, Color.white); }
                 }
                 ti++;
             }
@@ -334,11 +349,13 @@ namespace Monster.Game
             float barY = Sheet.PaperY(pc, PH, PR, Sheet.BarMid, XL(0.22f));
             paper.Fit(paper.Text("霓虹动力集团 · 最后一份公告", Ink.Face.Corp, new Vector2(XL(barY), barY), 0.018f, Ink.Paper, PR), colW);
             paper.Fit(paper.Text("通缉撤销", Ink.Face.Corp, new Vector2(XL(0.13f), 0.13f), 0.042f, Ink.Black, PR), colW);
-            const string Body = "九座城区的封印塔全部失守。本集团即日起停止营业。对代号“深潮”的通缉，就此撤销。";
+            string Body = VrLevels.On ? "霓虹城的封印塔全部失守。本集团即日起停止营业。对代号“深潮”的通缉，就此撤销。"   // VR 不是九座城区
+                                      : "九座城区的封印塔全部失守。本集团即日起停止营业。对代号“深潮”的通缉，就此撤销。";
             var bodyT = paper.Text(Body, Ink.Face.Corp, new Vector2(XL(0.05f), 0.05f), 0.0175f, Ink.Gray, PR, TextAlignmentOptions.Left, colW);
             float bodyH = bodyT.GetPreferredValues(bodyT.text, colW * 100, 0).y * 0.01f, bodyTop = 0.092f, bodyBot = bodyTop - bodyH;
             bodyT.transform.localPosition = new Vector3(XL(bodyTop - bodyH / 2), bodyTop - bodyH / 2, bodyT.transform.localPosition.z);
             int total = 0, max = (Level.All.Length - 1) * 3; for (int i = 1; i < Level.All.Length; i++) total += Progress.Stars(i);
+            if (VrLevels.On) { total = 0; max = VrLevels.All.Length * 3; for (int i = 0; i < VrLevels.All.Length; i++) total += VrLevels.Stars(i); }
             float starY = bodyBot - 0.03f;
             paper.Text(Loc.F("全部星星：{0} / {1}", total, max), Ink.Face.Corp, new Vector2(XL(starY), starY), 0.016f, Ink.Black, PR);
             // 选项

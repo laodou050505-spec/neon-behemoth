@@ -242,6 +242,7 @@ namespace Monster
             {
                 // 可玩城区以外的城市一直铺到地平线；雾色 = 天幕地平线的颜色
                 var fog = lv != null && lv.time == "night" ? new Color(0.07f, 0.055f, 0.16f) : lv != null && lv.time == "rain" ? new Color(0.085f, 0.09f, 0.14f) : new Color(0.2f, 0.08f, 0.18f);
+                if (Monster.Game.VrMood.Cur != null) fog = Monster.Game.VrMood.Cur.Fog;   // 12-16 每个场景各自的地平线雾色（= 天空在地平线上的颜色）
                 (GetComponent<Monster.Game.VrBackdrop>() ?? gameObject.AddComponent<Monster.Game.VrBackdrop>()).Build(zones[0], fog, 91 + VrLevels.Current);
                 (GetComponent<Monster.Game.VrRuin>() ?? gameObject.AddComponent<Monster.Game.VrRuin>()).Build(zones[0], 77 + VrLevels.Current);   // 12-10：脚下是塌掉的砖楼，不是专门留的空地
             }
@@ -368,6 +369,7 @@ namespace Monster
                 // 黄昏天幕：落日在主城区的远侧（玩家面朝的方向）偏左、仰角约 7°
                 var mz = city.zones[0]; var away = VrLevels.On ? mz.v : -mz.v; var sky = gameObject.AddComponent<Monster.Game.DuskSky>();
                 sky.cam = cam; sky.time = lv.time; sky.sunDir = (away * 1f - mz.u * 0.35f + Vector3.up * (lv.time == "dusk" ? -0.02f : 0.13f)).normalized;
+                if (VrLevels.On) { var pc = cam ? cam.transform.position : mz.origin; pc.y = mz.origin.y; new GameObject("VrAtmos").AddComponent<Monster.Game.VrAtmos>().Init(mz, pc); }   // 12-16 场景招牌氛围件（单独一个根物体：不挂在会跟着回中移动的相机装置下面）
             }
             gameObject.AddComponent<Monster.Game.CityHud>().Init(game, view, cam);
             {
@@ -444,12 +446,14 @@ namespace Monster
             resultT += Time.deltaTime;
             if (resultT < (game.result == "win" ? 0.5f : 3.0f)) return;   // 赢了：胜利过程（Cfg.WinShow 秒）已经在 result 之前放完，这里只再等半秒   // 输了：先闭眼（约 2.6 秒），再出结算纸   // 先让最后一座塔倒完、爆炸放完；倒下时先让画面黑下来、看到“巨兽倒下”
             resultShown = true;
-            if (game.result == "win" && curLevel == Monster.Game.Level.All.Length - 1 && !VrLevels.On)
+            bool finale = VrLevels.On ? VrLevels.Cur.finale : curLevel == Monster.Game.Level.All.Length - 1;   // VR 里是带 finale 的 5-2
+            if (game.result == "win" && finale)
             {
                 // 最后一区打赢：不出普通的结算纸，接结局（熄灯 → 力量回来 → 涨潮 → 天亮 → 最后一份公告）
                 var en = gameObject.AddComponent<Monster.Game.Ending>();
                 en.cam = cam; en.input = inp; en.game = game; en.view = viewRef; en.level = curLevel;
-                en.onLevel = l => { PendingLevel = l; Reload(); }; en.onTitle = () => { PendingLevel = -1; Reload(); };
+                if (VrLevels.On) { en.onLevel = l => StartCoroutine(VrGo(VrLevels.Current)); en.onTitle = () => StartCoroutine(VrGo(-1)); }   // VR：先合眼再换关
+                else { en.onLevel = l => { PendingLevel = l; Reload(); }; en.onTitle = () => { PendingLevel = -1; Reload(); }; }
                 return;
             }
             var rs = gameObject.AddComponent<Monster.Game.ResultScreen>();

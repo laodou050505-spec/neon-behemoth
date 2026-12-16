@@ -10,14 +10,17 @@ namespace Monster.Game
         Material mat; Transform quad; float fade, stars0;
         /// <summary>结局：天亮（0 → 1）。天从这一关的夜色慢慢换成清晨（淡蓝的天、地平线一抹金色、太阳升出地平线），整体更透 —— 真实的房间跟着亮回来</summary>
         public float dawn;
-        readonly Color[] c0 = new Color[6]; Vector3 sun0; bool got;
+        readonly Color[] c0 = new Color[6]; Vector3 sun0; bool got; Color glow0;
         static readonly string[] Names = { "_Zenith", "_Horizon", "_Ground", "_Sun", "_CloudLit", "_CloudDark" };
         static readonly Color[] Dawn = { new(0.3f, 0.46f, 0.72f, 0.16f), new(1f, 0.74f, 0.46f, 0.26f), new(0.24f, 0.24f, 0.34f, 0.1f), new(1f, 0.86f, 0.6f, 0.9f), new(1f, 0.82f, 0.68f, 0.4f), new(0.5f, 0.48f, 0.66f, 0.24f) };
 
         void Start()
         {
             if (!cam) cam = Camera.main;
-            var sh = Shader.Find("Monster/DuskSky"); if (!sh) { enabled = false; return; }
+            // 12-16 VR：每个场景一套天空（VrMood），用 VrSky 画真天空（云 / 月 / 星 / 城市光晕分层）；MR 仍是 DuskSky 的半透明天幕
+            var mood = VrMood.Cur;
+            var sh = mood != null ? Shader.Find("Monster/VrSky") : null; if (!sh) { sh = Shader.Find("Monster/DuskSky"); mood = null; }
+            if (!sh) { enabled = false; return; }
             mat = new Material(sh) { name = "duskSky" };
             // 11-16 用户真机：天是压暗了，但还不够明显 ——“应该是黑的，但感觉不到”。上一版留了一成多到两成半的房间亮度；人眼对亮度的感觉是非线性的，
             // 两成的亮度看着还有一半亮。这一版把不透明度提到 0.93～0.965（脚下方向 0.89）：房间只剩 4%～7%（脚下约一成，桌沿和地面的轮廓还隐约在），
@@ -44,6 +47,7 @@ namespace Monster.Game
             // 12-09 改版方案（PICO 反馈：想要明显的 MR 感）：天幕从 0.89～0.965 的“几乎不透明”改回轻薄的暮色 ——
             // 天顶 / 地平线 / 云保留约六成五（房间透出三成多，像傍晚关了大灯的屋子），脚下方向只留三成五（地板、家具看得清，走动安心）。
             // 颜色不变：还是深蓝紫的天、地平线一线晚霞，只是变薄；城市灯火仍是最亮的
+            if (mood != null) { mood.ApplySky(mat); sunDir = mood.MoonDir(sunDir); }   // 场景之间一眼看得出不同，画风不变
             foreach (var n in Names)
             {
                 if (n == "_Sun") continue;
@@ -55,9 +59,10 @@ namespace Monster.Game
                 if (sun) sun.intensity *= 0.55f;   // 12-09：天幕变薄、房间变亮，城市压得太暗会显得发黑，0.4 → 0.55
                 var cool = new Color(0.8f, 0.9f, 1.15f) * 0.6f;   // 12-09：0.48 → 0.6
                 RenderSettings.ambientSkyColor *= cool; RenderSettings.ambientEquatorColor *= cool; RenderSettings.ambientGroundColor *= 0.6f;
+                if (mood != null) { RenderSettings.ambientSkyColor *= mood.ambient; RenderSettings.ambientEquatorColor *= mood.ambient; }   // 环境光跟着场景主色偏一点
             }
             var noise = Resources.Load<Texture2D>("UI/cloud_noise"); if (noise) { noise.wrapMode = TextureWrapMode.Repeat; mat.SetTexture("_Cloud", noise); }
-            stars0 = time == "rain" ? 0 : time == "night" ? 1f : 0.7f; mat.SetFloat("_Stars", stars0);
+            stars0 = time == "rain" ? 0 : time == "night" ? 1f : 0.7f; if (mood != null) stars0 = mood.stars; mat.SetFloat("_Stars", stars0);
             mat.SetVector("_SunDir", sunDir.normalized); mat.SetFloat("_Fade", 0);
             var m = new Mesh { name = "fullscreen_sky" };
             m.SetVertices(new[] { new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(1, 1, 0), new Vector3(-1, 1, 0) });
@@ -67,14 +72,23 @@ namespace Monster.Game
             go.AddComponent<MeshFilter>().sharedMesh = m;
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
         }
+        /// <summary>编辑器验收用：不重开关卡，直接把天空换成某个场景的氛围（重新编译着色器后也用它刷新参数）</summary>
+        public void Preview(int scene)
+        {
+            var mood = VrMood.For(scene); if (mood == null || !mat) return;
+            var sh = Shader.Find("Monster/VrSky"); if (sh && mat.shader != sh) mat.shader = sh;
+            mood.ApplySky(mat); mat.SetVector("_SunDir", mood.MoonDir(sunDir)); mat.SetFloat("_Stars", mood.stars); stars0 = mood.stars;
+            var noise = Resources.Load<Texture2D>("UI/cloud_noise"); if (noise) mat.SetTexture("_Cloud", noise);
+        }
         void OnDestroy() { if (quad) Destroy(quad.gameObject); }
         void LateUpdate()
         {
             if (!mat) return;
             if (dawn > 0)
             {
-                if (!got) { got = true; for (int i = 0; i < 6; i++) c0[i] = mat.GetColor(Names[i]); sun0 = mat.GetVector("_SunDir"); }
+                if (!got) { got = true; for (int i = 0; i < 6; i++) c0[i] = mat.GetColor(Names[i]); sun0 = mat.GetVector("_SunDir"); if (mat.HasProperty("_Glow")) glow0 = mat.GetColor("_Glow"); }
                 float k = Mathf.Clamp01(dawn);
+                if (mat.HasProperty("_Glow")) { mat.SetColor("_Glow", Color.Lerp(glow0, new Color(0.3f, 0.2f, 0.14f), k)); mat.SetFloat("_MoonSize", 0.03f); }   // VR 天亮：城市光晕换成晨光，“月亮”换成升起的太阳
                 for (int i = 0; i < 6; i++) mat.SetColor(Names[i], Color.Lerp(c0[i], Dawn[i], k));
                 var sd = sun0; sd.y = Mathf.Lerp(sun0.y, 0.11f, k); mat.SetVector("_SunDir", sd.normalized);
                 mat.SetFloat("_Stars", stars0 * Mathf.Clamp01(1 - k * 2.2f));   // 天一亮星星先隐去

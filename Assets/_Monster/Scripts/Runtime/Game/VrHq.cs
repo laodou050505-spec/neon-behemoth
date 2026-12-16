@@ -16,6 +16,8 @@ namespace Monster.Game
         static Vector3 W(float x, float y, float h) => C + R * x + F * y + Vector3.up * h;
         public static Monster.Style Style = Monster.Style.Glass;   // 总部用哪一型模块楼
         const float Sw = 0.3f, TowerH = 1.25f;                     // 墙体宽、总高（全城最高）
+        /// <summary>总部楼顶中心（世界坐标；5-2 的能量核心架在这上面）</summary>
+        public static Vector3 Top;
 
         public static HqScreen Build(CityBuilder builder)
         {
@@ -29,6 +31,7 @@ namespace Monster.Game
             //   材质也是同一份（贴图窗格、夜里随机亮窗、三渲二描边）
             var tower = builder.ModuleTower(Style, null, W(X, Y, 0), -F, Sw, TowerH, 9017, out float frontZ, out float topY, "HqTower");
             if (!tower) return null;
+            Top = W(X, Y, 0) + Vector3.up * topY;
             // 大屏的铁框（屏幕本身是单独一块，见 HqScreen）
             const float SW = 0.27f, SH = 0.3f, S0 = 0.42f; float face = Y - frontZ - 0.004f;
             mb.Box(W(X, face - 0.012f, S0 - 0.012f), q, new Vector3(SW + 0.024f, SH + 0.024f, 0.022f), VrElevated.CConcD);
@@ -53,7 +56,7 @@ namespace Monster.Game
     /// <summary>总部正面的大屏：深色底 + 霓虹字。Show 切内容（带一下花屏换台）；Glitch 花屏一下；Alarm 红色呼吸</summary>
     public class HqScreen : MonoBehaviour
     {
-        Material bg; TextMeshPro big, small; float w, h, glitchT = -1, onT = -1; bool on, alarm; string nextBig, nextSmall; Color nextCol;
+        Material bg; TextMeshPro big, small; float w, h, glitchT = -1, onT = -1; bool on, alarm, dying; string nextBig, nextSmall; Color nextCol;
         static readonly Color Off = new(0.02f, 0.02f, 0.04f), Base = new(0.05f, 0.05f, 0.14f);
         public void Make(Vector3 center, Quaternion faceAway, float w, float h)
         {
@@ -72,6 +75,8 @@ namespace Monster.Game
             nextBig = zh; nextSmall = sub; nextCol = c; alarm = alarmOn; glitchT = 0;
             if (!on) { on = true; onT = 0; MonsterAudio.Play("sfx_neon", transform.position, 0.45f, 0.7f); }
         }
+        /// <summary>结局熄灯扫到这里：花屏一下，然后黑屏（集团的霓虹不再亮）</summary>
+        public void PowerOff() { if (!on || dying) return; dying = true; nextBig = ""; nextSmall = ""; nextCol = Color.clear; alarm = false; glitchT = 0; MonsterAudio.Play("sfx_blackout", transform.position, 0.35f, 1.3f); }
         public void Glitch() { if (on) { nextBig ??= big.text; glitchT = 0; nextBig = big.text; nextSmall = small.text; nextCol = big.color; } }
         void Update()
         {
@@ -94,6 +99,7 @@ namespace Monster.Game
                     big.color = nextCol; small.color = Color.Lerp(nextCol, Color.white, 0.4f);
                     NeonKit.Fit(big, w * 0.86f, h * 0.45f); NeonKit.Fit(small, w * 0.86f, h * 0.2f);
                     big.alpha = small.alpha = 1;
+                    if (dying) { on = false; big.text = small.text = ""; }
                 }
             }
             else if (alarm)

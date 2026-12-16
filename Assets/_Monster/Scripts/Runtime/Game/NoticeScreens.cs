@@ -194,17 +194,19 @@ namespace Monster.Game
             }
             var back = new NoticeItem(paper, "返回", P(-0.19f), 0.03f, 0.1f, () => ShowPage(mrItems, mrDeco), 1.6f);
             levelItems.Add(back); menu.items.Add(back);
-            // VR 关卡列表：一列（关号 + 关名），星星排在后面
+            // VR 关卡列表：12-16 场景五做完共 12 关，一列排不下 → 和 MR 一样排两列（左列 1-1～3-1，右列 3-2～5-2），行距 4.2cm；
+            // 关名比“第 N 区”长，字号收到 2.7cm、星星缩小紧跟在关名后面；右半边的涂鸦让给第二列（见 ShowVrLevels）
             Head(vrLevelDeco, "全境沉浸 · VR");
             for (int i = 0; i < VrLevels.All.Length; i++)
             {
-                int vi = i; float y = 0.055f - i * (VrLevels.All.Length > 4 ? 0.046f : 0.055f), x = XL(y);   // 12-15 加了 2-2 共 5 关：行距收到 4.6cm，最后一行离“返回”还有 6cm
+                int vi = i, per = (VrLevels.All.Length + 1) / 2, col = i < per ? 0 : 1, row = i < per ? i : i - per;
+                float y = 0.07f - row * 0.042f, x = XL(y) + col * 0.235f;   // 第一行离页眉 4.5cm，最后一行离“返回”约 5cm
                 var d = VrLevels.All[i];
-                var it = new NoticeItem(paper, d.id + "  " + d.name, new Vector2(x, y), 0.032f, 0.2f, () => GoVr(vi), 1.6f);
+                var it = new NoticeItem(paper, d.id + "  " + d.name, new Vector2(x, y), 0.027f, 0.17f, () => GoVr(vi), 1.6f);
                 it.enabled = i <= VrLevels.Unlocked;
                 vrLevelItems.Add(it); menu.items.Add(it);
                 if (!it.enabled) vrLevelDeco.Add(Scribble(paper, x + 0.03f, y, i));
-                for (int st = 0; st < VrLevels.Stars(i); st++) vrLevelDeco.Add(paper.Img("doodle_star", new Vector2(x + 0.215f + st * 0.023f, y), 0.021f, st * 12 - 10).gameObject);
+                for (int st = 0; st < VrLevels.Stars(i); st++) vrLevelDeco.Add(paper.Img("doodle_star", new Vector2(x + 0.168f + st * 0.018f, y), 0.017f, st * 12 - 10).gameObject);
             }
             var vback = new NoticeItem(paper, "返回", P(-0.19f), 0.03f, 0.1f, () => ShowPage(vrItems, vrDeco), 1.6f);
             vrLevelItems.Add(vback); menu.items.Add(vback);
@@ -253,7 +255,7 @@ namespace Monster.Game
         public void ShowMr() => ShowPage(mrItems, mrDeco);
         public void ShowVr() => ShowPage(vrItems, vrDeco);
         public void ShowLevels() { Show(levelItems, levelDeco, true); Shake(); }
-        public void ShowVrLevels() => ShowPage(vrLevelItems, vrLevelDeco);
+        public void ShowVrLevels() { Show(vrLevelItems, vrLevelDeco, true); Shake(); }   // 两列：右半边让给第二列
         public void ShowSettings() => ShowPage(setItems, null);
         void GoVr(int i) { if (chosen >= 0) return; VrLevels.On = true; VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); Choose(VrLevels.Cur.rules); }
         void Choose(int lv) { if (chosen < 0) { chosen = lv; Shake(); } }

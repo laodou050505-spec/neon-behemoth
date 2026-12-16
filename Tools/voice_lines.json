@@ -111,5 +111,21 @@
   "vr10_start": {
     "zh": "卫队注意：两台机甲守住总部正门。正面顶住它，别让它靠近总部大楼！",
     "en": "Guard, listen up: two mechs hold the main gate. Take it head-on. Do not let it near the tower!"
+  },
+  "vr11_dome": {
+    "zh": "霓虹动力集团通告：城市穹顶正在合拢。从现在起，霓湾市与外界隔绝。",
+    "en": "Neon Power Corporation notice: the city dome is closing. As of now, Neon Bay is sealed off from the outside."
+  },
+  "vr11_start": {
+    "zh": "安全部：穹顶靠四座封印塔供电。塔在，穹顶就在！一座都不许倒！",
+    "en": "Security: four seal towers power the dome. While the towers stand, the dome holds! Not one of them falls!"
+  },
+  "vr12_core": {
+    "zh": "这里是霓虹动力集团。总部核心全功率运行，四座塔的能量全部汇到楼顶。",
+    "en": "This is Neon Power Corporation. The HQ core is at full power. Every tower feeds the rooftop."
+  },
+  "vr12_start": {
+    "zh": "全体单位：这是最后一道防线。核心不能断电，重复，核心不能断电！",
+    "en": "All units: this is the last line. The core must not lose power. I repeat, the core must not lose power!"
   }
 }

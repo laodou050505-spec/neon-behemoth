@@ -166,6 +166,27 @@ namespace Monster
                 rules = 8, time = "night", seal = 125, armor = 3, mechStars = 1, mechs = 2, tip = "两台机甲守着总部：推它撞楼，撞出破绽再打",
                 elev = "hq", opening = "airdrop", voice = "vr10_start",
             },
+            // ── 场景五 霓虹天穹 ──
+            new Def
+            {
+                id = "5-1", name = "霓虹穹顶",
+                // 穹顶按方位分四片（正前 / 右 / 后 / 左各 90°），四座塔各在一片的正中，拆一座灭一片
+                holes = new[] { new Vector2Int(4, 4) },
+                towers = new[] { new Vector2Int(4, 7), new Vector2Int(7, 4), new Vector2Int(4, 1), new Vector2Int(1, 4) },
+                stations = new[] { new Vector2Int(3, 6), new Vector2Int(6, 5), new Vector2Int(5, 2), new Vector2Int(2, 3) },
+                rules = 7, time = "night", seal = 130, armor = 3, tip = "四座塔撑着头顶的穹顶，拆一座，那一片就熄灭",
+                elev = "dome", opening = "dome", voice = "vr11_start",
+            },
+            new Def
+            {
+                id = "5-2", name = "霓虹之巅",
+                // 总部楼顶的能量核心：四座塔的光束都汇过去。塔都在两侧偏前，光束不从玩家头顶掠过
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
+                towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(7, 3), new Vector2Int(1, 3) },
+                stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(6, 2), new Vector2Int(2, 2) },
+                rules = 9, time = "night", seal = 140, armor = 4, mechStars = 1, mechs = 2, tip = "最后一战：拆掉四座塔，掐断总部楼顶核心的能源",
+                elev = "summit", opening = "summit", voice = "vr12_start", finale = true,
+            },
         };
 
         public static int Current;

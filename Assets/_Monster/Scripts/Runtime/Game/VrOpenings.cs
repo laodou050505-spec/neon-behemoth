@@ -20,6 +20,8 @@ namespace Monster.Game
             "convoy" => new ConvoyOpen(),
             "broadcast" => new BroadcastOpen(),
             "airdrop" => new AirdropOpen(),
+            "dome" => new DomeOpen(),
+            "summit" => new SummitOpen(),
             _ => null,
         };
     }

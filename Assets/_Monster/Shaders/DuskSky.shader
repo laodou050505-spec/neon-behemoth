@@ -9,7 +9,7 @@ Shader "Monster/DuskSky"
     {
         _Zenith ("Zenith", Color) = (0.13,0.09,0.30,0.52) _Horizon ("Horizon", Color) = (1,0.5,0.25,0.38) _Ground ("Ground", Color) = (0.10,0.07,0.20,0.40)
         _Sun ("Sun", Color) = (1,0.62,0.3,1) _SunDir ("SunDir", Vector) = (0,0.12,1,0) _Fade ("Fade", Float) = 1 _Stars ("Stars", Float) = 0
-        _Cloud ("Cloud noise", 2D) = "gray" {} _CloudLit ("Cloud lit", Color) = (1,0.5,0.6,0.6) _CloudDark ("Cloud dark", Color) = (0.16,0.13,0.32,0.6)
+        _Cloud ("Cloud noise", 2D) = "gray" {} _CloudLit ("Cloud lit", Color) = (1,0.5,0.6,0.6) _CloudDark ("Cloud dark", Color) = (0.16,0.13,0.32,0.6) _CloudAmt ("Cloud amount (threshold)", Float) = 0.5
     }
     SubShader
     {
@@ -25,7 +25,7 @@ Shader "Monster/DuskSky"
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             TEXTURE2D(_Cloud); SAMPLER(sampler_Cloud);
-            CBUFFER_START(UnityPerMaterial) half4 _Zenith, _Horizon, _Ground, _Sun, _CloudLit, _CloudDark; float4 _SunDir, _Cloud_ST; float _Fade, _Stars; CBUFFER_END
+            CBUFFER_START(UnityPerMaterial) half4 _Zenith, _Horizon, _Ground, _Sun, _CloudLit, _CloudDark; float4 _SunDir, _Cloud_ST; float _Fade, _Stars, _CloudAmt; CBUFFER_END
             struct A { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
             V vert(A v)
@@ -54,9 +54,9 @@ Shader "Monster/DuskSky"
                 float2 cuv = float2(az * 4.0 + _Time.y * 0.004, h * 2.6);
                 float n = SAMPLE_TEXTURE2D(_Cloud, sampler_Cloud, cuv).r * 0.65 + SAMPLE_TEXTURE2D(_Cloud, sampler_Cloud, cuv * 2.3 + float2(0.37, _Time.y * 0.006)).r * 0.35;
                 float cover = smoothstep(0.03, 0.14, h) * smoothstep(0.75, 0.3, h);
-                float cl = smoothstep(0.5, 0.56, n) * cover;
-                float under = smoothstep(0.56, 0.5, n + h * 0.25) ;                       // 云的下缘
-                half3 ccol = lerp(_CloudDark.rgb, _CloudLit.rgb, saturate(under * 0.9 + pow(sd, 3.0) * 0.6) * step(0.5, n));
+                float cl = smoothstep(_CloudAmt, _CloudAmt + 0.06, n) * cover;   // 12-16：云量按场景调（阈值越低云越多，默认 0.5）
+                float under = smoothstep(_CloudAmt + 0.06, _CloudAmt, n + h * 0.25) ;                       // 云的下缘
+                half3 ccol = lerp(_CloudDark.rgb, _CloudLit.rgb, saturate(under * 0.9 + pow(sd, 3.0) * 0.6) * step(_CloudAmt, n));
                 rgb = lerp(rgb, ccol, cl * 0.85); a = lerp(a, max(a, _CloudDark.a), cl);
                 a *= _Fade;
                 // 星星（11-16：天压黑以后要让人看得出“这是夜空”，不是一片黑）：把方向切成小格，每格按随机数决定有没有一颗、多大多亮；不闪烁；
