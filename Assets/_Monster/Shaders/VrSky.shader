@@ -16,7 +16,7 @@ Shader "Monster/VrSky"
         _Sun ("Moon", Color) = (0.7,0.8,1,0.4) _SunDir ("Moon dir", Vector) = (0,0.35,1,0) _MoonSize ("Moon radius (rad)", Float) = 0.02
         _Fade ("Fade", Float) = 1 _Stars ("Stars", Float) = 1
         _Cloud ("Cloud noise", 2D) = "gray" {} _CloudLit ("Cloud lit", Color) = (0.25,0.15,0.3,1) _CloudDark ("Cloud dark", Color) = (0.02,0.02,0.05,1)
-        _CloudAmt ("Cloud threshold", Float) = 0.5 _CloudScale ("Cloud scale", Float) = 0.11 _CloudStretch ("Cloud stretch", Float) = 1
+        _CloudAmt ("Cloud threshold", Float) = 0.5 _Seed ("Cloud seed", Float) = 0 _CloudScale ("Cloud scale", Float) = 0.11 _CloudStretch ("Cloud stretch", Float) = 1
         _Band ("Star band", Float) = 0.5 _Haze ("Horizon haze", Float) = 1
     }
     SubShader
@@ -35,7 +35,7 @@ Shader "Monster/VrSky"
             TEXTURE2D(_Cloud); SAMPLER(sampler_Cloud);
             CBUFFER_START(UnityPerMaterial)
                 half4 _Zenith, _Horizon, _Ground, _Glow, _Sun, _CloudLit, _CloudDark; float4 _SunDir, _Cloud_ST;
-                float _MoonSize, _Fade, _Stars, _CloudAmt, _CloudScale, _CloudStretch, _Band, _Haze;
+                float _Seed, _MoonSize, _Fade, _Stars, _CloudAmt, _CloudScale, _CloudStretch, _Band, _Haze;
             CBUFFER_END
             struct A { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct V { float4 positionCS : SV_POSITION; float3 dir : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
@@ -57,6 +57,43 @@ Shader "Monster/VrSky"
                 float3 off = (float3(r2, r3, frac(r2 * 7.31)) - 0.5) * 0.5;
                 float tw = 0.88 + 0.12 * sin(_Time.y * (1.3 + r3 * 2.0) + r * 60.0);   // 极轻的闪烁（慢、幅度小，不是一闪一闪）
                 return step(keep, r) * smoothstep(size * (0.6 + 0.6 * r2), 0.0, length(f - off)) * (0.35 + 0.65 * r2) * tw;
+            }
+            float H1(float x) { return frac(sin(x * 127.1 + 311.7) * 43758.5453); }
+            float2 H2(float2 p) { return frac(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453); }
+            float Cel(float x) { x = saturate(x); return (floor(x * 3.0) + smoothstep(0.42, 0.58, frac(x * 3.0))) / 3.0; }   // 卡通三阶
+            // 地平线一排积云：az 方位角、h 仰角（弧度）、n 一圈几团大云、base / amp 云顶高度、prob 有云的格子比例
+            // 返回 (遮罩, 离云顶的深度 0~1, 折线, 云顶高度)
+            float4 Bank(float az, float h, float n, float base, float amp, float seed, float prob)
+            {
+                float cw = 6.2831853 / n, j = floor(az / cw), top = -1, top2 = -1;
+                [unroll] for (int k = -1; k <= 1; k++)
+                {
+                    float id = fmod(j + k + n * 4.0, n) + seed;
+                    if (H1(id) > prob) continue;
+                    float c = (j + k + 0.5 + (H1(id + 17.3) - 0.5) * 0.5) * cw, r = cw * (0.75 + 0.6 * H1(id + 41.9));
+                    float dx = az - c; if (abs(dx) >= r) continue;
+                    float b = base + amp * H1(id + 7.7) - r * 0.45 + sqrt(r * r - dx * dx);
+                    if (b > top) { top2 = top; top = b; } else top2 = max(top2, b);
+                }
+                if (top <= 0) return 0;
+                // 小团：叠在大团轮廓上，花菜边
+                float cs = cw * 0.31, ns = n * 3.0 + 1.0, js = floor(az / cs), t0 = top;
+                [unroll] for (int k2 = -1; k2 <= 1; k2++)
+                {
+                    float id = fmod(js + k2 + ns * 4.0, ns) + seed * 3.1 + 100.0;
+                    float c = (js + k2 + 0.5 + (H1(id) - 0.5) * 0.6) * cs, r = cs * (0.6 + 0.5 * H1(id + 3.3));
+                    float dx = az - c; if (abs(dx) < r) top = max(top, t0 - r * 0.55 + sqrt(r * r - dx * dx));
+                }
+                float m = smoothstep(top + 0.0016, top - 0.0016, h);
+                float crease = top2 > 0 ? step(abs(h - top2), 0.0022) * step(h, top - 0.006) : 0;
+                return float4(m, saturate((top - h) / max(0.03, top)), crease, top);
+            }
+            half3 BankCol(float4 b, float h, float moonSide)
+            {
+                float below = exp(-max(h, 0.0) * 7.0);                    // 城市的光从下面照上来
+                float rim = 1.0 - smoothstep(0.004, 0.03, b.y * max(0.03, b.w));   // 云顶一道边
+                float sh = Cel(0.22 + 0.55 * below + 0.4 * rim * (0.35 + 0.65 * moonSide) - 0.15 * b.y);
+                return lerp(_CloudDark.rgb, _CloudLit.rgb, 0.3 + 0.7 * sh) * (1.0 - 0.3 * b.z) + _Glow.rgb * below * 0.18 * _Haze;
             }
             half4 frag(V i) : SV_Target
             {
@@ -100,28 +137,53 @@ Shader "Monster/VrSky"
                     haloK = (exp(-(ang - 1.0) * 1.4) * 0.3 + exp(-ang * 0.22) * 0.07 + exp(-ang * 0.06) * 0.018) * _Sun.a * step(1.0, ang);
                 }
 
-                // ⑤ 云：投到一块天花板平面上，透视近大远小；噪声扭曲 + 三层叠加；云底被城市照亮，月亮旁薄边一道银边
-                float2 cp = d.xz / (hp * 0.8 + 0.3) * _CloudScale;   // 分母下限留大：地平线附近不会拉成放射状的长条
-                cp.x /= _CloudStretch;
-                cp += _Time.y * float2(0.0035, 0.0012);
-                float2 w = float2(N(cp * 0.37 + 0.11), N(cp * 0.37 + 0.57)) - 0.5;
-                cp += w * 0.55;
-                float n = N(cp) * 0.52 + N(cp * 2.03 + 0.31) * 0.3 + N(cp * 4.41 + 0.77) * 0.18;
-                float dens = smoothstep(_CloudAmt, _CloudAmt + 0.045, n) * smoothstep(0.02, 0.16, h);   // 云边干脆（三渲二），贴地平线的一段淡出到霭里
-                float thick = smoothstep(_CloudAmt + 0.06, _CloudAmt + 0.3, n);
-                float lit = exp(-hp * 3.5) * 0.7 + 0.3;
-                float rim = step(0.5, 1.0 - thick) * (pow(sdp, 30.0) * 2.0 + pow(sdp, 6.0) * 0.2) * _Sun.a;   // 银边也是一阶硬边
-                float shade = saturate(lit * (1.0 - thick * 0.3) + 0.12);   // 厚处只压暗一点（压太狠在三阶下会像破洞）
-                shade = (floor(shade * 3.0) + smoothstep(0.42, 0.58, frac(shade * 3.0))) / 3.0;   // 卡通三阶：明暗分成三层、层与层之间一小段过渡（和城市的三渲二一致）
-                half3 cc = lerp(_CloudDark.rgb, _CloudLit.rgb, 0.4 + 0.6 * shade);   // 最暗一阶也比云暗面色亮：厚处是“阴影”不是“破洞”
-                cc += _Sun.rgb * rim + _Glow.rgb * exp(-hp * 9.0) * 0.35 * _Haze;
+                // ⑤ 云（12-17 重做。用户：天上的云不好看 —— 原来是噪声扭曲出来的大片粉色拖影，没有体积、边发糊，看不出是云）
+                //   A. 地平线云堆（侧面看的积云，远近两排）：顶上一团团圆鼓鼓的云朵（大团 + 小团叠出花菜边），底边坐在远景楼群后面；
+                //      云底被城市的光照亮、顶边被月光勾一道亮边，大团之间一道深色折线（一朵压一朵，动画里的画法）；远排淡、融进雾
+                //   B. 头顶散云：一簇簇圆团拼的积云（投到天花板平面上），边干脆、明暗三阶、圆团交界一道折线
+                float prob = saturate((0.62 - _CloudAmt) * 3.2);              // 云量（场景参数：阈值越小云越多）
+                float2 flatD = normalize(float2(d.x, d.z) + 1e-5), flatM = normalize(float2(md.x, md.z) + 1e-5);
+                float moonSide = pow(saturate(dot(flatD, flatM) * 0.5 + 0.5), 2.0) * _Sun.a;
+                float azs = az + _Time.y * 0.0006;                             // 云堆极慢地横移
+                float4 bn = Bank(azs, h, 34.0, 0.075, 0.13, 3.1 + _Seed, saturate(prob * 1.2 + 0.3));
+                float4 bf = Bank(azs * 1.0 + 0.37, h, 52.0, 0.045, 0.07, 9.7 + _Seed, saturate(prob * 1.3 + 0.45));
+                // 头顶散云
+                float2 q = d.xz / (hp + 0.4) * _CloudScale * 2.4;   // 分母大：低处的云不被透视压成扁盘（_CloudStretch 是旧卷云用的，圆团云不拉伸 —— 拉了会变成竖着的花生）
+                q += _Time.y * float2(0.004, 0.0015) + _Seed;
+                float2 cell = floor(q), fq = q - cell, o0 = step(0.5, fq) - 1.0;
+                float best = 9, second = 9;
+                [unroll] for (int cy = 0; cy < 2; cy++) [unroll] for (int cx = 0; cx < 2; cx++)
+                {
+                    float2 g = cell + o0 + float2(cx, cy);
+                    if (H2(g).x > prob) continue;
+                    float2 axis = normalize(H2(g + 5.5) - 0.5 + 1e-4);   // 这一簇的走向
+                    [unroll] for (int k = 0; k < 5; k++)
+                    {
+                        float2 hk = H2(g + k * 7.31 + 0.5);
+                        float along = (k - 2) * 0.13 + (hk.x - 0.5) * 0.06;  // 沿走向排开的五团，中间大两头小
+                        float2 ci = g + 0.5 + axis * along + float2(-axis.y, axis.x) * (hk.y - 0.5) * 0.12;
+                        float dd = length(q - ci) - (0.07 + 0.07 * (1.0 - abs(k - 2) * 0.35) + 0.05 * H2(g + k * 3.7 + 1.9).x);
+                        if (dd < best) { second = best; best = dd; } else second = min(second, dd);
+                    }
+                }
+                best += (N(q * 0.9) - 0.5) * 0.04 - 0.012 * abs(sin(atan2(fq.y - 0.5, fq.x - 0.5) * 7.0 + q.x * 3.0));   // 边上一圈小鼓包
+                float ov = smoothstep(0.01, -0.01, best) * smoothstep(0.16, 0.32, h);
+                float ovDepth = saturate(-best / 0.14);
+                float ovShade = Cel(0.3 + 0.38 * (1.0 - ovDepth) + 0.28 * (exp(-hp * 3.0)) + 0.3 * moonSide * step(-0.025, best));
+                half3 ovCol = lerp(_CloudDark.rgb, _CloudLit.rgb, 0.35 + 0.65 * ovShade);   // 头顶的云不画折线（会画成一圈圈套环），体积靠中间暗、边亮
+                // 云堆的颜色
+                half3 bnCol = BankCol(bn, h, moonSide);
+                half3 bfCol = lerp(BankCol(bf, h, moonSide), _Horizon.rgb + _Glow.rgb * 0.6 * _Haze, 0.45);
+                float dens = max(max(bn.x, bf.x), ov);
 
                 // 合成：星星、星带、月亮都在云后面
                 col += bandCol * bandK * (bandTex * 1.3 + 0.12) * vis * _Stars * (1.0 - dens);
                 col += starCol * stars * _Stars * (1.0 - dens);
                 col += _Sun.rgb * haloK * (1.0 - dens * 0.6);
-                col = lerp(col, moonCol, moon * (1.0 - dens * 0.9));
-                col = lerp(col, cc, dens * 0.92);
+                col = lerp(col, moonCol, moon * (1.0 - dens * 0.95));
+                col = lerp(col, bfCol, bf.x * 0.93);
+                col = lerp(col, ovCol, ov * 0.94);
+                col = lerp(col, bnCol, bn.x * 0.97);
                 // 地平线以下：融进雾里的地面
                 col = h >= 0 ? col : lerp(_Horizon.rgb + _Glow.rgb * 1.1 * _Haze, _Ground.rgb, smoothstep(0.0, -0.12, h));
                 return half4(col * _Fade, _Fade);

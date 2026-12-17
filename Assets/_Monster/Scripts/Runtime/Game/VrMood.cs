@@ -75,7 +75,8 @@ namespace Monster.Game
             static Color O(Color c) { c.a = 1; return c; }
             m.SetColor("_Zenith", O(zenith)); m.SetColor("_Horizon", O(horizon)); m.SetColor("_Ground", O(ground)); m.SetColor("_Glow", O(glow)); m.SetColor("_Sun", moon);
             m.SetColor("_CloudLit", O(cloudLit)); m.SetColor("_CloudDark", O(cloudDark));
-            m.SetFloat("_CloudAmt", clouds); m.SetFloat("_Band", band); m.SetFloat("_Haze", haze); m.SetFloat("_CloudScale", cloudScale); m.SetFloat("_CloudStretch", stretch); m.SetFloat("_MoonSize", moonSize);
+            m.SetFloat("_CloudAmt", clouds); m.SetFloat("_Seed", VrLevels.Current * 13.7f);   // 12-17 每关云的排布不一样
+             m.SetFloat("_Band", band); m.SetFloat("_Haze", haze); m.SetFloat("_CloudScale", cloudScale); m.SetFloat("_CloudStretch", stretch); m.SetFloat("_MoonSize", moonSize);
         }
         /// <summary>月亮方向：沿给定的水平方位、按本场景的仰角抬起来</summary>
         public Vector3 MoonDir(Vector3 dir) { dir.y = 0; dir.Normalize(); float e = moonElev * Mathf.Deg2Rad; return dir * Mathf.Cos(e) + Vector3.up * Mathf.Sin(e); }
