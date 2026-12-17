@@ -17,6 +17,8 @@ namespace Monster.Game
         public const float WaveGap = 0.15f, WaveReach = 0.22f, WaveCharge = 0.7f;   // 能量波：两掌心多近算并拢 / 手离头多远 / 蓄力时间  // 双手离头多近算“嘴前张开”
         // 建筑
         public const float ChainDelay = 0.18f;   // 倒下的楼砸到邻楼的延迟
+        // 12-17 连锁控性能：同一帧最多开始塌几栋 / 几块（其余排到下一帧）、连锁最多往外传几层（玩家直接打的算第 0 层）
+        public const int ChainPerFrame = 2, ChainMaxDepth = 3;
         public const float FireSpreadT = 2.4f;   // 着火多久开始蔓延
         public const float FireSpreadRate = 0.35f;
         public const float FireWeakenT = 4.5f;   // 烧多久塌掉一层

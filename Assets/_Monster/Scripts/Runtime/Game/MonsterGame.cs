@@ -35,6 +35,15 @@ namespace Monster.Game
         public bool Winning => winT >= 0;
         readonly Dictionary<int, float> scanAcc = new();
         readonly List<(float t, Action fn)> pending = new();
+        // 12-17 连锁队列（控性能）：倒下的楼砸到邻楼 / 场景件塌下来压到楼，都排进这里；到点的每帧最多处理 Cfg.ChainPerFrame 个，
+        //   连锁层数 depth 超过 Cfg.ChainMaxDepth 就不再往外传
+        class ChainJob { public float t; public Building b; public int k, depth, cut; public Vector3? d; public string cause; }
+        readonly List<ChainJob> chainQ = new();
+        public int ChainQueued => chainQ.Count;   // 自查用：连锁队列当前长度
+        /// <summary>表现层提供：c 附近 r 内的场景件（高架 / 码头 / 大桥 / 可拆件）挨 dmg 点，depth = 连锁层数；skip = 发起者自己（不重复打）</summary>
+        public Action<Vector3, float, int, int, object> AreaHit;
+        /// <summary>表现层提供：光束从 a 扫到 b，打到的场景件直接打满。返回打到没有</summary>
+        public Func<Vector3, Vector3, bool> BeamHit;
         readonly List<Ev> events = new();
         readonly Dictionary<string, bool> prevPinch = new();
         public Vector3 headPos = new(0, 1.6f, 0.3f), headFwd = Vector3.forward;
@@ -78,6 +87,7 @@ namespace Monster.Game
                 var p = pending[i]; p.t -= dt; pending[i] = p;
                 if (p.t <= 0) { pending.RemoveAt(i); p.fn(); }
             }
+            TickChain(dt);
             // 11-12 用户：城市上空那圈封印光环看不懂 —— 倒计时改成“核打击”：到点后集团发射一枚核弹，落地一击致命。
             // 倒计时走完 → nukeT 从 0 开始计（表现层画核弹从天上落下来 + 警报）→ Cfg.NukeFall 秒后落地，游戏结束
             bool towersDown = city.towers.Count > 0; foreach (var tw0 in city.towers) if (tw0.h > 0) { towersDown = false; break; }
@@ -195,8 +205,58 @@ namespace Monster.Game
         {
             if (range < 0) range = Cfg.FireRange * S;
             nbBuf.Clear();
-            foreach (var o in city.buildings) if (o != b && o.zone == b.zone && o.h > 0 && Vector3.Distance(o.Base, b.Base) < range) nbBuf.Add(o);
+            // 12-17 连锁控性能：邻居表（每栋楼 nbR 以内的楼）开局算一次，之后只在表里筛；楼的数量变了（总部这类后加的楼）重算
+            if (nbTable == null || nbCount != city.buildings.Count) BuildNbTable();
+            if (range <= nbR) { foreach (var o in nbTable[b]) if (o.h > 0 && Vector3.Distance(o.Base, b.Base) < range) nbBuf.Add(o); }
+            else foreach (var o in city.buildings) if (o != b && o.zone == b.zone && o.h > 0 && Vector3.Distance(o.Base, b.Base) < range) nbBuf.Add(o);
             return nbBuf;
+        }
+        Dictionary<Building, List<Building>> nbTable; int nbCount; float nbR;
+        void BuildNbTable()
+        {
+            // 半径 = 最高的楼 + 最大占地 + 余量（倒下的楼最远能砸到这么远）
+            float hMax = 0, fMax = 0; foreach (var b in city.buildings) { hMax = Mathf.Max(hMax, b.TopH(b.maxH)); fMax = Mathf.Max(fMax, b.Foot); }
+            nbR = hMax + fMax + 0.08f; nbCount = city.buildings.Count;
+            nbTable = new Dictionary<Building, List<Building>>(nbCount);
+            foreach (var b in city.buildings)
+            {
+                var l = new List<Building>();
+                foreach (var o in city.buildings) if (o != b && o.zone == b.zone && Vector3.Distance(o.Base, b.Base) < nbR) l.Add(o);
+                nbTable[b] = l;
+            }
+        }
+
+        void QueueChain(Building b, int k, Vector3? d, int depth, float delay, int cut = 0, string cause = "chain")
+        {
+            if (depth > Cfg.ChainMaxDepth || b == null || b.h <= 0) return;
+            foreach (var j in chainQ) if (j.b == b) { j.k = Mathf.Min(j.k, k); j.t = Mathf.Min(j.t, delay); return; }   // 同一栋已经在排：取更狠、更早的那次
+            chainQ.Add(new ChainJob { t = delay, b = b, k = k, d = d, depth = depth, cut = cut, cause = cause });
+        }
+        void TickChain(float dt)
+        {
+            int done = 0;
+            for (int i = 0; i < chainQ.Count; i++) chainQ[i].t -= dt;
+            for (int i = 0; i < chainQ.Count && done < Cfg.ChainPerFrame; )
+            {
+                var j = chainQ[i];
+                if (j.t > 0) { i++; continue; }
+                chainQ.RemoveAt(i);
+                if (j.b.h <= 0) continue;
+                int k = j.cut > 0 ? Mathf.Max(0, j.b.h - j.cut) : Mathf.Min(j.k, j.b.h - 1);
+                if (ToppleAt(j.b, k, j.d, j.cause, j.depth)) done++;
+            }
+        }
+        /// <summary>12-17 场景件（总站 / 隧道口 / 桥头堡……）塌下来压到 c 附近 r 内的楼和别的场景件：楼从上面砸掉一截（按连锁排队），场景件挨 2 点</summary>
+        public void ChainArea(Vector3 c, float r, Vector3? dir, int depth, object from = null)
+        {
+            if (depth > Cfg.ChainMaxDepth) return;
+            foreach (var b in city.buildings)
+            {
+                if (b.h <= 0) continue;
+                var d = b.Base - c; d.y = 0; if (d.magnitude > r + b.Foot * 0.5f) continue;
+                QueueChain(b, 0, dir, depth, Cfg.ChainDelay, Mathf.Max(1, b.h / 3));
+            }
+            AreaHit?.Invoke(c, r, 2, depth, from);
         }
 
         public bool IsShielded(Building t)
@@ -208,7 +268,7 @@ namespace Monster.Game
         }
 
         /// <summary>从第 k 层往上整段倒下（dir 为平面内方向；null = 原地砸碎）</summary>
-        public bool ToppleAt(Building b, int k, Vector3? dir, string cause = "smash")
+        public bool ToppleAt(Building b, int k, Vector3? dir, string cause = "smash", int depth = 0)
         {
             if (b == null || b.h <= 0) return false;
             if (b.kind == BuildingKind.Tower && IsShielded(b)) { Emit(new Ev { type = "shield_hit", id = b.id, cause = cause }); return false; }
@@ -261,8 +321,14 @@ namespace Monster.Game
                     if (along <= 0.01f || along > L + n.Foot / 2 + b.Foot / 2 || perp > (n.Foot + b.Foot) / 2) continue;
                     float hitC = b.TopH(k) + Mathf.Sqrt(Mathf.Max(0, L * L - along * along)) * 0.6f;
                     int k2 = Mathf.Max(0, Mathf.Min(n.h - 1, Mathf.Min(n.StoreyAt(hitC), n.h - Mathf.CeilToInt(removed / 3f))));
-                    var nn = n;
-                    Later(Cfg.ChainDelay * (1 + along / 0.1f), () => ToppleAt(nn, k2, d, "chain"));
+                    QueueChain(n, k2, d, depth + 1, Cfg.ChainDelay * (1 + along / 0.1f));   // 12-17：排队（每帧限量）+ 层数上限
+                }
+                // 12-17 倒下去的那一截砸到路上的场景件（高架 / 码头 / 隧道口 / 总站……）：落点在倒向那头、约 0.6 倍倒下长度处
+                if (depth < Cfg.ChainMaxDepth && AreaHit != null)
+                {
+                    var land = b.Base + d * (L * 0.6f + b.Foot * 0.5f); var hitR = Mathf.Max(b.Foot * 0.6f, L * 0.35f);
+                    var dd = depth;
+                    Later(Cfg.ChainDelay * (1 + L * 0.6f / 0.1f), () => AreaHit?.Invoke(land, hitR, removed >= 4 ? 3 : 2, dd + 1, null));
                 }
                 // 11-17 用户：一切交互都要符合常理 —— 楼倒下来以前只会砸到别的楼，倒在路上的军车从瓦砾里照常开出来。
                 // 现在倒下去的那一条（宽 = 楼宽、长 = 倒下那截的高度）上的地面载具被砸毁（机甲挨一下、出破绽）；等楼真倒到那儿才算（那时车已经开走的不算）
@@ -350,6 +416,7 @@ namespace Monster.Game
                 if (Vector3.Distance(e.pos, p) < r + Enemies.R(e)) Enemies.Kill(this, e, "blast");
             }
             if (dmg > 0 && Vector3.Distance(p, headPos) < rp + Cfg.HeadR) Hurt(dmg, p, cause);
+            if (cause != "shot") AreaHit?.Invoke(p, r * 0.7f, 1, 1, null);   // 12-17 爆炸（塔倒的冲击、电站爆）也伤场景件；追兵的炮弹不算
         }
 
         void StationDown(Building s)
@@ -815,6 +882,8 @@ namespace Monster.Game
                     else Enemies.Kill(this, e, "breath");
                 }
             }
+            // 12-17 光束扫到场景件（高架 / 总站 / 隧道口 / 大桥 / 码头）：每 BreathTick 问一次，扫到的直接打满
+            if (BeamHit != null && breathCd.GetValueOrDefault("scenery") <= 0 && BeamHit(gz.origin, end)) breathCd["scenery"] = Cfg.BreathTick;
             if (!hit.HasValue || hit.Value.b == null) return;
             var b = hit.Value.b;
             // 11-13 用户：大招应该直接把楼射倒，而不是一层一层往下掉 —— 普通楼：光束打中哪栋，哪栋就从地基起整栋被轰倒（命中点炸开、顺着光束方向倒、
@@ -1009,9 +1078,10 @@ namespace Monster.Game
                 if (b.zone != z || b.h <= 0 || b.kind != BuildingKind.House) continue;
                 var d = b.Base - c; d.y = 0; float dist = d.magnitude; if (dist > r) continue;
                 var bb = b; var dir = dist > 1e-4f ? d / dist : (Vector3?)null;
-                Later(dist / r * 0.25f, () => { if (bb.h > 0) ToppleAt(bb, bb.h - 1, dir, "quake"); });   // 震波往外走：近的先掉、远的后掉
+                QueueChain(bb, 0, dir, 1, dist / r * 0.25f, 1, "quake");   // 震波往外走：近的先掉、远的后掉
             }
             CrushProp?.Invoke(c, r);
+            AreaHit?.Invoke(c, r * 0.8f, 1, 1, null);   // 12-17 震地也震到场景件（高架 / 隧道口 / 总站……）
         }
 
         /// <summary>表现层提供：在 pos 附近 r 内摘一辆民用车，返回它的句柄（没有就 null）</summary>

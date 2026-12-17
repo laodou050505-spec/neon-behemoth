@@ -180,6 +180,7 @@ namespace Monster.Game
             }
             var foot = new Vector3(VrHq.Top.x, roof, VrHq.Top.z);
             c.core = foot + Vector3.up * 0.2f;
+            c.hq = VrHq.Hq;
             c.towers.AddRange(view.game.city.towers);
             // 夹爪：六根斜撑从屋面上的一圈底座环斜着伸上去，顶端一块弧形爪片抱住核心；钢灰 / 深灰，城里同一套贴图材质（VrElevated.LitMat）
             VrElevated.EnsureMats();
@@ -232,10 +233,22 @@ namespace Monster.Game
             }
         }
 
+        // 12-17 总部能拆了：楼顶被拆低，核心连底座、夹爪一起往下掉到剩下的楼顶上（越掉越快，落定震一下），不悬空
+        Building hq; float drop, dropV;
+        void FollowRoof(float dt)
+        {
+            if (hq == null) return;
+            float want = Mathf.Min(0, hq.TopH(hq.h) - hq.TopH(hq.maxH - 1)); // 最后一“层”是楼冠，底座原本坐在楼冠下那层楼板上
+            if (want >= drop - 1e-4f) return;
+            dropV += 2.6f * dt; float nd = Mathf.Max(want, drop - dropV * dt), d = nd - drop; drop = nd;
+            transform.position += Vector3.up * d; core += Vector3.up * d;
+            if (drop <= want + 1e-4f) { dropV = 0; if (view) { view.Shake(0.2f); view.AddDust(core + Vector3.down * 0.2f, 0.08f); view.Sparks(core, 16, Cy, 0.4f); } MonsterAudio.Play("sfx_clang", core, 0.7f, 0.6f); }
+        }
         void Update()
         {
             if (view == null || view.game == null) return;
             float dt = Time.deltaTime, tm = Time.time;
+            FollowRoof(dt);
             int alive = 0;
             foreach (var tw in towers)
             {

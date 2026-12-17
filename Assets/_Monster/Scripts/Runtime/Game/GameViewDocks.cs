@@ -27,6 +27,8 @@ namespace Monster.Game
         /// <summary>12-15 场景件统一接口（高架 / 轻轨 / 总站 / 穹顶……）：登记进 hittables 后，手快速打到、扔出去的东西砸到都自动问它</summary>
         public interface IHittable { int HitHand(HandIn h, float speed); bool HitFly(Vector3 p, Vector3 v, float r); }
         public readonly List<IHittable> hittables = new();
+        /// <summary>12-17 全可破坏：除了手打 / 扔的东西砸，还挨范围伤害（连锁、震地、爆炸）和大招光束。depth = 连锁层数</summary>
+        public interface IBreakable { void HitArea(Vector3 c, float r, int dmg, int depth); bool HitBeam(Vector3 a, Vector3 b, float r); }
         VrDocks Docks { get { if (!docks && !docksLooked) { foreach (var s in propSources) if (s is VrDocks d) docks = d; docksLooked = docks; } return docks; } }
 
         /// <summary>水花：p 在水面上，size 是世界尺寸（水柱高约 1.2 倍）</summary>
@@ -81,6 +83,38 @@ namespace Monster.Game
                 }
                 if (flyHit.Count > 0) flyHit.RemoveWhere(f => !game.flying.Contains(f));
             }
+        }
+
+        // ───────── 12-17 范围伤害 / 光束：分给所有能拆的场景件 ─────────
+        void AreaHitProps(Vector3 c, float r, int dmg, int depth, object skip)
+        {
+            if (depth > Cfg.ChainMaxDepth) return;
+            hittables.RemoveAll(x => x == null || x is Object o && !o);
+            foreach (var hb in hittables) if (hb is IBreakable br && !ReferenceEquals(hb, skip)) br.HitArea(c, r, dmg, depth);
+            if (Docks && !ReferenceEquals(Docks, skip)) Docks.HitArea(c, r, dmg);
+            if (bridge && !ReferenceEquals(bridge, skip)) bridge.HitArea(c, r);
+        }
+        bool BeamHitProps(Vector3 a, Vector3 b)
+        {
+            bool any = false;
+            foreach (var hb in hittables) if (hb is IBreakable br && br.HitBeam(a, b, 0.02f)) any = true;
+            if (Docks && Docks.HitBeam(a, b)) any = true;
+            if (bridge && bridge.HitBeam(a, b)) any = true;
+            return any;
+        }
+        /// <summary>12-17 场景件碎成瓦砾（走楼的同一套瓦砾 / 土丘）</summary>
+        public void ShatterChunk(Transform t, Color tint, Vector3 push, int n, float hk = 1)
+        {
+            if (!t) return;
+            Bounds bb = default; bool any = false;
+            foreach (var r in t.GetComponentsInChildren<Renderer>()) { if (!r.enabled) continue; if (!any) { bb = r.bounds; any = true; } else bb.Encapsulate(r.bounds); }
+            if (!any) { Destroy(t.gameObject); return; }
+            var z = NearestZone(bb.center); float floor0 = FloorAt(z, bb.center, z.origin.y);
+            var e = bb.extents;
+            // 堆高按“实心程度” hk：空心的拱壳 / 桥面塌下来只是薄薄一层碎板（hk 小），实心的墩台高一些
+            var pile = new Pile { c = new Vector3(bb.center.x, floor0, bb.center.z), a = e.x * 0.85f + 0.004f, b = e.z * 0.85f + 0.004f, H = Mathf.Clamp(e.y * 0.35f * hk, 0.004f, Mathf.Min(e.x, e.z) * 0.6f * hk) };
+            AddMound(pile, tint);
+            ShatterTinted(t, tint, push, n, pile);
         }
 
         // ───────── 手打到场景物件 ─────────

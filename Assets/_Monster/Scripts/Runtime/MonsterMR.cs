@@ -352,6 +352,7 @@ namespace Monster
             Monster.Game.Enemies.Scale = builder.scale;
             var view = gameObject.AddComponent<Monster.Game.GameView>();
             view.Init(game, builder);
+            Monster.Game.SceneryBreak.Setup(view, builder);   // 12-17 隧道口 / 车库 / 桥头堡等登记成可拆件
             view.input = inp; builderRef = builder; curLevel = lvi;
             if (!XRSettings.isDeviceActive)
             {

@@ -1106,5 +1106,7 @@ namespace Monster
 
         // 远景：桌面城区后方两排楼群剪影（不可拆，让城市看起来比桌子大）
         public BuildingView View(int id) => views.TryGetValue(id, out var v) ? v : null;
+        /// <summary>12-17 场景件里的整栋楼（集团总部）登记成真楼：和城里的楼一样能逐层拆、塌、连锁</summary>
+        public void RegisterView(BuildingView v) { if (v) views[v.id] = v; }
     }
 }

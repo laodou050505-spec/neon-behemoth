@@ -223,6 +223,45 @@ namespace Monster.Game
             return n;
         }
 
+        /// <summary>12-17 范围伤害（连锁 / 震地 / 爆炸）：c 周围 r 内的岸桥挨 dmg、集装箱掀飞（最多 3 只）、船被推开</summary>
+        public int HitArea(Vector3 c, float r, int dmg)
+        {
+            int n = 0, nb = 0;
+            foreach (var b in boxes)
+            {
+                if (nb >= 3) break;
+                if (b.gone || !b.t || !Top(b)) continue;
+                var d = b.c0 - c; d.y = 0; if (d.magnitude > r) continue;
+                KnockBox(b, (d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward) * 0.35f + Vector3.up * 0.2f, b.c0); n++; nb++;
+            }
+            foreach (var cr in cranes)
+            {
+                if (cr.gone || cr.down || cr.fallT >= 0) continue;
+                var q = cr.r.bounds.ClosestPoint(c); if ((q - c).magnitude > r) continue;
+                cr.cd = 0; HitCrane(cr, q, q - c, dmg); n++;
+            }
+            n += HitBoats(c, Vector3.zero, r, 3);
+            return n;
+        }
+        /// <summary>12-17 大招光束扫到：岸桥直接倒、沿线最上面的集装箱掀飞</summary>
+        public bool HitBeam(Vector3 a, Vector3 b)
+        {
+            bool any = false; var ray = new Ray(a, b - a); float L = Vector3.Distance(a, b);
+            foreach (var cr in cranes)
+            {
+                if (cr.gone || cr.down || cr.fallT >= 0) continue;
+                if (cr.r.bounds.IntersectRay(ray, out float t) && t < L) { cr.cd = 0; HitCrane(cr, ray.GetPoint(t), b - a, 99); any = true; }
+            }
+            int nb = 0;
+            foreach (var bx in boxes)
+            {
+                if (nb >= 2 || bx.gone || !bx.t || !Top(bx)) continue;
+                var bb = new Bounds(bx.c0, bx.size + Vector3.one * 0.02f);
+                if (bb.IntersectRay(ray, out float t) && t < L) { KnockBox(bx, (b - a).normalized * 0.4f, bx.c0); nb++; any = true; }
+            }
+            return any;
+        }
+
         void KnockBox(Box b, Vector3 v, Vector3 at)
         {
             b.gone = true; if (b.hint) b.hint.gameObject.SetActive(false);

@@ -43,6 +43,8 @@ namespace Monster
             public List<Car> cars = new();
             /// <summary>12-11 VR：车道这头连着城边路口（路口中心的车道坐标）。≥ 0 = 这头和远景车流（Game.VrTraffic）交接：不缩放淡入淡出、不自己进场</summary>
             public float enterS = -1, exitS = -1;
+            /// <summary>12-17 起点那头的遮挡物（隧道口 / 车库……）被拆了：不再有车从这里开出来</summary>
+            public bool closedIn;
         }
         /// <summary>12-13 交接方：开出城要拐弯时的弯里限速（× 巡航），进弯前用来提前减速</summary>
         public interface ITurnAhead { float TurnV(Car c); }
@@ -381,7 +383,7 @@ namespace Monster
                         // 11-13 用户：星级越高，普通车越少（城里戒严了）—— 每辆车有个固定的序号，序号超过 Keep 的开出去以后就不再回来；星级降了再陆续回来
                         if (c.rank < 0) c.rank = R(0f, 1f);
                         // VR 城边进来的车道（enterS）：不自己进场，只等远景的车开进来（Enter）
-                        if ((!Halt || flowing) && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3 && !(exchange != null && L.enterS >= 0)) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; }
+                        if ((!Halt || flowing) && !L.closedIn && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3 && !(exchange != null && L.enterS >= 0)) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; }
                         else { c.t.localScale = Vector3.zero; continue; }
                     }
                     float limit = float.MaxValue;

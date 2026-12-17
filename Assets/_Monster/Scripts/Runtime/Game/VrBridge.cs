@@ -80,6 +80,7 @@ namespace Monster.Game
             b.waterY = b.C.y + 0.0028f * VrLevels.K;   // 和 CityStreets.Waterline 一致（城区比例 × VR 放大）
             b.fwd0 = (hb.Value.y - 4) * 3 * CityConst.Cell * VrLevels.K;
             b.BuildAll(lit);
+            SceneryBreak.SetupBridge(b, view, builder);   // 12-17 桥头堡 / 桥塔可拆
             return b;
         }
 
@@ -305,6 +306,45 @@ namespace Monster.Game
                 if (d < r + 0.006f) { Snap(c, at, true); if (++n >= 2) break; }
             }
             return n;
+        }
+
+        /// <summary>12-17 桥塔被打倒（SceneryBreak）：塔一歪，主跨的索一根接一根崩（够 MainBreak 根就走原来的塌桥流程）</summary>
+        public void PylonDown()
+        {
+            if (cstate >= 3) return;
+            float d = 0;
+            foreach (int span in new[] { 1, 0 })   // 先崩主跨（够数就塌桥），再崩边跨（塔没了，边跨的索也没处挂）
+                foreach (var cb in cables) if (!cb.broken && cb.span == span) { var c2 = cb; d += 0.05f; StartCoroutine(SnapLater(c2, d)); }
+        }
+        System.Collections.IEnumerator SnapLater(Cable c, float t) { yield return new WaitForSeconds(t); if (!c.broken) Snap(c, Vector3.Lerp(c.foot, c.top, 0.7f), false); }
+        public float WaterY => waterY;
+        public string DebugState { get { int n = 0, br = 0; foreach (var c in cables) { n++; if (c.broken) br++; } return $"cables {n} broken {br} cstate {cstate}"; } }
+
+        /// <summary>12-17 范围伤害（楼倒下来砸到 / 震地 / 爆炸）：c 周围 r 内的拉索崩断（每次最多 3 根）</summary>
+        public int HitArea(Vector3 c, float r)
+        {
+            if (cstate >= 3) return 0;
+            int n = 0;
+            foreach (var cb in cables)
+            {
+                if (cb.broken) continue;
+                var (d, at) = SegDist(c, c, cb.foot, cb.top);
+                if (d < r) { Snap(cb, at, true); if (++n >= 3) break; }
+            }
+            return n;
+        }
+        /// <summary>12-17 大招光束扫到拉索：扫到的全断（一次最多 4 根）</summary>
+        public bool HitBeam(Vector3 a, Vector3 b)
+        {
+            if (cstate >= 3) return false;
+            int n = 0;
+            foreach (var cb in cables)
+            {
+                if (cb.broken) continue;
+                var (d, at) = SegDist(a, b, cb.foot, cb.top);
+                if (d < 0.02f) { Snap(cb, at, true); if (++n >= 4) break; }
+            }
+            return n > 0;
         }
 
         /// <summary>两条线段的最近距离，返回（距离, 第二条线段上的最近点）</summary>

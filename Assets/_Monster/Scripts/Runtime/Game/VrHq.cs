@@ -48,8 +48,41 @@ namespace Monster.Game
             tower.SetParent(root.transform, true);
             var scr = new GameObject("HqScreen").AddComponent<HqScreen>(); scr.transform.SetParent(root.transform, false);
             scr.Make(W(X, face - 0.024f, S0 + SH * 0.5f), Quaternion.LookRotation(F, Vector3.up), SW, SH);
+            Register(builder, g, z, tower, root.transform.Find("ScreenFrame"), scr.transform, S0 + SH * 0.5f);
             builder.ClearTreesWhere((p, r) => { var v = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F)); return Mathf.Abs(v.x - X) < 0.2f + r && Mathf.Abs(v.y - Y) < 0.2f + r; });
             return scr;
+        }
+
+        /// <summary>12-17 全可破坏：总部登记成城里的一栋真楼（逻辑层 Building + 表现层 BuildingView）——
+        /// 手拍 / 扔东西 / 大招 / 连锁都按城里楼的规则一层层拆、整截倒、塌成瓦砾；大屏和铁框挂在它所在的那层上，跟着那层一起掉</summary>
+        public static Building Hq;
+        static void Register(CityBuilder builder, GameView g, Zone z, Transform tower, Transform frame, Transform screen, float screenH)
+        {
+            Hq = null;
+            var city = g.game.city;
+            var storeys = new List<Transform>(); foreach (Transform t in tower) if (t.name.StartsWith("Storey_") || t.name == "Crown") storeys.Add(t);
+            if (storeys.Count == 0) return;
+            storeys.Sort((a, b) => a.localPosition.y.CompareTo(b.localPosition.y));
+            var tops = new float[storeys.Count + 1];
+            for (int i = 0; i < storeys.Count; i++) tops[i] = storeys[i].localPosition.y;
+            { float top = 0; foreach (var r in storeys[^1].GetComponentsInChildren<MeshRenderer>()) if (r.name == "Body") top = Mathf.Max(top, r.bounds.max.y - tower.position.y); tops[^1] = Mathf.Max(top, tops[^2] + 0.05f); }
+            int id = 1; foreach (var b0 in city.buildings) id = Mathf.Max(id, b0.id + 1);
+            var d = tower.position - z.origin;
+            var bd = new Building
+            {
+                id = id, zone = z, a = Vector3.Dot(d, z.u), b = Vector3.Dot(d, z.v), kind = BuildingKind.House, style = Style,
+                h = storeys.Count, maxH = storeys.Count, modH = tops[^1] / storeys.Count, fw = Sw, fd = Sw, seed = 9017, tops = tops,
+                bodyW = Sw, bodyD = Sw, lotW = 0.4f, lotD = 0.4f,
+            };
+            city.buildings.Add(bd); city.byId[bd.id] = bd;
+            var v = tower.gameObject.AddComponent<BuildingView>(); v.id = bd.id; v.storeys = storeys.ToArray(); v.modH = bd.modH;
+            builder.RegisterView(v); builder.QueueRemerge(v);
+            // 大屏 + 铁框：挂到屏幕中心所在的那一层
+            // 大屏 + 铁框不挂进楼层（楼层会被合批，屏上的字会被合成死网格）：记住所在的那层，那层塌了大屏迸火花、黑屏、跟着掉下去碎掉
+            int k = bd.StoreyAt(screenH);
+            var hs = screen ? screen.GetComponent<HqScreen>() : null;
+            if (hs) { hs.host = storeys[k]; hs.frame = frame; hs.view = g; }
+            Hq = bd;
         }
     }
 
@@ -78,10 +111,25 @@ namespace Monster.Game
         /// <summary>结局熄灯扫到这里：花屏一下，然后黑屏（集团的霓虹不再亮）</summary>
         public void PowerOff() { if (!on || dying) return; dying = true; nextBig = ""; nextSmall = ""; nextCol = Color.clear; alarm = false; glitchT = 0; MonsterAudio.Play("sfx_blackout", transform.position, 0.35f, 1.3f); }
         public void Glitch() { if (on) { nextBig ??= big.text; glitchT = 0; nextBig = big.text; nextSmall = small.text; nextCol = big.color; } }
+        public Transform host, frame; public GameView view; bool hostGone;
         void Update()
         {
             if (!bg) return;
             float dt = Time.deltaTime;
+            // 12-17 所在的那层塌了：大屏迸一把火花、黑掉，屏和铁框一起往下掉、碎成瓦砾
+            if (host && !hostGone && !host.gameObject.activeInHierarchy)
+            {
+                hostGone = true; on = false; big.text = small.text = ""; bg.color = Off;
+                MonsterAudio.Play("sfx_blackout", transform.position, 0.6f, 0.9f);
+                if (view)
+                {
+                    view.Sparks(transform.position, 24, new Color(0.6f, 0.9f, 1f), 0.45f);
+                    var grp = new GameObject("HqScreenFall").transform; grp.position = transform.position;
+                    transform.SetParent(grp, true); if (frame) frame.SetParent(grp, true);
+                    view.AddWreck(grp, Vector3.down * 0.05f - transform.forward * 0.12f, 2.5f);
+                }
+                return;
+            }
             if (!on) { bg.color = Off; return; }
             var col = Base;
             if (glitchT >= 0)

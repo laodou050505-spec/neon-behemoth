@@ -121,8 +121,11 @@ namespace Monster.Game
             // 檐口大梁（跨过马路）+ 下沿青色灯带
             foreach (float y in new[] { Y0, Y1 })
             {
-                mb.Beam(W(X0 - 0.03f, y, HS - 0.006f), W(X1 + 0.03f, y, HS - 0.006f), 0.026f, 0.026f, VrElevated.CConcD);
-                led.Beam(W(X0 - 0.03f, y + (y < YC ? -0.0135f : 0.0135f), HS - 0.014f), W(X1 + 0.03f, y + (y < YC ? -0.0135f : 0.0135f), HS - 0.014f), 0.002f, 0.004f, VrElevated.CLedCyan);
+                foreach (var (xa, xb) in Segs(X0 - 0.03f, X1 + 0.03f))   // 12-17 长构件按可拆的段切开（一段塌了只掉这一截）
+                {
+                    mb.Beam(W(xa, y, HS - 0.006f), W(xb, y, HS - 0.006f), 0.026f, 0.026f, VrElevated.CConcD);
+                    led.Beam(W(xa, y + (y < YC ? -0.0135f : 0.0135f), HS - 0.014f), W(xb, y + (y < YC ? -0.0135f : 0.0135f), HS - 0.014f), 0.002f, 0.004f, VrElevated.CLedCyan);
+                }
             }
             // 钢拱：每 0.17m 一榀，每榀 16 段；拱脚一块三角托板
             const int NS = 16; var ribs = new List<float>();
@@ -143,8 +146,11 @@ namespace Monster.Game
                     int cell = i >= 5 && i <= 10 && (i % 2 == 1) ? VrElevated.CGlass : VrElevated.CDark;   // 拱顶中间隔一道铺一道透光玻璃（站里的灯从屋顶透出来），两边深色玻璃
                     (cell == VrElevated.CDark && hallDark ? dk : mb).Quad(a, b, c, d, nOut, cell);
                 }
-            for (int i = 1; i < 8; i++) { float u = i / 8f; mb.Beam(Arch(X0, u), Arch(X1, u), 0.006f, 0.008f, VrElevated.CSteel); }
-            { var p0 = Arch(X0, 0.5f) + Vector3.up * 0.008f; var p1 = Arch(X1, 0.5f) + Vector3.up * 0.008f; led.Beam(p0, p1, 0.004f, 0.004f, VrElevated.CLedPink); }
+            foreach (var (xa, xb) in Segs(X0, X1))
+            {
+                for (int i = 1; i < 8; i++) { float u = i / 8f; mb.Beam(Arch(xa, u), Arch(xb, u), 0.006f, 0.008f, VrElevated.CSteel); }
+                led.Beam(Arch(xa, 0.5f) + Vector3.up * 0.008f, Arch(xb, 0.5f) + Vector3.up * 0.008f, 0.004f, 0.004f, VrElevated.CLedPink);
+            }
             // 山墙：扇形玻璃窗（屋里的灯透出来）+ 放射窗棂 + 横楣；横楣以下敞开（列车进出）
             foreach (float x in new[] { X0, X1 })
             {
@@ -166,8 +172,11 @@ namespace Monster.Game
             foreach (float sd in new[] { -1f, 1f })
             {
                 float yc = YC + sd * 0.205f;
-                mb.Box(W(0, yc, 0.12f), q, new Vector3(X1 - X0, 0.022f, 0.19f), VrElevated.CConc);
-                pal.Box(W(0, YC + sd * 0.116f, 0.142f), q, new Vector3(X1 - X0, 0.0012f, 0.008f), VrElevated.CYellow);
+                foreach (var (xa, xb) in Segs(X0, X1))
+                {
+                    mb.Box(W((xa + xb) * 0.5f, yc, 0.12f), q, new Vector3(xb - xa - 0.0005f, 0.022f, 0.19f), VrElevated.CConc);
+                    pal.Box(W((xa + xb) * 0.5f, YC + sd * 0.116f, 0.142f), q, new Vector3(xb - xa - 0.0005f, 0.0012f, 0.008f), VrElevated.CYellow);
+                }
                 foreach (float x in colX) mb.Box(W(x, yc, 0), q, new Vector3(0.022f, 0.12f, 0.03f), VrElevated.CConc);
                 // 站台灯柱 + 座椅
                 for (float x = X0 + 0.085f; x < X1; x += 0.17f)
@@ -188,9 +197,40 @@ namespace Monster.Game
             }
             Leds.Clear(); Add(mb, "Hall", false, hallMat); Add(pal, "Trim", false); Add(led, "Lights", true);
             if (!dk.Empty) Add(dk, "GlassDark", false, hallDark);
+            MakeBreakable(root, g);
             // 大厅底下的行道树拿掉（站台 0.12m 高，树冠会戳上来）
             builder.ClearTreesWhere((p, r) => { var v = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F)); return InHall(v, r + 0.04f); });
             return root;
+        }
+        // 12-17 全可破坏：大厅沿轨道方向切成 4 段（每段约两榀拱 + 下面那截站台），每段 4 点血，能一段段拆；
+        //   一段塌了压到邻段（2 点）和底下的车 / 街边的楼（连锁，限 3 层）。塌了的那段灯带也跟着灭
+        const int NSeg = 4;
+        /// <summary>把 [a, b] 按可拆分段的分界（X0 + k × 段长）切开</summary>
+        static IEnumerable<(float, float)> Segs(float a, float b)
+        {
+            float L = (X1 - X0) / NSeg, x = a;
+            for (int k = 1; k < NSeg; k++) { float cut = X0 + k * L; if (cut > x && cut < b) { yield return (x, cut); x = cut; } }
+            yield return (x, b);
+        }
+        static void MakeBreakable(GameObject root, GameView g)
+        {
+            int Key(Vector3 p) => Mathf.Clamp(Mathf.FloorToInt((Vector3.Dot(p - C, R) - X0) / ((X1 - X0) / NSeg)), 0, NSeg - 1);
+            var bySeg = new Dictionary<int, List<Renderer>>();
+            var leds = new List<MeshRenderer>();
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
+            {
+                bool isLed = Leds.Contains(r);
+                foreach (var kv in Monster.Game.MeshSplit.Split(r, Key))
+                {
+                    if (!bySeg.TryGetValue(kv.Key, out var l)) bySeg[kv.Key] = l = new List<Renderer>();
+                    l.Add(kv.Value); if (isLed) leds.Add(kv.Value);
+                }
+            }
+            Leds.Clear(); Leds.AddRange(leds);
+            var br = VrBreakable.Make("TerminalBreak", g, g ? g.builder : null, C.y);
+            br.transform.SetParent(root.transform, true);
+            foreach (var kv in bySeg) { var pc = br.Add("Hall" + kv.Key, kv.Value, 4, new Color(0.5f, 0.52f, 0.58f)); if (pc != null) pc.solid = 0.2f; }   // 钢拱 + 玻璃：空心，塌下来是薄薄一层
+            br.Done();
         }
         public static readonly List<MeshRenderer> Leds = new();
         public static void SetLit(bool on) { foreach (var r in Leds) if (r) r.sharedMaterial = on ? VrElevated.LitMat : VrElevated.DarkMat; }

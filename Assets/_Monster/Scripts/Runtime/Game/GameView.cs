@@ -52,6 +52,7 @@ namespace Monster.Game
             g.TakeProp = TakeProp;   // 捏起路上的车
             g.CrushProp = CrushProps;   // 拍扁树 / 车
             g.HitProps = HitPropsHand;  // 12-14 打码头（集装箱 / 岸桥 / 船）、贴地横扫撞开路上的车（GameViewDocks）
+            g.AreaHit = AreaHitProps; g.BeamHit = BeamHitProps;   // 12-17 连锁 / 震地 / 爆炸 / 大招也打到场景件（GameViewDocks）
             // 12-11 用户：所有车都能抓 —— 停车场 / 院子里停着的车、压扁的车也是道具来源（StaticCars）
             staticCars = new StaticCars(b) { onTake = t => { flats.RemoveAll(f => f.t == t); Traffic.Obstacles.RemoveAll(o => o.t == t); ditches.RemoveAll(d => d.t == t); knockAfter.RemoveAll(k => k.t == t); } }; propSources.Add(staticCars);
             Traffic.Obstacles.Clear();
@@ -691,7 +692,9 @@ namespace Monster.Game
         }
 
         /// <summary>把一截楼（或残骸）碎成瓦砾：按它的包围盒体积撒块，原物体删掉。pile 为空时按这截的包围盒自己堆一小堆</summary>
-        void Shatter(Transform t, Building b, Vector3 push, int n = 0, Pile pile = null, bool dust = true)
+        void Shatter(Transform t, Building b, Vector3 push, int n = 0, Pile pile = null, bool dust = true) => ShatterCore(t, b, null, push, n, pile, dust);
+        void ShatterTinted(Transform t, Color tint, Vector3 push, int n, Pile pile) => ShatterCore(t, null, tint, push, n, pile, true);
+        void ShatterCore(Transform t, Building b, Color? tint0, Vector3 push, int n, Pile pile, bool dust)
         {
             if (!t) return;
             Bounds bb = default; bool any = false;
@@ -699,7 +702,7 @@ namespace Monster.Game
             Destroy(t.gameObject);
             if (!any) return;
             var z = b != null ? b.zone : NearestZone(bb.center);
-            var tint = b != null ? BuildingTint(b) : new Color(0.3f, 0.3f, 0.34f);
+            var tint = tint0 ?? (b != null ? BuildingTint(b) : new Color(0.3f, 0.3f, 0.34f));
             float char_ = b != null ? burnt.GetValueOrDefault(b.id) : 0;   // 烧过的楼：瓦砾、土堆也发黑（举一反三：不只是拿起来的那份）
             if (char_ > 0) tint = Color.Lerp(tint, new Color(0.14f, 0.12f, 0.12f), char_ * 0.8f);
             var ext = bb.extents;

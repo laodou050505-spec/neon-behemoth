@@ -1181,6 +1181,7 @@ namespace Monster
         }
 
         // ───────── 静态小件合并：按材质合成一个网格（路灯、树、红绿灯杆、停车场的车……）─────────
+        static readonly Dictionary<Material, Material> mergedNoOutline = new();
         static void CombineStatic(Transform root)
         {
             var filters = root.GetComponentsInChildren<MeshFilter>();
@@ -1205,7 +1206,12 @@ namespace Monster
                 // 只让高的东西（树、路灯、吊塔）投影；矮小件（长椅、树坑、花池）不投影、也不画描边（省一遍顶点）
                 bool tall = mesh.bounds.size.y > 0.02f;
                 if (g.Key.shader.name != "Monster/CityToon" || !tall) mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                if (g.Key.shader.name == "Monster/CityToon" && mesh.bounds.size.y < 0.008f) { var m2 = new Material(g.Key) { name = g.Key.name + "_noOutline" }; m2.SetShaderPassEnabled("SRPDefaultUnlit", false); mr.sharedMaterial = m2; }
+                if (g.Key.shader.name == "Monster/CityToon" && mesh.bounds.size.y < 0.008f)
+                {
+                    // 不画描边的那份材质按原材质缓存（12-17：断头遮挡物改成逐个合并后，同一材质会被要很多次，不能每次新建一份）
+                    if (!mergedNoOutline.TryGetValue(g.Key, out var m2) || !m2) { m2 = new Material(g.Key) { name = g.Key.name + "_noOutline" }; m2.SetShaderPassEnabled("SRPDefaultUnlit", false); mergedNoOutline[g.Key] = m2; }
+                    mr.sharedMaterial = m2;
+                }
             }
             foreach (var go in kill) if (go) { if (Application.isPlaying) Object.Destroy(go); else Object.DestroyImmediate(go); }
             // 清掉空的父物体

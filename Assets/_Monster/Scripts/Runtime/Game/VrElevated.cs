@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace Monster.Game
 {
-    public class VrElevated : MonoBehaviour, GameView.IHittable, GameView.IPropSource
+    public class VrElevated : MonoBehaviour, GameView.IHittable, GameView.IPropSource, GameView.IBreakable
     {
         public class Spec
         {
@@ -311,7 +311,7 @@ namespace Monster.Game
         public class Span
         {
             public float s0, s1; public int i0, i1; public bool city; public Transform pivot, holder; public MeshRenderer r;
-            public int hp; public int state; public float t, cd, shake; public Vector3 hinge, drop, axis; public float tiltMax; public Quaternion q2; public Vector3 p2;
+            public int hp, depth; public int state; public float t, cd, shake; public Vector3 hinge, drop, axis; public float tiltMax; public Quaternion q2; public Vector3 p2;
             public Quaternion qEnd; public Vector3 pEnd; public bool lit; public readonly List<Transform> riders = new(); public Traffic.Obstacle obs;
         }
         public readonly List<Span> spans = new();
@@ -672,6 +672,32 @@ namespace Monster.Game
             }
             return false;
         }
+        /// <summary>12-17 范围伤害（楼倒下来砸到 / 别的东西塌下来压到 / 震地 / 爆炸）：c 周围 r 内的城里跨挨 dmg（连锁层数由 MonsterGame 控）</summary>
+        public void HitArea(Vector3 c, float r, int dmg, int depth)
+        {
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state > 0) continue;
+                var a = At(sp.s0); var b = At(sp.s1);
+                var ab = b - a; float t = Mathf.Clamp01(Vector3.Dot(c - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude));
+                var q = a + ab * t; if (At((sp.s0 + sp.s1) * 0.5f).y - groundY < 0.1f) continue;
+                var dq = q - c; dq.y *= 0.5f;   // 竖直方向宽一点（楼从高处砸下来）
+                if (dq.magnitude > r + HalfW) continue;
+                sp.cd = 0; Damage(sp, q, q - c, dmg, depth);
+            }
+        }
+        /// <summary>12-17 大招光束扫到：光束穿过的城里跨直接塌</summary>
+        public bool HitBeam(Vector3 a, Vector3 b, float r)
+        {
+            bool any = false;
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state > 0) continue;
+                for (int i = 0; i <= 24; i++) { var p = Vector3.Lerp(a, b, i / 24f); if (Inside(sp, p, r)) { sp.cd = 0; Damage(sp, p, b - a, sp.hp); any = true; break; } }
+            }
+            return any;
+        }
+
         /// <summary>点在这一跨的桥身里（含护栏，往外 pad）</summary>
         public bool Inside(Span sp, Vector3 p, float pad)
         {
@@ -685,9 +711,9 @@ namespace Monster.Game
             float along = Vector3.Dot(q, Tan(bs));
             return Mathf.Abs(along) < 0.03f && Mathf.Abs(x) < HalfW + pad && y > -Depth - pad && y < (spec.kind == "rail" ? 0.05f : 0.035f) + pad;
         }
-        void Damage(Span sp, Vector3 p, Vector3 v, int dmg)
+        void Damage(Span sp, Vector3 p, Vector3 v, int dmg, int depth = 0)
         {
-            sp.cd = Time.time + 0.35f; sp.hp -= dmg; sp.shake = 1;
+            sp.depth = depth; sp.cd = Time.time + 0.35f; sp.hp -= dmg; sp.shake = 1;
             if (view)
             {
                 view.Sparks(p, 6, new Color(1f, 0.8f, 0.45f), 0.25f);
@@ -784,6 +810,8 @@ namespace Monster.Game
                 var z = game != null && game.city.zones.Count > 0 ? game.city.zones[0] : null;
                 if (z != null) view.FlattenCarsAlong(a, b, HalfW, z);
             }
+            // 12-17 连锁：整跨砸下来压到两边的楼（砸掉上面一截）和相邻的跨 / 别的场景件（排队、限层数，见 MonsterGame.ChainArea）
+            if (game != null) game.ChainArea(mid, (b - a).magnitude * 0.5f + HalfW * 0.5f, null, sp.depth + 1, this);
             // 残骸横在马路上：车过不去
             var o = new GameObject("ViaductRubble").transform; o.SetParent(transform, false);
             var d = b - a; o.SetPositionAndRotation(mid, Quaternion.LookRotation(d.sqrMagnitude > 1e-8f ? d.normalized : F, Vector3.up));

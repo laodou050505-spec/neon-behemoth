@@ -231,6 +231,8 @@ namespace Monster
                 var prot = Quaternion.LookRotation(-z.v, Vector3.up); var near0 = z.Point(a0, z.h);
                 pauseRock = null;
                 for (float b = 0.08f; b > -0.25f && pauseRock == null; b -= 0.01f) { var cc = near0 + z.v * b; cc.y = gy0; if (GrassFree(z, cc, new Vector2(0.035f, 0.0175f), prot, 0.022f, 0.006f)) pauseRock = cc; }
+                // 12-17：正前方那一条被隧道口 / 车库挡住时，往两边找最近的空草地 —— 必须在城边设施摆之前占住，不然后面全被停车位、小广场占满，运行时只能硬塞
+                pauseRock ??= GrassSpot(z, near0 - z.v * 0.04f, 0.3f, new Vector2(0.035f, 0.0175f), prot, 0.022f, 0.006f);
                 if (pauseRock.HasValue) stuff.Add(RectBounds(pauseRock.Value, prot, 0.07f + 0.024f, 0.035f + 0.024f));
             }
             int placed = 0;
@@ -1129,6 +1131,19 @@ namespace Monster
                 var ctr = z.Point(bd.a, bd.b); float hw = Mathf.Max(bd.lotW, bd.fw) * 0.5f, hd = Mathf.Max(bd.lotD, bd.fd) * 0.5f;
                 var ext = new Vector3(Mathf.Abs(z.u.x) * hw + Mathf.Abs(z.v.x) * hd, 0.05f, Mathf.Abs(z.u.z) * hw + Mathf.Abs(z.v.z) * hd);
                 smallStuff.Add(new Bounds(ctr + Vector3.up * 0.05f, ext * 2));
+            }
+            // 12-17 断头遮挡物（隧道口 / 车库……）每个合并成 Merged_ 网格，上面按名字跳过了 —— 按每个 Cap 容器的实际包围盒补登记
+            // （以前暂停钮的预留空地看不见它们，3 关的暂停台整个埋在隧道口覆土里，拆掉洞门才露出来）
+            foreach (var z in city.zones)
+            {
+                var le = root.Find(z.id)?.Find("LaneEnds"); if (!le) continue;
+                foreach (Transform h in le)
+                {
+                    if (!h.name.StartsWith("Cap")) continue;
+                    var rs = h.GetComponentsInChildren<Renderer>(true); if (rs.Length == 0) continue;
+                    var cb = rs[0].bounds; foreach (var r in rs) cb.Encapsulate(r.bounds);
+                    smallStuff.Add(cb);
+                }
             }
             foreach (var o in city.opens)
             {

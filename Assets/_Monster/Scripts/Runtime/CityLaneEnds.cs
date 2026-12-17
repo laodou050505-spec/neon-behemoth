@@ -21,6 +21,17 @@ namespace Monster
         }
         const float CapD = 0.11f, CapW = 0.106f;   // 遮挡物进深（顺着路）/ 宽（盖住整条路，两条车道 ±2.5cm + 车半宽）
         readonly Dictionary<Zone, List<LaneCap>> laneCaps = new();
+        /// <summary>12-17 全可破坏：每个断头遮挡物的世界中心、顺路方向、半宽 / 半进深、造型号（SceneryBreak 按它切网格、登记成可拆件）</summary>
+        public List<(Zone z, int i, Vector3 c, Vector3 along, float hw, float hd, int kind)> CapsWorld()
+        {
+            var l = new List<(Zone, int, Vector3, Vector3, float, float, int)>();
+            foreach (var kv in laneCaps) for (int i = 0; i < kv.Value.Count; i++)
+            {
+                var cap = kv.Value[i];
+                l.Add((kv.Key, i, kv.Key.Point(cap.at.x, cap.at.y), cap.alongA ? kv.Key.u : kv.Key.v, CapW * 0.5f, CapD * 0.5f, cap.kind));
+            }
+            return l;
+        }
 
         static List<float> RoadCross(Zone z, bool alongA, System.Func<Zone, float, bool, bool> ok)
         {
@@ -90,8 +101,14 @@ namespace Monster
                 }
                 if (list.Count == 0) continue;
                 var root = ZoneRoot(z, "LaneEnds");
-                foreach (var cap in list) BuildCap(root, z, cap, new Rng((uint)(cap.at.x * 9173 + cap.at.y * 3917) + 7));
-                if (!AuditMode) CombineStatic(root);
+                // 12-17 全可破坏：每个遮挡物单独一个 Cap{i} 节点、单独合并（原来全城的遮挡物按材质合成几个大网格，拆不开）
+                for (int ci = 0; ci < list.Count; ci++)
+                {
+                    var cap = list[ci];
+                    var holder = new GameObject("Cap" + ci).transform; holder.SetParent(root, false);
+                    BuildCap(holder, z, cap, new Rng((uint)(cap.at.x * 9173 + cap.at.y * 3917) + 7));
+                    if (!AuditMode) CombineStatic(holder);
+                }
                 Debug.Log($"[怪兽][生成] {z.id} 断头遮挡 {list.Count} 个：下穿 {used[0]} 车库 {used[1]} 洗车 {used[2]} 施工 {used[3]} 货运 {used[4]} 商场 {used[5]}");
             }
         }
