@@ -31,7 +31,7 @@ namespace Monster
             public Vector3 kick; public float kickT = -1, kickDur;                            // 12-14 被打到撞开（船）：往 kick 偏出去再慢慢回到航线，期间原地停着、左右摇晃
             public Turn tr;                                                                   // 12-13 VR：从城外拐进来 —— 沿真实弯道开进来（见 Turn）
             public float handAt = -1;                                                         // 12-13 VR：开出城时在哪交给远景（车道坐标；转弯的车在进弯处就交接，-1 = 路口中心）
-            public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
+            public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate; public Vector3 turnP0, turnD0;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
         }
         public class Lane
         {
@@ -387,7 +387,7 @@ namespace Monster
                         else { c.t.localScale = Vector3.zero; continue; }
                     }
                     float limit = float.MaxValue;
-                    if (front != null) limit = front.s - (front.len + c.len) * 0.5f - (c.panic == PTail && front == c.mate ? 0.0004f : Gap * c.gap);   // 12-14 走神追尾：不留车距
+                    if (front != null) limit = front.s - (front.len + c.len) * 0.5f - (c.panic == PTail && front == c.mate ? 0.0004f : Gap * c.gap) - (front.panic == PTurn ? 0.04f : 0);   // 12-17 前车在掉头：车尾甩出来那一段也让开   // 12-14 走神追尾：不留车距
                     // 红灯（和不敢冲的黄灯）：停在下一个停止线前
                     for (int si = 0; si < L.stopList.Count; si++)
                     {
@@ -476,6 +476,7 @@ namespace Monster
                     float target = Mathf.Clamp((limit - c.s) * 3f, 0, want);
                     if (c.rank < 0) c.rank = R(0f, 1f);
                     if (c.kickT >= 0) { c.kickT += dt; c.v = Mathf.MoveTowards(c.v, 0, vmax * 3 * dt); if (c.kickT >= c.kickDur) c.kickT = -1; }   // 12-14 被撞开：停下来晃，晃完接着开
+                    else if (c.panic == PTurn) c.v = 0;   // 12-17 掉头：位置由 TurnPose 算，车道坐标不动
                     else if (c.panic == PBrake || c.panic == PWreck) c.v = Mathf.MoveTowards(c.v, 0, vmax * 3.2f * dt);   // 12-14 急刹 / 撞了停在原地
                     else if (c.panic == PTail) c.v = Mathf.Min(Mathf.MoveTowards(c.v, Mathf.Max(c.v, want), c.accel * 2f * dt), Mathf.Max(0, limit - c.s) / Mathf.Max(dt, 1e-4f));   // 12-14 走神：不减速，直到撞上
                     else if (Halt && !flowing && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
@@ -528,6 +529,7 @@ namespace Monster
                 pos += c.kick * o;
                 rot *= Quaternion.Euler(0, 0, Mathf.Sin(c.kickT * 8f) * 13f * Mathf.Exp(-c.kickT * 1.3f));
             }
+            if (c.panic == PTurn) TurnPose(L, c, out pos, out rot);   // 12-17 开场掉头
             if (c.skew != 0) rot *= Quaternion.Euler(0, c.skew, 0);   // 12-14 撞歪了
             if (c.panic == PWreck && c.panicT < 0.7f) rot *= Quaternion.Euler(Mathf.Sin(c.panicT * 30f) * 4f * (1 - c.panicT / 0.7f), 0, 0);   // 撞上那一下车身点头
             c.t.SetPositionAndRotation(pos, rot);

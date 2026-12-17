@@ -245,7 +245,7 @@ namespace Monster
                     var grass = H_("#3f7d4c"); var grassL = H_("#4f8f58"); var shrub = H_("#2e5f3a");
                     R(bx0, by0, bw0, bw0, curbC);
                     R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
-                    if (VrLevels.On && VrLevels.Cur.elev is "terminal" or "hq" or "summit")
+                    if (VrLevels.On && (VrLevels.Cur.elev is "terminal" or "hq" or "summit" || VrLevels.Cur.id is "1-1" or "3-2"))   // 12-17：1-1 钟楼广场、3-2 轻轨站前也铺石材
                     {
                         // 3-3 总站站前广场 / 4 总部前广场：浅色石材铺地、深一号的分缝网格，零星深色树池
                         var stone = H_("#a39d93"); var joint = H_("#8d877e"); var pit = H_("#4a4741");

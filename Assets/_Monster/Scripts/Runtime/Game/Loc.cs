@@ -22,6 +22,8 @@ namespace Monster.Game
         }
         public static void Toggle() => En = !En;
         public static string T(string zh) => En && Table.TryGetValue(zh, out var e) ? e : zh;
+        /// <summary>不管当前语言，直接查英文（双语招牌用）</summary>
+        public static string EnOf(string zh) => Table.TryGetValue(zh, out var e) ? e : zh;
         public static string F(string zh, params object[] args) => string.Format(T(zh), args);
         /// <summary>表里所有中英文（编辑器预烘字体图集用）</summary>
         public static string AllText() { var sb = new System.Text.StringBuilder(); foreach (var kv in Table) sb.Append(kv.Key).Append(kv.Value).Append(kv.Value.ToUpperInvariant()); return sb.ToString(); }

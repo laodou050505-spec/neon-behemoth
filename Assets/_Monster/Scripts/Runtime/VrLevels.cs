@@ -138,6 +138,7 @@ namespace Monster
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(6, 6), new Vector2Int(6, 3), new Vector2Int(5, 1) },   // 不挨着轻轨线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(5, 4), new Vector2Int(3, 3), new Vector2Int(5, 2), new Vector2Int(4, 6) },
                 rules = 6, time = "night", seal = 120, armor = 3, tip = "列车能整节抓下来扔；一巴掌拍上去整列脱轨",
+                clear = new[] { new Vector2Int(4, 5) },   // 12-17 正前方那块空出来盖轻轨北山路站（PlaceSign.Station）
                 elev = "rail", opening = "train", voice = "vr7_start",
             },
             new Def
@@ -265,6 +266,7 @@ namespace Monster
             if (d.clear != null) { z.clear = new bool[d.blocks, d.blocks]; foreach (var b in d.clear) { mask[b.x, b.y] = false; z.clear[b.x, b.y] = true; } }   // 12-15 匝道 / 站台占的街区
             var bb = BoardBlock(d, out var bv); mask[bb.x, bb.y] = false; z.board = bb; z.boardView = bv;   // 12-12 状态立牌的空地：不盖楼
             z.signBlock = SignBlock(d, bb, bv);   // 12-12 关名灯箱的招牌楼
+            if (d.id == "1-1" && z.signBlock.x >= 0) { mask[z.signBlock.x, z.signBlock.y] = false; z.clear ??= new bool[d.blocks, d.blocks]; z.clear[z.signBlock.x, z.signBlock.y] = true; }   // 12-17 钟楼广场：招牌街区不盖楼、铺成广场，PlaceSign 在正中盖钟楼
             return new List<Zone> { z };
         }
 

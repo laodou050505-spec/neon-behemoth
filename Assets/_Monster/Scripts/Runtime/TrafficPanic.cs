@@ -39,6 +39,7 @@ namespace Monster
                 case PTail: if (c.panicT > c.panicDur) Leave(c, 1.2f, 0); return 1.5f;   // 走神的司机还在踩油门（回头看巨兽）
                 case PWreck: if (c.panicT > c.panicDur) Leave(c, 3.5f, 4f); return 0;
                 case PLeave: if (c.panicT > c.panicDur && Mathf.Abs(c.skew) < 0.01f) ClearPanic(c); else if (c.hazard > 0) c.hazard -= dt; return 0.5f;
+                case PTurn: if (c.panicT > c.panicDur) { c.panic = PRush; c.panicT = 0; c.panicDur = R(3.5f, 5f); c.bold = true; c.v = c.cruise * vmax * 0.35f; } return 0;   // 12-17 掉完头：一脚油门跑
             }
             return 1;
         }
@@ -156,6 +157,65 @@ namespace Monster
                 foreach (var t in Live) if (t) foreach (var L in t.lanes) foreach (var c in L.cars) if (!c.hidden && (c.panic == PWreck || c.panic == PTail || c.panic == PBrake)) n++;
                 return n;
             }
+        }
+    
+        // ───── 12-17 开场：脚边的车看见巨兽 —— 按喇叭、原地掉头（画半个圈拐进对向车道），掉过头猛踩油门跑 ─────
+        public const byte PTurn = 6;
+        /// <summary>center 周围 [rMin, rMax]（世界距离）内、车头正朝 center 开过来的车，最多 max 辆原地掉头。
+        /// 只挑掉得开的：前方 4cm、对向车道前后各一段都没车，不在路口里、不在车道两头；它后面那辆车一脚刹住（看着它掉头）</summary>
+        public int TryUTurn(Vector3 center, float rMin, float rMax, int max, List<Car> outCars)
+        {
+            var cand = new List<(Lane L, Car c, Lane L2, float s2, float dist)>();
+            foreach (var L in lanes)
+                for (int i = 0; i < L.cars.Count; i++)
+                {
+                    var c = L.cars[i];
+                    if (!Free(c) || c.tr.on || c.stopAt >= 0) continue;
+                    var p = World(L, c.s); var d = center - p; d.y = 0; float dist = d.magnitude;
+                    if (dist < rMin || dist > rMax || Vector3.Dot(L.dir, d) < 0.5f * dist) continue;   // 车头朝着玩家
+                    const float bulge = 0.036f;
+                    if (!FarFromEnds(L, c.s - c.len, c.s + c.len + bulge) || NearStop(L, c.s - c.len * 0.5f, c.s + c.len * 0.5f)) continue;   // 车身本身不在路口里就行（车头往前拱进人行横道没关系，真实城市就常在路口前掉头）
+                    if (i > 0) { var f = L.cars[i - 1]; if (!f.hidden && f.s - f.len * 0.5f < c.s + c.len * 0.5f + bulge + 0.01f) continue; }
+                    // 对向车道：方向相反、横向隔 3～7cm、这一点在车道范围里、前后都空着
+                    var lp = L.p0 + L.dir * c.s;
+                    foreach (var L2 in lanes)
+                    {
+                        if (L2 == L || Vector3.Dot(L2.dir, L.dir) > -0.98f) continue;
+                        var q = lp - L2.p0; float s2 = Vector3.Dot(q, L2.dir); var lat = q - L2.dir * s2; lat.y = 0;
+                        if (lat.magnitude < 0.03f || lat.magnitude > 0.07f) continue;
+                        if (!FarFromEnds(L2, s2 - bulge - c.len, s2 + c.len)) continue;   // 对向车道不查路口：路口两段只剩 8cm，车身 + 拱出去那截放不下；有没有车下面单独查
+                        bool free = true;
+                        foreach (var o in L2.cars) if (!o.hidden && o.s + o.len * 0.5f > s2 - bulge - c.len - Gap * 3 && o.s - o.len * 0.5f < s2 + c.len + Gap) { free = false; break; }
+                        if (!free) continue;
+                        cand.Add((L, c, L2, s2, dist)); break;
+                    }
+                }
+            cand.Sort((x, y) => x.dist.CompareTo(y.dist));
+            int n = 0; var used = new HashSet<Lane>();
+            foreach (var k in cand)
+            {
+                if (n >= max) break;
+                if (used.Contains(k.L) || used.Contains(k.L2)) continue;   // 一条街只掉一辆（两辆挤在一起掉头会互相压到）
+                used.Add(k.L); used.Add(k.L2);
+                var c = k.c; int i = k.L.cars.IndexOf(c);
+                for (int j = i + 1; j < k.L.cars.Count; j++) { var b = k.L.cars[j]; if (b.hidden) continue; if (b.panic == 0) { b.panic = PBrake; b.panicT = 0; b.panicDur = 2.2f; } break; }   // 后车急刹，等它掉完头
+                c.turnP0 = k.L.p0 + k.L.dir * c.s; c.turnD0 = k.L.dir;
+                k.L.cars.RemoveAt(i); c.s = k.s2; c.v = 0; k.L2.cars.Add(c); k.L2.cars.Sort((x, y) => y.s.CompareTo(x.s));
+                c.panic = PTurn; c.panicT = 0; c.panicDur = R(1.1f, 1.4f) + n * 0.25f; c.stopAt = -1;
+                outCars?.Add(c); n++;
+            }
+            return n;
+        }
+        /// <summary>掉头中的位置 / 朝向：半个圈（往原来车头方向拱出去 1.45 倍半径），先慢后快再慢</summary>
+        void TurnPose(Lane L, Car c, out Vector3 pos, out Quaternion rot)
+        {
+            float u = Mathf.SmoothStep(0, 1, Mathf.Clamp01((c.panicT - 0.25f) / Mathf.Max(0.1f, c.panicDur - 0.25f)));   // 先按喇叭 0.25 秒再打方向
+            var p1 = c.turnP0; var p2 = L.p0 + L.dir * c.s; var mid = (p1 + p2) * 0.5f; var sd = p2 - p1; float r = sd.magnitude * 0.5f; sd = r > 1e-5f ? sd / (2 * r) : Vector3.right;
+            float th = u * Mathf.PI, b = 1.45f;
+            var lp = mid - sd * r * Mathf.Cos(th) + c.turnD0 * (r * b * Mathf.Sin(th));
+            var hd = sd * r * Mathf.Sin(th) + c.turnD0 * (r * b * Mathf.Cos(th)); hd.y = 0;
+            pos = pivot + (lp - pivot) * scale;
+            rot = Quaternion.LookRotation(hd.sqrMagnitude > 1e-8f ? hd.normalized : c.turnD0, Vector3.up) * Quaternion.Euler(0, 0, Mathf.Sin(th) * 4f);   // 甩尾时车身往外侧歪一点
         }
     }
 }

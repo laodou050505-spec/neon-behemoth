@@ -40,10 +40,11 @@ namespace Monster.Game
         static readonly Dictionary<string, string> Livery = new()
         {
             ["police"] = "#f2f2ee", ["repair"] = "#f2c53a", ["apc"] = "#3b4a5c", ["tank"] = "#34404f", ["rocket"] = "#3b4a5c", ["sam"] = "#3b4a5c",
-            ["boat"] = "#e9ecef", ["heli"] = "#2a3446", ["drone"] = "#22252c", ["jet"] = "#5a6472", ["bomber"] = "#2d323b", ["mech"] = "#4e6c98",   // 机甲：钢蓝（原来 #2c3a52 太暗，夜里一团黑）
+            ["boat"] = "#e9ecef", ["heli"] = "#4d5b76", ["drone"] = "#3d4350", ["jet"] = "#5a6472", ["bomber"] = "#4a5160",   // 12-17 直升机 / 无人机 / 轰炸机原来 #2a3446 / #22252c / #2d323b，夜里一团黑影，提亮一档（同机甲）
+            ["mech"] = "#4e6c98",   // 机甲：钢蓝（原来 #2c3a52 太暗，夜里一团黑）
         };
 
-        Material Mat(string type)
+        public Material Mat(string type)
         {
             if (mats.TryGetValue(type, out var m)) return m;
             var pal = new Texture2D(16, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "enemy_pal_" + type };

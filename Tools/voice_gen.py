@@ -1,18 +1,37 @@
-"""《霓虹巨兽》广播台词生成：BreezeBlue 文字转语音 → 喇叭 / 广播音效处理 → Resources/Audio/vo_<语言>_<键>.wav
+"""《霓虹巨兽》广播台词生成：BreezeBlue 文字转语音 → 按角色做音效处理 → Resources/Audio/vo_<语言>_<键>.wav
 密钥：放在 ~/.unity/monster-tools/breeze_key.txt（只有本机用户可读，不在工程目录里、不会被打进包），或者环境变量 BREEZE_API_KEY。
 用法：
-    py3 Tools/voice_gen.py --list                         列出账号里的音色（不花额度）
-    py3 Tools/voice_gen.py --zh <中文音色ID> --en <英文音色ID> [--only start,leave1] [--dry]
-  --dry 只列出要生成哪些、共多少字符，不发请求。已经生成过的原始 MP3（ArtSource/Voice/raw）不会重复请求；每条只请求一次，失败不自动重试（按字符计费）。
-喇叭处理（纯 numpy）：带通 350～3400Hz（小喇叭的频响）→ 轻微过载（软削波）→ 两道回声（空旷城市里的广播）→ 开头一声“嘀”。"""
-import sys, os, json, subprocess, pathlib, wave, urllib.request, argparse
+    py3 Tools/voice_gen.py --list                    列出账号里的音色（不花额度）
+    py3 Tools/voice_gen.py [--only start,leave1] [--dry]
+  --dry 只列出要生成哪些、共多少字符，不发请求。
+  每句的原始 MP3 存在 ArtSource/Voice/raw/<语言>_<键>.mp3，旁边的 .json 记着当时的文字 / 音色 / 语气提示；三样都没变就不重新请求（按字符计费）。
+  每条只请求一次，失败不自动重试。
+12-17 分四个角色（台词表里每句的 role），各用一个音色、各一套处理（纯 numpy）：
+  cmd   防卫指挥官 —— 扩音器 / 城市喇叭：带通 350～3400Hz、轻微过载、空旷城市里的三道回声、开头一声“嘀”
+  corp  霓虹动力集团 —— 企业公共广播：开头“叮——咚”两声钟琴提示音，频带宽（180～7000Hz）、轻压缩，大厅混响
+  radio 警方 / 调度无线电 —— 对讲机：很窄（450～2700Hz）、削波更重、底下一层静电，开口前按键“咔”+ 一下噪声，说完松键一下噪声，没有回声
+  news  新闻主播 —— 电视 / 电台插播：干净（120～8000Hz）、轻压缩、一点点房间感，开头三个音的新闻提示音"""
+import sys, os, json, subprocess, pathlib, wave, urllib.request, argparse, ssl
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / 'ArtSource' / 'Voice' / 'raw'; OUT = ROOT / 'Assets/_Monster' / 'Resources' / 'Audio'
-ap = argparse.ArgumentParser(); ap.add_argument('--zh'); ap.add_argument('--en'); ap.add_argument('--only', default=''); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--instructions-zh', default='防卫指挥官通过城市广播和扩音器朝巨兽喊话：声音洪亮、严厉、急促，有压迫感，每句斩钉截铁，像真实的应急广播和警方喊话，不温柔，不是聊天的语气'); ap.add_argument('--instructions-en', default='A defense commander shouting at a giant creature through a city loudspeaker: loud, stern, urgent and commanding, clipped radio-procedure delivery like a real emergency broadcast, never gentle or conversational'); ap.add_argument('--guidance', type=float, default=2.0)
+ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=2.0)
 a = ap.parse_args()
-# Blender 自带的 Python 没有证书库：用 macOS 系统的 CA 证书校验（不关校验，密钥只发给验过证书的服务器）
-import ssl
+# 角色 → 音色（中 / 英）和语气提示
+ROLES = {
+    'cmd': dict(zh='voc_reys5un5t4ed', en='voc_tqhb3hb57zem',
+                ins_zh='防卫指挥官通过城市广播和扩音器朝巨兽喊话：声音洪亮、严厉、急促，有压迫感，每句斩钉截铁，像真实的应急广播和警方喊话，不温柔，不是聊天的语气',
+                ins_en='A defense commander shouting at a giant creature through a city loudspeaker: loud, stern, urgent and commanding, clipped radio-procedure delivery like a real emergency broadcast, never gentle or conversational'),
+    'corp': dict(zh='voc_b86bfwct4cjn', en='voc_phyzjevb82fy',
+                 ins_zh='大型能源集团的公共广播：女声，语气平静、客气、标准，几乎不带感情，像机场或商场的广播，字字清楚，语速平稳，透着一点冷淡的优越感，一点都不慌',
+                 ins_en='A corporate public-address announcement for a giant energy company: calm, polite, perfectly even and nearly emotionless, like an airport announcement, crisp diction, unhurried, with a faint cold superiority'),
+    'radio': dict(zh='voc_cc9mhfrqw4z2', en='voc_p63pbjfvsuwb',
+                  ins_zh='警方调度员在对讲机里通话：语速快、急促、公事公办，短句一口气说完，带着紧张，像真实的警用无线电，句末的“完毕”干脆利落',
+                  ins_en='A police dispatcher talking over a handheld radio: fast, urgent, businesslike, clipped phrases delivered in one breath, tense, like real police radio traffic, crisp "over" at the end'),
+    'news': dict(zh='voc_rc894j8q2auu', en='voc_pgtafj65dq7b',
+                 ins_zh='电视台新闻主播插播紧急新闻：标准普通话，字正腔圆，语速稍快，专业冷静但透着紧迫，像真实的新闻直播',
+                 ins_en='A TV news anchor reading breaking news: clear standard broadcast English, slightly quick, professional and composed but with an undercurrent of urgency, like a real live news bulletin'),
+}
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem') if os.path.exists('/etc/ssl/cert.pem') else ssl.create_default_context()
 def api_key():
     k = os.environ.get('BREEZE_API_KEY', '').strip()
@@ -23,56 +42,106 @@ if a.list:
     key = api_key()
     if not key: sys.exit('还没有填密钥：~/.unity/monster-tools/breeze_key.txt')
     try:
-        data = json.loads(urllib.request.urlopen(urllib.request.Request('https://api.breeze.blue/v1/voices', headers={'xi-api-key': key}), timeout=60, context=CTX).read())
+        data = json.loads(urllib.request.urlopen(urllib.request.Request('https://api.breeze.blue/v1/voices?page_size=100', headers={'xi-api-key': key}), timeout=60, context=CTX).read())
     except Exception as e:
         sys.exit(f'列音色失败：{type(e).__name__} {getattr(e, "code", "")}')
     voices = data.get('voices', data if isinstance(data, list) else [])
     print(f'共 {len(voices)} 个音色')
-    for v in voices:
-        lab = v.get('labels') or {}
-        print(' ', v.get('voice_id'), '|', v.get('name'), '|', v.get('category', ''), '|', ' '.join(f'{k}={lab[k]}' for k in lab), '|', (v.get('description') or '')[:60].replace('\n', ' '))
+    for v in voices: print(' ', v.get('voice_id'), '|', v.get('name'), '|', (v.get('description') or '')[:80].replace('\n', ' '))
     sys.exit(0)
 lines = {k: v for k, v in json.load(open(ROOT / 'Tools' / 'voice_lines.json', encoding='utf-8')).items() if not k.startswith('_')}
 only = set(x for x in a.only.split(',') if x)
-jobs = [(k, lang, v[lang]) for k, v in lines.items() for lang in ('zh', 'en') if (not only or k in only) and getattr(a, lang)]
-todo = [(k, lang, t) for k, lang, t in jobs if not (RAW / f'{lang}_{k}.mp3').exists()]
-print(f'台词 {len(lines)} 条；本次涉及 {len(jobs)} 句，其中要新请求 {len(todo)} 句，共 {sum(len(t) for _, _, t in todo)} 字符')
+def spec(k, lang):
+    v = lines[k]; r = ROLES[v.get('role', 'cmd')]
+    return dict(text=v[lang], voice=r[lang], ins=v.get('ins_' + lang) or r['ins_' + lang], role=v.get('role', 'cmd'))
+def fresh(k, lang):
+    m = RAW / f'{lang}_{k}.json'; s = spec(k, lang)
+    if not (RAW / f'{lang}_{k}.mp3').exists() or not m.exists(): return False
+    o = json.loads(m.read_text(encoding='utf-8'))
+    return o.get('text') == s['text'] and o.get('voice') == s['voice'] and o.get('ins') == s['ins']
+jobs = [(k, lang) for k in lines for lang in ('zh', 'en') if not only or k in only]
+todo = [(k, lang) for k, lang in jobs if not fresh(k, lang)]
+print(f'台词 {len(lines)} 条；本次涉及 {len(jobs)} 句，其中要新请求 {len(todo)} 句，共 {sum(len(lines[k][lang]) for k, lang in todo)} 字符')
+for k, lang in todo: print(f'   {lang}_{k} [{spec(k, lang)["role"]}]')
 if a.dry: sys.exit(0)
 key = api_key()
 if todo and not key: sys.exit('还没有填密钥：~/.unity/monster-tools/breeze_key.txt')
 RAW.mkdir(parents=True, exist_ok=True)
-for k, lang, text in todo:
-    body = {'text': text, 'language_code': lang, 'model_id': 'breeze-tts-2'}
-    ins = a.instructions_zh if lang == 'zh' else a.instructions_en
-    if ins: body.update(instructions=ins, voice_settings={'guidance_scale': a.guidance})
-    req = urllib.request.Request(f'https://api.breeze.blue/v1/text-to-speech/{getattr(a, lang)}?output_format=mp3_24000_64', data=json.dumps(body).encode(), headers={'xi-api-key': key, 'Content-Type': 'application/json'}, method='POST')
+for k, lang in todo:
+    s = spec(k, lang)
+    body = {'text': s['text'], 'language_code': lang, 'model_id': 'breeze-tts-2', 'instructions': s['ins'], 'voice_settings': {'guidance_scale': a.guidance}}
+    req = urllib.request.Request(f'https://api.breeze.blue/v1/text-to-speech/{s["voice"]}?output_format=mp3_24000_64', data=json.dumps(body).encode(), headers={'xi-api-key': key, 'Content-Type': 'application/json'}, method='POST')
     try:
         buf = urllib.request.urlopen(req, timeout=120, context=CTX).read()
     except Exception as e:
         print(f'  × {lang}_{k} 请求失败（不重试）：{type(e).__name__} {getattr(e, "code", "")}'); continue
     if len(buf) < 500: print(f'  × {lang}_{k} 返回的不是有效音频'); continue
-    (RAW / f'{lang}_{k}.mp3').write_bytes(buf); print(f'  √ {lang}_{k}  {len(buf) // 1024}KB')
+    (RAW / f'{lang}_{k}.mp3').write_bytes(buf)
+    (RAW / f'{lang}_{k}.json').write_text(json.dumps(s, ensure_ascii=False), encoding='utf-8')
+    print(f'  √ {lang}_{k}  {len(buf) // 1024}KB')
 
-def band(x, sr, lo, hi):
+# ───── 音效处理 ─────
+def band(x, sr, lo, hi, order=6):
     X = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / sr)
-    g = 1 / np.sqrt(1 + (lo / np.maximum(f, 1)) ** 6) / np.sqrt(1 + (f / hi) ** 6)
+    g = 1 / np.sqrt(1 + (lo / np.maximum(f, 1)) ** order) / np.sqrt(1 + (f / hi) ** order)
     return np.fft.irfft(X * g, len(x))
-def pa(x, sr):
-    x = band(x, sr, 350, 3400); x = x / (np.max(np.abs(x)) or 1)
-    x = np.tanh(x * 2.6) / np.tanh(2.6)                                  # 轻微过载
-    tail = int(sr * 0.5); y = np.concatenate([x, np.zeros(tail)])
-    for d, g in ((0.11, 0.32), (0.23, 0.18), (0.41, 0.08)):               # 回声
-        n = int(sr * d); y[n:] += np.concatenate([x, np.zeros(tail)])[:len(y) - n] * g
-    t = np.arange(int(sr * 0.16)) / sr                                    # 开头“嘀”
+def norm(x, k=1.0): return x / (np.max(np.abs(x)) or 1) * k
+def comp(x, drive): return np.tanh(x * drive) / np.tanh(drive)
+def taps(x, sr, pairs, tail):
+    y = np.concatenate([x, np.zeros(int(sr * tail))])
+    for d, g in pairs:
+        n = int(sr * d); y[n:] += np.concatenate([x, np.zeros(int(sr * tail))])[:len(y) - n] * g
+    return y
+def tone(sr, f, dur, decay, harm=((1, 1),), amp=0.5):
+    t = np.arange(int(sr * dur)) / sr
+    s = sum(g * np.sin(2 * np.pi * f * h * t) for h, g in harm)
+    return s * np.exp(-t / decay) * np.minimum(1, t / 0.004) * amp
+def cmd(x, sr):
+    x = norm(band(x, sr, 350, 3400)); x = comp(x, 2.6)
+    y = taps(x, sr, ((0.11, 0.32), (0.23, 0.18), (0.41, 0.08)), 0.5)
+    t = np.arange(int(sr * 0.16)) / sr
     beep = np.sin(2 * np.pi * 1180 * t) * np.minimum(1, t / 0.005) * np.minimum(1, (0.16 - t) / 0.03) * 0.5
     y = np.concatenate([beep, np.zeros(int(sr * 0.09)), y]); y = band(y, sr, 300, 3600)
-    return y / (np.max(np.abs(y)) or 1) * 0.85
+    return norm(y, 0.85)
+def corp(x, sr):
+    x = norm(band(x, sr, 180, 7000, 4)); x = comp(x, 1.5)
+    rng = np.random.default_rng(7)   # 大厅混响：一串越来越密、越来越弱的反射
+    pairs = [(d, 0.22 * np.exp(-d / 0.32) * rng.uniform(0.6, 1.0)) for d in np.sort(rng.uniform(0.03, 0.9, 26))]
+    y = band(taps(x, sr, pairs, 1.0), sr, 150, 7500, 4)
+    bell = ((1, 1), (2.76, 0.25), (5.4, 0.08))   # 钟琴：基音 + 两个不和谐泛音
+    chime = np.concatenate([tone(sr, 1046.5, 0.55, 0.35, bell), np.zeros(int(sr * 0.0))])
+    dong = tone(sr, 784.0, 1.1, 0.6, bell)
+    ch = np.zeros(int(sr * 1.5)); ch[:len(chime)] += chime; o = int(sr * 0.42); ch[o:o + len(dong)] += dong[:len(ch) - o]
+    ch = taps(ch, sr, ((0.12, 0.25), (0.27, 0.14), (0.5, 0.07)), 0.6)
+    y = np.concatenate([ch * 0.55 / (np.max(np.abs(ch)) or 1), np.zeros(int(sr * 0.05)), norm(y)])
+    return norm(y, 0.82)
+def radio(x, sr):
+    rng = np.random.default_rng(3)
+    x = norm(band(x, sr, 450, 2700, 8)); x = comp(x, 4.0)
+    x = np.round(x * 48) / 48                                              # 轻微数码颗粒
+    def burst(d, k): n = int(sr * d); e = np.linspace(1, 0, n) ** 1.5; return band(rng.normal(0, 1, n), sr, 900, 5000) * e * k
+    click = np.zeros(int(sr * 0.012)); click[:30] = np.linspace(0.9, 0, 30)
+    y = np.concatenate([click, burst(0.14, 0.35), np.zeros(int(sr * 0.05)), x, np.zeros(int(sr * 0.06)), burst(0.22, 0.45)])
+    hiss = band(rng.normal(0, 1, len(y)), sr, 1200, 4500) * 0.035           # 一直在的底噪
+    y = y + hiss
+    return norm(band(y, sr, 300, 3400), 0.8)
+def news(x, sr):
+    x = norm(band(x, sr, 120, 8000, 4)); x = comp(x, 1.3)
+    y = taps(x, sr, ((0.012, 0.06), (0.027, 0.035)), 0.1)
+    sting = np.zeros(int(sr * 0.75))
+    for i, f in enumerate((659.3, 784.0, 1046.5)):                         # 新闻提示音：三个音往上走
+        s = tone(sr, f, 0.5, 0.18, ((1, 1), (2, 0.3), (3, 0.1)), 0.45); o = int(sr * 0.13 * i); sting[o:o + len(s)] += s[:len(sting) - o]
+    y = np.concatenate([norm(sting, 0.5), np.zeros(int(sr * 0.08)), norm(y)])
+    return norm(y, 0.85)
+FX = dict(cmd=cmd, corp=corp, radio=radio, news=news)
 n = 0
-for mp3 in sorted(RAW.glob('*.mp3')):
+for k, lang in jobs:
+    mp3 = RAW / f'{lang}_{k}.mp3'
+    if not mp3.exists(): print(f'  ! 缺 {mp3.name}'); continue
     tmp = RAW / (mp3.stem + '.tmp.wav')
     subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@24000', '-c', '1', str(mp3), str(tmp)], check=True)
     with wave.open(str(tmp)) as w: sr = w.getframerate(); x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
-    tmp.unlink(); y = pa(x, sr)
-    with wave.open(str(OUT / f'vo_{mp3.stem}.wav'), 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((y * 32767).astype(np.int16).tobytes())
+    tmp.unlink(); y = FX[spec(k, lang)['role']](x, sr)
+    with wave.open(str(OUT / f'vo_{lang}_{k}.wav'), 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((y * 32767).astype(np.int16).tobytes())
     n += 1
-print(f'已处理成喇叭音效 {n} 条 → {OUT}')
+print(f'已处理 {n} 条 → {OUT}')

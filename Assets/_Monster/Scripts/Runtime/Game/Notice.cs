@@ -15,10 +15,12 @@ namespace Monster.Game
     public static class Ink
     {
         public static readonly Color Pink = new(1f, 0.18f, 0.54f), Cyan = new(0.18f, 0.9f, 1f), Yellow = new(1f, 0.82f, 0.23f), Black = new(0.07f, 0.06f, 0.08f), Paper = new(0.95f, 0.94f, 0.9f), Gray = new(0.42f, 0.42f, 0.45f);
-        public enum Face { Corp, Graffiti, Note }
+        public enum Face { Corp, Graffiti, Note, Serif, Brush }   // 12-17 关名牌：Serif = 思源宋体粗（铜字 / 老厂铁皮）、Brush = 马善政毛笔楷书（牌楼匾 / 界碑）；英文都退回 Corp
         public static TMP_FontAsset Font(Face f) => Resources.Load<TMP_FontAsset>(f switch
         {
             Face.Corp => "Fonts/Corp SDF",
+            Face.Serif => "Fonts/Serif SDF",
+            Face.Brush => "Fonts/Brush SDF",
             Face.Graffiti => Loc.En ? "Fonts/MarkerEN SDF" : "Fonts/GraffitiZH SDF",
             _ => Loc.En ? "Fonts/MarkerEN SDF" : "Fonts/NoteZH SDF",
         });

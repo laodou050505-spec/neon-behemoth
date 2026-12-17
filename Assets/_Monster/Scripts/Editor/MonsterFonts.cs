@@ -20,6 +20,9 @@ namespace Monster.EditorTools
             Make("Assets/_Monster/Art/Fonts/ZCOOLQingKeHuangYou-Regular.ttf", "Assets/_Monster/Resources/Fonts/GraffitiZH SDF.asset", 2048);
             Make("Assets/_Monster/Art/Fonts/LongCang-Regular.ttf", "Assets/_Monster/Resources/Fonts/NoteZH SDF.asset", 2048);
             Make("Assets/_Monster/Art/Fonts/PermanentMarker-Regular.ttf", "Assets/_Monster/Resources/Fonts/MarkerEN SDF.asset", 1024);
+            // 12-17 VR 关名牌：铜字 / 老厂铁皮 = 思源宋体粗；牌楼匾 / 界碑 = 马善政毛笔楷书（都是 SIL OFL）
+            Make("Assets/_Monster/Art/Fonts/NotoSerifSC-Bold.otf", "Assets/_Monster/Resources/Fonts/Serif SDF.asset", 1024, Monster.Game.PlaceSign.AllText());
+            Make("Assets/_Monster/Art/Fonts/MaShanZheng-Regular.ttf", "Assets/_Monster/Resources/Fonts/Brush SDF.asset", 1024, Monster.Game.PlaceSign.AllText());
             var mk = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/MarkerEN SDF.asset");
             var gz = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/GraffitiZH SDF.asset");
             var corp = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/Corp SDF.asset");
@@ -27,6 +30,11 @@ namespace Monster.EditorTools
             mk.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { gz, corp }; EditorUtility.SetDirty(mk);
             gz.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { corp }; EditorUtility.SetDirty(gz);
             nz.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { corp }; EditorUtility.SetDirty(nz);
+            foreach (var extra in new[] { "Serif SDF", "Brush SDF" })
+            {
+                var fa = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/" + extra + ".asset");
+                if (fa) { fa.fallbackFontAssetTable = new System.Collections.Generic.List<TMP_FontAsset> { corp }; EditorUtility.SetDirty(fa); }
+            }
             // 英文模式里偶尔有汉字（语言开关上的“中文”）：英文字体缺字时退到中文字体
             var en = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/ComicEN SDF.asset");
             var zh = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Monster/Resources/Fonts/ComicZH SDF.asset");
@@ -34,7 +42,7 @@ namespace Monster.EditorTools
             AssetDatabase.SaveAssets();
         }
 
-        static void Make(string src, string dst, int atlas)
+        static void Make(string src, string dst, int atlas, string only = null)   // only：只预烘这些字（关名牌专用字体，不烘整张多语言表）
         {
             var font = AssetDatabase.LoadAssetAtPath<Font>(src);
             if (!font) { Debug.LogError("[怪兽] 找不到字体 " + src); return; }
@@ -45,7 +53,7 @@ namespace Monster.EditorTools
             fa.atlasTextures[0].name = fa.name + " Atlas"; AssetDatabase.AddObjectToAsset(fa.atlasTextures[0], fa);
             fa.material.name = fa.name + " Material"; AssetDatabase.AddObjectToAsset(fa.material, fa);
             // 预烘：多语言表里所有中英文 + 常用标点数字
-            string chars = Monster.Game.Loc.AllText() + "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz，。！？：；、“”‘’（）—…·▶!?.,:;'\"()-+/% ";
+            string chars = (only ?? Monster.Game.Loc.AllText()) + "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz，。！？：；、“”‘’（）—…·▶!?.,:;'\"()-+/% ";
             fa.TryAddCharacters(new string(chars.Distinct().ToArray()), out string missing);
             var so = new SerializedObject(fa); var pr = so.FindProperty("m_ClearDynamicDataOnBuild");   // 打包时保留预烘的字（否则真机第一次显示要现生成）
             if (pr != null) { pr.boolValue = false; so.ApplyModifiedPropertiesWithoutUndo(); } else Debug.LogWarning("[怪兽] 找不到 m_ClearDynamicDataOnBuild");

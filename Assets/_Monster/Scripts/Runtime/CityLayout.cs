@@ -510,7 +510,7 @@ namespace Monster
                 {
                     // 12-12 VR 招牌楼：整块一栋写字楼（关名灯箱挂它正面，见 VrLevels.SignBlock）
                     bool signB = level.vr && z.SignBlock((blk.gx - 1) / 3, (blk.gy - 1) / 3);
-                    var (plan, styles) = signB ? ("one", new[] { Style.Office }) : PlanBlock(z, blk, rng, ref gas);
+                    var (plan, styles) = signB ? ("one", new[] { VrLevels.On && VrLevels.Cur.id is "2-1" or "4-1" ? Style.Brick : Style.Office }) : PlanBlock(z, blk, rng, ref gas);   // 12-17 码头 / 老厂区的招牌楼是红砖老楼（墙上刷大字 / 挂铁皮厂名）
                     var lots = Lots(blk, plan);
                     for (int k = 0; k < lots.Count; k++)
                     {

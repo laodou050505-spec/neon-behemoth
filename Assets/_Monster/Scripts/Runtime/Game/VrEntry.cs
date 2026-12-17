@@ -15,7 +15,7 @@ namespace Monster.Game
         public Camera cam;
         public float OpenAt = -1;   // 睁眼开始的时刻（编辑器逐帧自查用）
         const int UILayer = 5;
-        Material lidMat; Transform lidQ; float lid;
+        Material lidMat; Transform lidQ; float lid; VrHeli heli;
 
         // ───────── 眼皮（复用受伤遮罩 HurtVignette 的 _Lid：其余参数为 0 时只画眼皮）─────────
         void EnsureLid()
@@ -33,9 +33,9 @@ namespace Monster.Game
         void LateUpdate()
         {
             if (!lidMat || !cam) return;
-            lidMat.SetFloat("_Lid", lid);
+            lidMat.SetFloat("_Lid", lid); float wh = heli ? heli.White : 0; lidMat.SetFloat("_White", wh);   // 12-17 直升机探照灯扫过眼睛：视野发白一下
             var ct = cam.transform; lidMat.SetVector("_HeadR", ct.right); lidMat.SetVector("_HeadU", ct.up); lidMat.SetVector("_HeadF", ct.forward); lidMat.SetVector("_HeadP", ct.position);
-            if (lidQ) lidQ.gameObject.SetActive(lid > 0.001f);
+            if (lidQ) lidQ.gameObject.SetActive(lid > 0.001f || wh > 0.001f);
         }
         static float Ease(float x) { x = Mathf.Clamp01(x); return x * x * (3 - 2 * x); }
 
@@ -96,21 +96,53 @@ namespace Monster.Game
             int k = 0; foreach (var b in city.buildings) { var v = builder.View(b.id); if (v) builder.RevealShow(v); if (++k % 40 == 0) yield return null; }
             yield return builder.EndReveal();
             var mist = T.fx ? BuildMist(C) : (null, null); var beam = T.fx ? BuildBeam(city, builder, C, F) : (null, null, null);
-            var sign = BuildSign(city, builder, C, F, head, levelName);
             if (opening == null && VrLevels.On) opening = VrOpenings.For(VrLevels.Cur.opening);
             opening?.Begin(city, builder, view, C, R, F);
+            // 12-17 关名牌改成每关一件“长在这里”的实物（PlaceSign）；2-2 的桥塔在 opening.Begin 里才建，所以放在它后面
+            IOpenSign sign = PlaceSign.Build(city, builder, view, head, (need, h) => PickWall(city, builder, C, F, head, need, h));
+            // 12-17 第⑥步 B：玩家走一步城里咚一下（开场起就算）；完整开场多一架直升机（探照灯扫过玩家的脸）
+            var steps = GetComponent<VrSteps>(); if (!steps) steps = gameObject.AddComponent<VrSteps>(); steps.Init(view, cam, C.y);
+            if (heli) Destroy(heli.gameObject); heli = null;
+            if (T.fx)
+            {
+                float carLen = 0; foreach (var tr in traffic) if (tr && tr.vmax >= Traffic.Vmax * 0.9f) { carLen = tr.TypicalLen(); if (carLen > 0) break; }
+                heli = VrHeli.Make(builder, C, R, F, head, carLen > 0 ? carLen : 0.045f);
+            }
             yield return null;
 
             // 睁眼这一刻封面音乐淡出（1.5 秒），亮灯波时城市环境声进来、灯箱通电时游戏音乐进来；结算后重进本来就是游戏音乐 / 静音，不打断
             if (MonsterAudio.CurMusic != "music_game") MonsterAudio.Music(null);
             float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false, amb = false, mus = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
             AudioSource siren = null;
+            // 12-17 第⑥步 B：亮灯波走完车流就放开（原来等到开打）；完整开场时脚边的车看见巨兽 —— 按喇叭、原地掉头、猛踩油门跑
+            if (heli) heli.Go(t0, T.end);
+            float relT = T.wave0 + T.waveDur + 0.2f; int carStep = 0; bool br1 = false, br2 = false; var fled = new List<Traffic.Car>();
             while (true)
             {
                 float t = Time.time - t0;
                 // 眼皮：0～1.2 秒睁开一条缝（停在 0.72），1.8～3.0 秒完全睁开
                 lid = t < T.slitEnd ? Mathf.Lerp(1, 0.72f, Ease(t / T.slitEnd)) : t < T.slitHold ? 0.72f : Mathf.Lerp(0.72f, 0, Ease((t - T.slitHold) / T.openDur));
                 opening?.Tick(t, quick);
+                if (carStep == 0 && t > relT)
+                {
+                    carStep = 1; foreach (var tr in traffic) if (tr) tr.hold = false; VrTraffic.Frozen = false;
+                    if (!quick)
+                    {
+                        int want = Random.Range(2, 4); fled.Clear();
+                        foreach (var tr in traffic) if (tr && tr.name != "Boats" && fled.Count < want) tr.TryUTurn(C, 0.25f, 1.2f, want - fled.Count, fled);
+                        foreach (var c in fled) if (c.t) MonsterAudio.Play(Random.value < 0.5f ? "sfx_carhorn" : "sfx_carhorn_l", c.t.position, 0.6f, Random.Range(0.92f, 1.08f));
+                        Debug.Log($"[怪兽][VR] 开场·掉头逃跑：{fled.Count} 辆");
+                    }
+                }
+                if (carStep == 1 && t > relT + 0.35f) { carStep = 2; if (!quick) foreach (var c in fled) if (c.t) MonsterAudio.Play("sfx_skid", c.t.position, 0.5f, Random.Range(0.95f, 1.1f)); }
+                if (carStep == 2 && t > relT + 0.7f)
+                {
+                    carStep = 3;
+                    if (!quick) { var rush = new List<Traffic.Car>(); foreach (var tr in traffic) if (tr && tr.name != "Boats") tr.TryRush(C, 1.4f, 4 - rush.Count, null, rush); for (int i = 0; i < rush.Count && i < 3; i++) if (rush[i].t) MonsterAudio.Play(i % 2 == 0 ? "sfx_carhorn_l" : "sfx_carhorn", rush[i].t.position, 0.4f, Random.Range(0.9f, 1.1f)); }
+                }
+                // 喘气：完整开场 3.4 秒（眼睛刚睁开）和 7 秒（城亮起来以后）各喘一口
+                if (!quick && !br1 && t > 3.4f) { br1 = true; MonsterAudio.Play("sfx_breath", null, 0.38f, 0.78f); }
+                if (!quick && !br2 && t > 7.0f) { br2 = true; MonsterAudio.Play("sfx_breath", null, 0.32f, 0.74f); }
                 if (!rumble && t > 0.3f) { rumble = true; MonsterAudio.Play("sfx_land", null, 0.5f, 0.55f); MonsterAudio.Play("sfx_breath", null, 0.4f, 0.8f); }
                 // 声音跟着城一起醒：亮灯波一起城市环境声进来，灯箱通电（关名亮起）时游戏音乐进来（交叉淡入 1.5 秒）
                 if (!amb && t > T.wave0) { amb = true; MonsterAudio.Ambience(true); }
@@ -141,11 +173,11 @@ namespace Monster.Game
                 // 灯箱：5.2 秒起灯管通电，然后逐字点亮（每字 0.35 秒，刚通电的字闪两下）
                 if (sign != null)
                 {
-                    float st = t - T.sign, lead = quick ? 0.15f : 0.4f;
+                    float st = t - T.sign, lead = quick ? 0.15f : 0.4f, letter = T.letter * sign.LetterK;
                     sign.TubeK(Ease(st / 0.35f) * (st > 0.12f && st < 0.2f ? 0.3f : 1));
-                    int want = st < lead ? 0 : Mathf.Min(sign.N, 1 + Mathf.FloorToInt((st - lead) / T.letter));
-                    while (litN < want) { litN++; if (!quick || litN == 1) MonsterAudio.Play("sfx_neon", sign.root.position, 0.5f, 0.9f + litN * 0.05f); }
-                    float since = quick ? 1 : st - lead - (litN - 1) * T.letter;
+                    int want = st < lead ? 0 : Mathf.Min(sign.Letters, 1 + Mathf.FloorToInt((st - lead) / letter));
+                    while (litN < want) { litN++; if (!quick || litN == 1) MonsterAudio.Play("sfx_neon", sign.SignRoot.position, 0.5f, 0.9f + Mathf.Min(litN, 8) * 0.05f); }
+                    float since = quick ? 1 : st - lead - (litN - 1) * letter;
                     sign.Lit(litN - (litN > 0 && since < 0.22f && Mathf.Repeat(since, 0.1f) < 0.05f ? 1 : 0));
                 }
                 // 护盾：6.4 秒起依次从地面升起（每座 0.6 秒，间隔 0.4 秒）
@@ -180,7 +212,7 @@ namespace Monster.Game
             opening?.End();
             if (!mus) MonsterAudio.Music("music_game"); if (!amb) MonsterAudio.Ambience(true);
             VrLevels.MarkSeen(VrLevels.Current);
-            view.paused = false;
+            view.paused = false; steps.opening = false;
             // 警报再响两秒退掉
             for (float t = 0; siren && t < 2.0f; t += Time.deltaTime) { siren.volume = MonsterAudio.SfxVol * 0.4f * (1 - Ease((t + 0.4f) / 1.8f)); yield return null; }
             if (siren) Destroy(siren);
@@ -231,6 +263,20 @@ namespace Monster.Game
         }
 
         // ───────── 探照灯：前方城边（2～2.8m）最高的一栋楼楼顶，加色圆锥射向夜空，长 22m；灯头一个小光点 ─────────
+        /// <summary>探照灯光锥：顶点在原点、沿 +Z 长 1、末端半径 1 的开口圆锥（楼顶探照灯和开场直升机共用）</summary>
+        public static Mesh ConeMesh()
+        {
+            const int S = 16; var V = new List<Vector3>(); var N = new List<Vector3>(); var UV = new List<Vector2>(); var T = new List<int>();
+            for (int i = 0; i <= S; i++)
+            {
+                float a = i * Mathf.PI * 2 / S; var o = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+                V.Add(o * 0.02f); N.Add(o); UV.Add(new Vector2(i / (float)S, 0));
+                V.Add(o + Vector3.forward); N.Add(o); UV.Add(new Vector2(i / (float)S, 1));
+            }
+            for (int i = 0; i < S; i++) { int a = i * 2; T.AddRange(new[] { a, a + 1, a + 3, a, a + 3, a + 2 }); }
+            var mesh = new Mesh { name = "vr_beam" }; mesh.SetVertices(V); mesh.SetNormals(N); mesh.SetUVs(0, UV); mesh.SetTriangles(T, 0); mesh.bounds = new Bounds(Vector3.forward * 0.5f, Vector3.one * 2.2f);
+            return mesh;
+        }
         (Transform t, Material m, Material head) BuildBeam(CityLayout city, CityBuilder builder, Vector3 c, Vector3 f)
         {
             var sh = Shader.Find("Monster/VrBeam"); if (!sh) return (null, null, null);
@@ -243,15 +289,7 @@ namespace Monster.Game
             }
             if (best == null) return (null, null, null);
             var m = new Material(sh) { name = "vr_beam" }; m.SetFloat("_K", 0);
-            const int S = 16; var V = new List<Vector3>(); var N = new List<Vector3>(); var UV = new List<Vector2>(); var T = new List<int>();
-            for (int i = 0; i <= S; i++)
-            {
-                float a = i * Mathf.PI * 2 / S; var o = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
-                V.Add(o * 0.02f); N.Add(o); UV.Add(new Vector2(i / (float)S, 0));
-                V.Add(o + Vector3.forward); N.Add(o); UV.Add(new Vector2(i / (float)S, 1));
-            }
-            for (int i = 0; i < S; i++) { int a = i * 2; T.AddRange(new[] { a, a + 1, a + 3, a, a + 3, a + 2 }); }
-            var mesh = new Mesh { name = "vr_beam" }; mesh.SetVertices(V); mesh.SetNormals(N); mesh.SetUVs(0, UV); mesh.SetTriangles(T, 0); mesh.bounds = new Bounds(Vector3.forward * 0.5f, Vector3.one * 2.2f);
+            var mesh = ConeMesh();
             var go = new GameObject("VrBeam"); go.transform.position = MonsterGame.TopOf(best) + Vector3.up * 0.03f;
             var mg = new GameObject("Cone"); mg.transform.SetParent(go.transform, false); mg.transform.localScale = new Vector3(0.75f, 0.75f, 22);
             mg.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -266,12 +304,11 @@ namespace Monster.Game
 
         // ───────── 关名灯箱：正前方第 2～3 圈、楼顶比眼睛低的一栋楼顶上 ─────────
         // 关名灯箱挂在正前方一栋楼朝玩家的外墙上、屋顶线下面（市中心楼又高又密，楼顶几乎都被前排挡住；挂墙上离得近、不挡后面的城）
-        VrSign BuildSign(CityLayout city, CityBuilder builder, Vector3 c, Vector3 f, Vector3 head, string name)
+        // 12-17：只负责挑楼（2-1 手刷大字 / 4-1 铁皮厂名挂在它朝玩家那面墙上），牌子本身由 PlaceSign 做；need = 要多宽、sh = 牌子多高
+        public static Building PickWall(CityLayout city, CityBuilder builder, Vector3 c, Vector3 f, Vector3 head, float need, float sh)
         {
-            if (string.IsNullOrEmpty(name)) return null;
             Building best = null; float bs = 99, bestK = 1; float eye = head.y - c.y;
             // 12-12：灯箱要多宽 —— 中文字 5.8cm、英文字母约 3.3cm（以前一律按 5.8cm 算，英文关名几乎找不到够宽的墙）；墙略窄时整块灯箱缩小（最多缩到 78%）
-            float need = VrSign.Width(name);
             // 12-12：状态立牌在玩家正前方视线下 12°，灯箱挂在它正后方会被牌子挡住 —— 落在牌子张角里（左右多留 3°、上下多留 2°，再加灯箱自身半宽 / 半高）的楼不选
             Vector3 bg = default; float bch = 0;
             bool hasBoard = VrLevels.On && city.zones.Count > 0 && VrLevels.BoardSpot(city.zones[0], head, out bg, out _, out bch);
@@ -287,7 +324,7 @@ namespace Monster.Game
                 if (b.kind != BuildingKind.House || b.h <= 0 || !builder.View(b.id)) continue;
                 var d = b.Base - c; d.y = 0; float dist = d.magnitude; if (dist < 0.8f || dist > 2.8f) continue;
                 float ang = Vector3.Angle(d, f); if (ang > 40) continue;
-                if (!VrSign.Spot(builder.View(b.id), head, VrSign.H, out var sp, out _, out float faceW)) continue;
+                if (!VrSign.Spot(builder.View(b.id), head, sh, out var sp, out _, out float faceW)) continue;
                 // 墙面要比灯箱宽（不然伸出楼边悬空）：墙窄就整块缩小，但字在眼里要有 1.1° 以上（字高 5.5cm × 缩放 / 距离），看不清就不选
                 float k = Mathf.Min(1, (faceW - 0.008f) / need); if (0.055f * k / Mathf.Max(0.5f, dist) < 0.0192f) continue;
                 float sy = sp.y - c.y; if (sy < 0.22f || sy > eye - 0.08f) continue;   // 灯箱要比眼睛低
@@ -296,16 +333,14 @@ namespace Monster.Game
                 {
                     var q = sp - head; float qd = new Vector2(q.x, q.z).magnitude;
                     float qy = Mathf.Atan2(Vector3.Dot(q, VrLevels.Right), Vector3.Dot(q, f)) * Mathf.Rad2Deg, qp = Mathf.Atan2(q.y, qd) * Mathf.Rad2Deg;
-                    if (Mathf.Abs(Mathf.DeltaAngle(qy, bYaw)) < bHalf + Mathf.Atan(need * k * 0.5f / qd) * Mathf.Rad2Deg && Mathf.Abs(qp - bPitch) < bHalfV + Mathf.Atan(VrSign.H * k * 0.5f / qd) * Mathf.Rad2Deg) continue;
+                    if (Mathf.Abs(Mathf.DeltaAngle(qy, bYaw)) < bHalf + Mathf.Atan(need * k * 0.5f / qd) * Mathf.Rad2Deg && Mathf.Abs(qp - bPitch) < bHalfV + Mathf.Atan(sh * k * 0.5f / qd) * Mathf.Rad2Deg) continue;
                 }
                 float score = ang / 32f + Mathf.Abs(dist - 1.4f) * 0.8f + Mathf.Abs(sy - (eye - 0.22f)) * 2 + (1 - k) * 3;
                 if (b.zone != null && b.zone.SignBlock(Mathf.FloorToInt(b.a / (3 * CityConst.Cell)), Mathf.FloorToInt(b.b / (3 * CityConst.Cell)))) score -= 2;   // 专门留的招牌楼优先
                 if (score < bs) { bs = score; best = b; bestK = k; }
             }
-            if (best == null) { Debug.Log("[怪兽][VR] 关名灯箱：前方没有合适的楼（不放）"); return null; }
-            { var d = best.Base - c; d.y = 0; VrSign.Spot(builder.View(best.id), head, VrSign.H, out var sp, out _); Debug.Log($"[怪兽][VR] 关名灯箱：楼 {best.id}，距离 {d.magnitude:F2}m，角度 {Vector3.Angle(d, f):F0}°，灯箱比眼睛低 {head.y - sp.y:F2}m，缩放 {bestK:F2}"); }
-            var go = new GameObject("VrSign"); var s = go.AddComponent<VrSign>(); s.Build(best, builder.View(best.id), head, name, bestK);
-            return s;
+            if (best == null) Debug.Log("[怪兽][VR] 关名牌：前方没有能挂牌子的楼");
+            return best;
         }
         /// <summary>从眼睛看 p 这条视线，有没有更近的楼高过视线（横向 0.2m 以内算挡住）</summary>
         public static bool Blocked(CityLayout city, Building self, Vector3 head, Vector3 p)

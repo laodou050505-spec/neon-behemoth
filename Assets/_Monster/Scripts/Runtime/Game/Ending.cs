@@ -21,7 +21,7 @@ namespace Monster.Game
         public Action<int> onLevel; public Action onTitle;
         const float TLights = 0.4f, TPower = 4.5f, TTide = 12f, TRelight = 17.5f, TDawn = 20f, TEnd = 27.5f;
         public float t;   // 公开：编辑器验收时可以直接拨时间
-        bool seen, paperShown, wasPinch; Vector3 origin; float reach, blackR; int capI = -2, cue;
+        bool seen, paperShown, wasPinch, newsVo; Vector3 origin; float reach, blackR; int capI = -2, cue;
         DuskSky sky; Light sun; Color sunC0; float sunI0; Color amb0, amb1, amb2; bool gotLight;
         readonly List<(Transform t, Material m, float y0)> floods = new();
         readonly List<Material> rivers = new();
@@ -206,6 +206,7 @@ namespace Monster.Game
             // VR 远景：熄灯时跟着熄灯圈一路灭到地平线；亮灯时反过来，从地平线一圈圈亮回近处（和开场睁眼亮灯同一种做法）
             if (backdrop) backdrop.SetLights(1, t < TRelight ? blackR : Mathf.Lerp(reach + 10, -5, Ease((t - TRelight) / 5.5f)));
             if (t > TRelight) Cue(8, () => MonsterAudio.Play("sfx_star_up", null, 0.3f, 0.45f));
+            if (!newsVo && t > TDawn + 1f) { newsVo = true; MonsterAudio.Voice("end_news", true); }   // 12-17 第⑥步：早间新闻 —— 停电一夜后恢复供电、巨兽已经离开、集团停业
 
             // ⑤ 天亮
             if (k4 > 0)
