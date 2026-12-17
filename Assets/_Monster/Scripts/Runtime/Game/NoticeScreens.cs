@@ -184,6 +184,7 @@ namespace Monster.Game
             // 右列压着右半边的涂鸦（爪印、“拆！”），选关页显示时把它们藏掉（见 Show）
             for (int i = 0; i < Level.All.Length; i++)
             {
+                if (i > Mathf.Max(1, Progress.Unlocked)) break;   // 12-17 用户：关卡一关一关出现，后面没解锁的不显示（原来是灰字 + 乱线划掉）
                 int li = i; int col = i < 5 ? 0 : 1, row = i < 5 ? i : i - 5; float y = 0.1f - row * 0.05f, x = XL(y) + col * 0.225f;
                 var it = new NoticeItem(paper, i == 0 ? "玩法" : $"第 {i} 区", new Vector2(x, y), 0.03f, 0.11f, () => { VrLevels.On = false; Choose(li); }, 1.6f);
                 it.enabled = i <= Mathf.Max(1, Progress.Unlocked);
@@ -199,6 +200,7 @@ namespace Monster.Game
             Head(vrLevelDeco, "全境沉浸 · VR");
             for (int i = 0; i < VrLevels.All.Length; i++)
             {
+                if (i > VrLevels.Unlocked) break;   // 同上：只列出已经能玩的关
                 int vi = i, per = (VrLevels.All.Length + 1) / 2, col = i < per ? 0 : 1, row = i < per ? i : i - per;
                 float y = 0.07f - row * 0.042f, x = XL(y) + col * 0.235f;   // 第一行离页眉 4.5cm，最后一行离“返回”约 5cm
                 var d = VrLevels.All[i];
@@ -254,8 +256,8 @@ namespace Monster.Game
         public void ShowMain() => Show(mainItems, mainDeco);   // 公开：编辑器截图验收要切页
         public void ShowMr() => ShowPage(mrItems, mrDeco);
         public void ShowVr() => ShowPage(vrItems, vrDeco);
-        public void ShowLevels() { Show(levelItems, levelDeco, true); Shake(); }
-        public void ShowVrLevels() { Show(vrLevelItems, vrLevelDeco, true); Shake(); }   // 两列：右半边让给第二列
+        public void ShowLevels() { Show(levelItems, levelDeco, Progress.Unlocked >= 5); Shake(); }   // 只有排到第二列时才把右半边涂鸦让出来
+        public void ShowVrLevels() { Show(vrLevelItems, vrLevelDeco, VrLevels.Unlocked >= (VrLevels.All.Length + 1) / 2); Shake(); }   // 排到第二列时右半边让给第二列
         public void ShowSettings() => ShowPage(setItems, null);
         void GoVr(int i) { if (chosen >= 0) return; VrLevels.On = true; VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); Choose(VrLevels.Cur.rules); }
         void Choose(int lv) { if (chosen < 0) { chosen = lv; Shake(); } }

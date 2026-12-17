@@ -14,10 +14,10 @@ namespace Monster.Game
     public partial class GameView
     {
         VrBarrier barrierGeo; MeshRenderer barrierR; Material barrierMat; float waterY = float.NaN;
-        class WallHit { public Vector3 p; public float age, life, str; public bool sus; }   // sus：持续点（光束顶着）—— 顶着期间 life 跟着 age 走，移开后 life 停住，着色器按 age − life 淡 0.4 秒
+        class WallHit { public Vector3 p; public float age, life, str; public bool sus, near; }   // near：12-17 手 / 头靠近边界时浮出的一片网格（不闪、不响，越近越清楚）   // sus：持续点（光束顶着）—— 顶着期间 life 跟着 age 走，移开后 life 停住，着色器按 age − life 淡 0.4 秒
         readonly List<WallHit> wallHits = new();
         readonly Vector4[] whP = new Vector4[8], whK = new Vector4[8];
-        WallHit beamHit;
+        WallHit beamHit; readonly WallHit[] nearHits = new WallHit[3]; internal GameInput barrierIn;   // 头、左手、右手各一个靠近提示点
         class Rill { public Vector3 p, v; public float s, floor, age; public bool wall, water; }
         readonly List<Rill> rills = new();
         class Puddle { public Vector3 p; public float r, rMax, fresh, fade = 1, yaw; public Vector3 o1; public int shape; public bool water; }   // shape：用哪一种轮廓；o1：倒影高光的位置（× r）和长短（z）
@@ -89,6 +89,41 @@ namespace Monster.Game
             if (sound && Time.time > wallSndCd) { wallSndCd = Time.time + 0.12f; MonsterAudio.Play("sfx_shield", p, 0.25f + 0.35f * str, Random.Range(0.55f, 0.7f)); }
         }
 
+        /// <summary>
+        /// 12-17 用户：Unity 里看不到隐形边界的效果。原来只在被打中的地方亮一个 30cm 左右的小圈，站着看过去几乎发现不了；走过去贴着边界也毫无提示。
+        /// 现在：头或手离屏障不到 45cm，最近的那块墙面浮出一片安静的六边形网格（半径约 0.6m），越近越清楚；离开就慢慢淡掉。不闪、不出声（不吓人、不打断）
+        /// </summary>
+        void UpdateNearHits(float dt)
+        {
+            var gi = barrierIn;
+            for (int k = 0; k < 3; k++)
+            {
+                Vector3? src = null;
+                if (gi != null)
+                {
+                    if (k == 0 && gi.hasHead) src = gi.headPos;
+                    else if (k > 0 && gi.hands != null) foreach (var hd in gi.hands) if (hd != null && hd.present && hd.side == (k == 1 ? "left" : "right")) src = hd.palm;
+                }
+                float want = 0; Vector3 wp = Vector3.zero;
+                if (src.HasValue)
+                {
+                    var o = src.Value; var n = barrierGeo.Normal(o); float d = barrierGeo.Ray(o, n, 0.6f);
+                    if (d >= 0 && d < 0.45f) { want = Mathf.Pow(1 - d / 0.45f, 1.5f); wp = o + n * d; }
+                }
+                var h = nearHits[k];
+                if (want > 0.01f && h == null)
+                {
+                    if (wallHits.Count >= 8) { int old = -1; float oa = -1; for (int i = 0; i < wallHits.Count; i++) if (!wallHits[i].sus && !wallHits[i].near && wallHits[i].age > oa) { oa = wallHits[i].age; old = i; } if (old < 0) continue; wallHits.RemoveAt(old); }
+                    h = nearHits[k] = new WallHit { near = true, p = wp, life = 1 }; wallHits.Add(h);
+                }
+                if (h == null) continue;
+                h.age += dt;
+                if (want > 0.01f) h.p = Vector3.Lerp(h.p, wp, 1 - Mathf.Exp(-dt * 12));
+                h.str = Mathf.MoveTowards(h.str, want, dt * (want > h.str ? 3f : 1.5f));   // 出现快一点、消失慢一点
+                if (h.str <= 0.005f && want <= 0.01f) { wallHits.Remove(h); nearHits[k] = null; }
+            }
+        }
+
         void UpdateBarrier(float dt)
         {
             if (barrierGeo == null) return;
@@ -98,15 +133,17 @@ namespace Monster.Game
             {
                 if (beamHit == null || !wallHits.Contains(beamHit))
                 {
-                    if (wallHits.Count >= 8) wallHits.RemoveAt(0);
+                    if (wallHits.Count >= 8) { int ri = wallHits.FindIndex(w => !w.near); wallHits.RemoveAt(ri < 0 ? 0 : ri); }   // 先挤掉普通碰撞点，靠近提示点留着
                     beamHit = new WallHit { sus = true, str = 1 }; wallHits.Add(beamHit);
                 }
                 beamHit.p = game.breathEnd.Value;
             }
             else beamHit = null;
+            UpdateNearHits(dt);
             for (int i = wallHits.Count - 1; i >= 0; i--)
             {
                 var h = wallHits[i]; h.age += dt;
+                if (h.near) continue;   // 靠近提示点由 UpdateNearHits 管
                 if (h == beamHit) h.life = h.age;
                 if (h.age > h.life + (h.sus ? 0.45f : 0)) wallHits.RemoveAt(i);
             }
@@ -115,7 +152,7 @@ namespace Monster.Game
             {
                 var h = wallHits[i];
                 whP[i] = new Vector4(h.p.x, h.p.y, h.p.z, h.age);
-                whK[i] = new Vector4(h.str, h.sus ? 1 : 0, h.life, 0);
+                whK[i] = new Vector4(h.str, h.near ? 2 : h.sus ? 1 : 0, h.life, 0);
             }
             if (barrierR) { barrierR.enabled = n > 0; if (n > 0) { barrierMat.SetVectorArray("_HitP", whP); barrierMat.SetVectorArray("_HitK", whK); barrierMat.SetInt("_HitN", n); } }
 

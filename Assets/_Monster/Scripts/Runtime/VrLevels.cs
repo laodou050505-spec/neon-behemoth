@@ -63,7 +63,7 @@ namespace Monster
             // 1-1 霓虹广场（教学；12-12 用户：场景名跟着霓虹动力集团走，原名苏醒广场）：近圈两座电站（正前、正右）伸手就拆，两座塔在正前方中圈（左前 / 右前），要扔东西 / 能量波
             new Def
             {
-                id = "1-1", name = "霓虹广场",
+                id = "1-1", name = "钟楼广场",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4) },   // 正前方 / 正右方的近圈街区，电站占离玩家最近的半块（约 0.5m）
@@ -72,7 +72,7 @@ namespace Monster
             // 1-2 霓虹大街（原十字大街）：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
             new Def
             {
-                id = "1-2", name = "霓虹大街",
+                id = "1-2", name = "海湾大道",
                 holes = new[] { new Vector2Int(4, 4) },
                 avenues = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3), new Vector2Int(3, 4) },   // 近圈正前 / 右 / 后 / 左四块铺成大街：三格宽的十字路口，四条街各通到一座塔
                 towers = new[] { new Vector2Int(4, 6), new Vector2Int(6, 4), new Vector2Int(4, 2), new Vector2Int(2, 4) },
@@ -83,7 +83,7 @@ namespace Monster
             // 1-3 霓虹夜市：入夜、维修车会来修电站；电站加厚（拳头拆得慢），楼上的招牌 / 灯箱能拔下来当弹药砸
             new Def
             {
-                id = "1-3", name = "霓虹夜市",
+                id = "1-3", name = "南门夜市",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(2, 6), new Vector2Int(6, 6), new Vector2Int(6, 2) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
@@ -94,7 +94,7 @@ namespace Monster
             //   四座塔：左前（码头那排）、右前、正右、右后（要转身）；电站各挨着自己的塔，在近圈
             new Def
             {
-                id = "2-1", name = "霓虹码头",
+                id = "2-1", name = "七号码头",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(5, 2) },
                 stations = new[] { new Vector2Int(3, 5), new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
@@ -107,7 +107,7 @@ namespace Monster
             //   四座塔：左前第二圈（挨着桥头）、右前、正右、正后第二圈；电站各挨着自己的塔在近圈。规则借 MR「入夜大桥」（夜里、维修车）
             new Def
             {
-                id = "2-2", name = "霓虹大桥",
+                id = "2-2", name = "新港大桥",
                 holes = new[] { new Vector2Int(4, 4) },
                 bridge = new[] { new Vector2Int(3, 5) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(4, 2) },
@@ -120,8 +120,8 @@ namespace Monster
             //   右前那块街区空出来放一条弯匝道把两层接起来；两条路都一直伸到地平线的雾里，车流不断。每一跨高架都能打断（3 下），整跨砸到下面马路上当路障
             new Def
             {
-                id = "3-1", name = "霓虹立交",
-                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(6, 6) },
+                id = "3-1", name = "五岔路口",
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6) },   // 12-17 匝道改成直线缓坡爬升：多空两块绿地
                 towers = new[] { new Vector2Int(3, 7), new Vector2Int(7, 4), new Vector2Int(2, 3), new Vector2Int(4, 2) },   // 不挨着高架线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(3, 4), new Vector2Int(4, 3) },
                 rules = 5, time = "night", seal = 115, armor = 3, tip = "高架一跨一跨都能打断：砸塌了砸到底下的车",
@@ -129,7 +129,7 @@ namespace Monster
             },
             new Def
             {
-                id = "3-2", name = "霓虹轻轨",
+                id = "3-2", name = "北山路",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(6, 6), new Vector2Int(6, 3), new Vector2Int(5, 1) },   // 不挨着轻轨线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(5, 4), new Vector2Int(3, 3), new Vector2Int(5, 2), new Vector2Int(4, 6) },
@@ -138,7 +138,7 @@ namespace Monster
             },
             new Def
             {
-                id = "3-3", name = "霓虹总站",
+                id = "3-3", name = "火车东站",
                 holes = new[] { new Vector2Int(4, 4) },
                 clear = new[] { new Vector2Int(3, 6), new Vector2Int(4, 6), new Vector2Int(5, 6), new Vector2Int(3, 7), new Vector2Int(4, 7), new Vector2Int(5, 7), new Vector2Int(6, 5), new Vector2Int(6, 6), new Vector2Int(6, 7) },
                 towers = new[] { new Vector2Int(1, 4), new Vector2Int(2, 1), new Vector2Int(6, 2), new Vector2Int(7, 4) },
@@ -148,7 +148,7 @@ namespace Monster
             },
             new Def
             {
-                id = "4-1", name = "霓虹电网",
+                id = "4-1", name = "红砖厂",
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 // 链的顺序：左 → 左后 → 右后 → 右（沿外圈绕到身后再回来，链子都离玩家 1.5m 以上，不从头顶掠过）；电站 k 归塔 k，在它外侧隔壁。
                 //   前排留空给状态立牌（总部正前方不能挡）
@@ -159,7 +159,7 @@ namespace Monster
             },
             new Def
             {
-                id = "4-2", name = "霓虹卫队",
+                id = "4-2", name = "华辰广场",
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(6, 1), new Vector2Int(2, 1) },
                 stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(5, 2), new Vector2Int(3, 2) },
@@ -169,7 +169,7 @@ namespace Monster
             // ── 场景五 霓虹天穹 ──
             new Def
             {
-                id = "5-1", name = "霓虹穹顶",
+                id = "5-1", name = "西门老街",
                 // 穹顶按方位分四片（正前 / 右 / 后 / 左各 90°），四座塔各在一片的正中，拆一座灭一片
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(4, 7), new Vector2Int(7, 4), new Vector2Int(4, 1), new Vector2Int(1, 4) },
@@ -179,7 +179,7 @@ namespace Monster
             },
             new Def
             {
-                id = "5-2", name = "霓虹之巅",
+                id = "5-2", name = "霓湾中心",
                 // 总部楼顶的能量核心：四座塔的光束都汇过去。塔都在两侧偏前，光束不从玩家头顶掠过
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(7, 3), new Vector2Int(1, 3) },
@@ -272,7 +272,7 @@ namespace Monster
         public const float BoardPitch = 8f;   // 12-13 用户：腿加长、牌子抬高（12° → 8°），牌子底边高过旁边多数楼顶
         // 12-13 用户：VR 进城后状态牌再大一点 → 先改成“距离 / 0.6m”（约 1.35 倍），用户嫌比楼还大 → 定为“距离 / 0.72m”（约 1.1 倍），靠加长柱子抬高来显眼。
         // 教学牌（1-1，教学时状态牌隐藏）本来就宽 0.6m、两边紧挨护盾，保持“距离 / 0.8m”
-        public const float BoardView = 0.72f, TutView = 0.8f;   // 12-13 用户：0.6 太大（比楼还大）→ 0.72：只要数值看得清、不显小
+        public const float BoardView = 0.86f, TutView = 0.8f;   // 12-13 用户：0.6 太大（比楼还大）→ 0.72；12-17 用户：状态牌再小一点 → 0.86（约原来的 84%）
         public static bool TutDef(Def d) => Monster.Game.Level.All[Mathf.Clamp(d.rules, 0, Monster.Game.Level.All.Length - 1)].tutorial;
         /// <summary>牌子从眼睛看的半张角（度）：水平 / 竖直；牌子按距离放大，张角是固定的</summary>
         public static float BoardHalf(bool tut, float view) => Mathf.Atan((tut ? 0.30f : 0.19f) / view) * Mathf.Rad2Deg;
@@ -306,7 +306,7 @@ namespace Monster
                     float tq = Mathf.Atan2(q.x, q.y) * Mathf.Rad2Deg, oh = Mathf.Atan(0.12f / q.magnitude) * Mathf.Rad2Deg;
                     maxHalf = Mathf.Min(maxHalf, Mathf.Abs(Mathf.DeltaAngle(th, tq)) - oh - 2f);   // 余量 2°（12-13 牌子放大后 2-1 的牌边擦到护盾）
                 }
-                float v = baseV, minV = tut ? TutView * 1.3f : TutView;   // 教学牌最多缩到 77%（本来就比状态牌宽 1.6 倍）
+                float v = baseV, minV = tut ? TutView * 1.3f : BoardView * 1.12f;   // 教学牌最多缩到 77%（本来就比状态牌宽 1.6 倍）；状态牌两边挤时最多再缩到 89%
                 if (maxHalf < BoardHalf(tut, baseV))
                 {
                     if (maxHalf < BoardHalf(tut, minV)) continue;

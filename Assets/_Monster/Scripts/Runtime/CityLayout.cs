@@ -320,8 +320,9 @@ namespace Monster
                 // 12-10 VR：楼到腰到胸（城区地面约在眼高 − 0.95m）—— 近圈（第 1 圈）楼高不超过 0.45m、中圈 0.6m（塔要比它们高出一截）、外两圈 0.85 / 1.15m（往外渐高，衬出纵深）。
                 // 圈数 = 到玩家所在街区的切比雪夫距离（街区间距设计尺寸 0.3m）；高度按真实尺寸（× VrLevels.K）算
                 // 12-10 用户：整座城都是市中心，要有高楼、不能一样高 → 近圈不动（伸手拆），往外三圈放宽到 0.75 / 1.0 / 1.35m
-                float[] capH = { 0.45f, 0.45f, 0.75f, 1.0f, 1.35f };
-                if (zones.Count > 0 && zones[0].market) capH = new[] { 0.36f, 0.36f, 0.48f, 0.62f, 1.1f };   // 夜市：老街矮楼，越往外才慢慢高起来
+                // 12-17 用户：能打的楼再高一点，别让玩家低头玩。实测眼睛离地 0.85m、攻击区楼中位数只有 0.21m → 近圈上限提到 0.62m（到胸口），往外 0.85 / 1.1 / 1.45m
+                float[] capH = { 0.62f, 0.62f, 0.85f, 1.1f, 1.45f };
+                if (zones.Count > 0 && zones[0].market) capH = new[] { 0.48f, 0.48f, 0.62f, 0.8f, 1.2f };   // 夜市：老街矮楼，越往外才慢慢高起来
                 // 真实层高要等搭模块时才知道（还随占地缩放），这里只记“最高多高”（设计尺寸），CityBuilder.BuildFromModules 按它减标准层
                 c.floorCap = (z, a, b) =>
                 {
@@ -495,6 +496,12 @@ namespace Monster
                         // 边缘过渡：离城区边缘越近越矮，天际线从中间往外落下来
                         float ek = level.vr ? 1f : Mathf.Lerp(0.3f, 1f, e);
                         if (ek < 1) h = Mathf.Max(S.hMin, Mathf.RoundToInt(h * ek));
+                        // 12-17 VR：楼整体加高（玩家不用一直低头），但约两成保持原高 —— 高低错落、不全是高楼；矮楼类加得少一点（老街 / 商铺还是矮的）
+                        if (level.vr && !signB && rng.Next() > 0.2f)
+                        {
+                            bool low = style == Style.Brick || style == Style.Shop || style == Style.Garage;
+                            h = Mathf.Max(S.hMin, Mathf.RoundToInt(h * (low ? rng.Range(1.3f, 1.7f) : rng.Range(1.6f, 2.2f))));
+                        }
                         float f = S.fill * rng.Range(0.9f, 1f);
                         float fd = lot.d * (style == Style.Glass || style == Style.Spire ? S.fill * rng.Range(0.85f, 1f) : f);
                         // 码头那排：靠水留出 6cm 的码头作业带（岸桥、集装箱堆场在这），楼往里收

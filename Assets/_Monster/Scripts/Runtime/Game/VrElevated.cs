@@ -23,7 +23,13 @@ namespace Monster.Game
             public bool loop;                                // 闭合环线（轻轨环线）
             public bool cars = true;
             public int hp = 3;
+            // 12-17 用户（图 1）：立交匝道接错 —— 匝道两头只是贴着主线停住，主线护栏一整条不断，看着是断头路。
+            //   真实的立交：匝道先和主线并排等高跑一段，两边护栏在这段断开、桥面连成一片，匝道再收成楔形汇进主线（外侧护栏斜着并到主线护栏上）。
+            //   open：这一段（玩家视角线段 a→b 附近）朝 toward 那一侧的护栏去掉、桥面铺到边；taper0 / taper1：起点 / 终点这么长的一段收成楔形（朝去掉护栏的那一侧收）
+            public Open[] open; public float taper0, taper1;
+            public float filletMax = 0.48f;                 // 圆角切线长最多占相邻边的比例（相邻点不是拐角时可以放到 1）
         }
+        public class Open { public Vector2 a, b, toward; }
         // ───── 色板（16 格）─────
         public const int CAsphalt = 0, CConc = 1, CConcD = 2, CBarrier = 3, CYellow = 4, CWhite = 5, CLedPink = 6, CLamp = 7,
             CSteel = 8, CSleeper = 9, CDark = 10, CRed = 11, CLedCyan = 12, CTile = 13, CGlass = 14, CPaint = 15;
@@ -184,7 +190,7 @@ namespace Monster.Game
                 Vector2 da = (p - a).normalized, db = (b - p).normalized;
                 float th = Vector2.Angle(da, db) * Mathf.Deg2Rad;
                 if (th < 0.02f) { Push(p); ctlS.Add(sAcc); ctlH.Add(c[i].z); continue; }
-                float tl = Mathf.Min(spec.fillet * Mathf.Tan(th / 2), Vector2.Distance(a, p) * 0.48f, Vector2.Distance(p, b) * 0.48f);
+                float tl = Mathf.Min(spec.fillet * Mathf.Tan(th / 2), Vector2.Distance(a, p) * spec.filletMax, Vector2.Distance(p, b) * spec.filletMax);
                 float r = tl / Mathf.Tan(th / 2);
                 Vector2 p0 = p - da * tl, p1 = p + db * tl;
                 float sgn = Mathf.Sign(da.x * db.y - da.y * db.x);
@@ -244,6 +250,40 @@ namespace Monster.Game
                 (-ip, 0f, CBarrier), (-ip, ph, CBarrier), (-hw, ph, CBarrier), (-hw, -0.006f, CConcD), (-hw + 0.012f, -0.006f, CConcD), (-0.05f, -Depth, CConcD),
             };
         }
+        // 每个截面点的变形（MakeSpan 里按 spec.open / taper 算好，Sweep / Cap 用）：wd = 去掉护栏的一侧（0 / ±1，截面 x 方向），wk = 楔形宽度比例（1 = 全宽）
+        float[] wd, wk;
+        Vector2 Warp(int i, float x, float y)
+        {
+            if (wd == null || i < 0 || i >= wd.Length || wd[i] == 0) return new Vector2(x, y);
+            float d = wd[i], hw = HalfW, ip = hw - 0.007f;
+            if (x * d >= ip - 1e-4f && y >= -1e-5f) { x = d * hw; y = 0; }   // 护栏 / 灯带压平，桥面铺到边
+            x = d * hw + (x - d * hw) * wk[i];                                 // 楔形：整个截面往开口那一侧收
+            return new Vector2(x, y);
+        }
+        /// <summary>算这一段点列每个截面点的开口方向和楔形比例</summary>
+        void WarpFor(List<Vector3> P, List<float> S)
+        {
+            wd = null; wk = null;
+            if ((spec.open == null || spec.open.Length == 0) && spec.taper0 <= 0 && spec.taper1 <= 0) return;
+            wd = new float[P.Count]; wk = new float[P.Count];
+            for (int i = 0; i < P.Count; i++)
+            {
+                wk[i] = 1;
+                var p = P[i]; var fp = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F));
+                var lat = LatOf(TanOf(P, i));
+                if (spec.open != null)
+                    foreach (var o in spec.open)
+                    {
+                        var ab = o.b - o.a; float t = Vector2.Dot(fp - o.a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude);
+                        if (t < -0.001f || t > 1.001f || Vector2.Distance(fp, o.a + ab * Mathf.Clamp01(t)) > 0.15f) continue;
+                        var tw = C + R * o.toward.x + F * o.toward.y;
+                        wd[i] = Mathf.Sign(Vector3.Dot(lat, tw - p));
+                    }
+                float s = S[i];
+                if (spec.taper0 > 0 && s < spec.taper0) wk[i] = Mathf.Clamp01(s / spec.taper0);
+                if (spec.taper1 > 0 && s > Length - spec.taper1) wk[i] = Mathf.Clamp01((Length - s) / spec.taper1);
+            }
+        }
         /// <summary>沿一段点列 P 扫掠截面（每条边硬法线）</summary>
         void Sweep(MB mb, List<Vector3> P, (float x, float y, int c)[] prof, bool closed)
         {
@@ -257,7 +297,8 @@ namespace Monster.Game
                 {
                     var o = P[i]; var T = TanOf(P, i); var lat = LatOf(T); var up = Vector3.Cross(T, lat).normalized; if (up.y < 0) up = -up;
                     var nn = (lat * n2.x + up * n2.y).normalized;
-                    int va = mb.Vert(o + lat * a.x + up * a.y, nn, a.c), vb = mb.Vert(o + lat * b.x + up * b.y, nn, a.c);
+                    var wa = Warp(i, a.x, a.y); var wb = Warp(i, b.x, b.y);
+                    int va = mb.Vert(o + lat * wa.x + up * wa.y, nn, a.c), vb = mb.Vert(o + lat * wb.x + up * wb.y, nn, a.c);
                     if (prev >= 0) { mb.Tri(prev, prev + 1, vb, nn); mb.Tri(prev, vb, va, nn); }
                     prev = va;
                 }
@@ -365,19 +406,30 @@ namespace Monster.Game
             var mb = new MB();
             float gap = city ? 0.0015f : 0;
             // 这一跨的点列：两端精确插值 + 中间所有中心线点（环线跨过起点时按弧长折回）
-            var P = new List<Vector3> { At(a + gap) };
-            for (int i = 0; i < ss.Count; i++) { float si = ss[i]; if (si > a + gap + 0.002f && si < b - gap - 0.002f) P.Add(pts[i]); }
-            if (Loop && b > Length) { for (int i = 0; i < ss.Count; i++) { float si = ss[i] + Length; if (si > Mathf.Max(a + gap, Length) + 0.002f && si < b - gap - 0.002f) P.Add(pts[i]); } }
-            P.Add(At(b - gap));
+            var P = new List<Vector3> { At(a + gap) }; var PS = new List<float> { a + gap };
+            for (int i = 0; i < ss.Count; i++) { float si = ss[i]; if (si > a + gap + 0.002f && si < b - gap - 0.002f) { P.Add(pts[i]); PS.Add(si); } }
+            if (Loop && b > Length) { for (int i = 0; i < ss.Count; i++) { float si = ss[i] + Length; if (si > Mathf.Max(a + gap, Length) + 0.002f && si < b - gap - 0.002f) { P.Add(pts[i]); PS.Add(si); } } }
+            P.Add(At(b - gap)); PS.Add(b - gap);
             int n = P.Count - 1;
+            WarpFor(P, PS);
             Sweep(mb, P, DeckLoop(), true);
             float hw = HalfW, ph = spec.kind == "rail" ? 0.016f : 0.011f;
             // 端面（伸缩缝两边看得到箱梁截面）
             Cap(mb, P, 0, true); Cap(mb, P, n, false);
             if (spec.kind == "road")
             {
-                Sweep(mb, P, new[] { (0.0028f, 0.0004f, CYellow), (0.0008f, 0.0004f, CYellow) }, false);
-                Sweep(mb, P, new[] { (-0.0008f, 0.0004f, CYellow), (-0.0028f, 0.0004f, CYellow) }, false);
+                if (spec.taper0 > 0 || spec.taper1 > 0)
+                {
+                    // 匝道是单向的：中间不画黄色双线，画一道白色虚线（每 4cm 一截、空 4cm）
+                    var seg = new List<Vector3>(); var keep = new List<int>();
+                    for (int i = 0; i <= n; i++) if ((Mathf.FloorToInt(PS[i] / 0.04f) & 1) == 0) { seg.Add(P[i]); keep.Add(i); } else if (seg.Count > 1) { DashSweep(mb, seg, keep); seg.Clear(); keep.Clear(); } else { seg.Clear(); keep.Clear(); }
+                    if (seg.Count > 1) DashSweep(mb, seg, keep);
+                }
+                else
+                {
+                    Sweep(mb, P, new[] { (0.0028f, 0.0004f, CYellow), (0.0008f, 0.0004f, CYellow) }, false);
+                    Sweep(mb, P, new[] { (-0.0008f, 0.0004f, CYellow), (-0.0028f, 0.0004f, CYellow) }, false);
+                }
                 Sweep(mb, P, new[] { (0.0905f, 0.0004f, CWhite), (0.0885f, 0.0004f, CWhite) }, false);
                 Sweep(mb, P, new[] { (-0.0885f, 0.0004f, CWhite), (-0.0905f, 0.0004f, CWhite) }, false);
             }
@@ -407,6 +459,7 @@ namespace Monster.Game
                     float f = (u - cum[i]) / Mathf.Max(1e-5f, cum[i + 1] - cum[i]);
                     var o = Vector3.Lerp(P[i], P[i + 1], f); var T = (P[i + 1] - P[i]).normalized; var L = Vector3.Cross(Vector3.up, T).normalized;
                     var q = Quaternion.LookRotation(T, Vector3.up);
+                    if (wd != null && (wd[i] != 0 || wk[i] < 0.999f || wd[Mathf.Min(n, i + 1)] != 0)) continue;   // 并道段（护栏去掉 / 收楔形）不立路灯
                     if (spec.kind == "road")
                     {
                         float side = (Mathf.RoundToInt((a + u) / pitch) & 1) == 0 ? 1 : -1;
@@ -437,17 +490,26 @@ namespace Monster.Game
             var go = new GameObject("Deck"); go.transform.SetParent(sp.holder, false);
             go.AddComponent<MeshFilter>().sharedMesh = mb.Make(city ? "span" : "chunk");
             sp.r = go.AddComponent<MeshRenderer>(); sp.r.sharedMaterial = DarkMat;
+            wd = null; wk = null;
             if (!city) sp.r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             spans.Add(sp);
             ledChunks.Add((sp.r, dist));
         }
         static Vector3 Flat(Vector3 p) { p.y = 0; return p; }
+        /// <summary>匝道中线白虚线的一截：借用这一截对应截面点的变形（楔形段跟着收）</summary>
+        void DashSweep(MB mb, List<Vector3> seg, List<int> idx)
+        {
+            float[] d0 = wd, k0 = wk;
+            if (d0 != null) { wd = new float[idx.Count]; wk = new float[idx.Count]; for (int j = 0; j < idx.Count; j++) { wd[j] = d0[idx[j]]; wk[j] = k0[idx[j]]; } }
+            Sweep(mb, seg, new[] { (0.001f, 0.0004f, CWhite), (-0.001f, 0.0004f, CWhite) }, false);
+            wd = d0; wk = k0;
+        }
         void Cap(MB mb, List<Vector3> Pl, int i, bool start)
         {
             var o = Pl[i]; var T = TanOf(Pl, i); var lat = LatOf(T); var up = Vector3.Cross(T, lat).normalized; if (up.y < 0) up = -up;
             var nn = start ? -T : T;
             // 扇形三角化（截面不是凸的：护栏凹进去，按两块分：桥身梯形 + 两侧护栏）
-            Vector3 Q(float x, float y) => o + lat * x + up * y;
+            Vector3 Q(float x, float y) { var w = Warp(i, x, y); return o + lat * w.x + up * w.y; }
             float hw = HalfW, ip = hw - 0.007f, ph = spec.kind == "rail" ? 0.016f : 0.011f;
             mb.Quad(Q(-0.05f, -Depth), Q(0.05f, -Depth), Q(hw - 0.012f, -0.006f), Q(-hw + 0.012f, -0.006f), nn, CConcD);
             mb.Quad(Q(-hw, -0.006f), Q(hw, -0.006f), Q(hw, 0), Q(-hw, 0), nn, CConcD);
@@ -462,7 +524,8 @@ namespace Monster.Game
             {
                 float s1 = Mathf.Min(Length, s + 0.04f), sm = (s + s1) * 0.5f;
                 var top = At(sm); float hb = top.y - Depth - groundY; if (hb > 0.07f) continue;
-                if (hb < 0.001f) hb = 0.001f;
+                hb = Mathf.Min(hb, top.y - groundY - 0.0025f);   // 12-17 贴地那段：路堤顶永远在桥面顶以下（原来兜底 1mm + 2mm 盖过了桥面，落地处露一块灰板）
+                if (hb <= 0.0002f) continue;
                 var T = Tan(sm); T.y = 0; T = T.sqrMagnitude > 1e-6f ? T.normalized : F; var q = Quaternion.LookRotation(T, Vector3.up);
                 var foot = new Vector3(top.x, groundY, top.z);
                 mb.Box(foot, q, new Vector3(HalfW * 2 - 0.004f, hb + 0.002f, s1 - s + 0.002f), CConcD);                       // 实心路堤

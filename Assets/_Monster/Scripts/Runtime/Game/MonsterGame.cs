@@ -422,7 +422,11 @@ namespace Monster.Game
             // 11-14 用户：大招释放期间不涨怒气（原来光束扫倒的楼照样涨怒气，一发放完马上又满，可以连着放）
             // （放完以后再留 1.5 秒：被光束轰倒的楼还在倒、还在砸后面的楼，这些连锁也不算）
             float mult = breathing > 0 || time < noRageUntil ? 0 : chain >= 3 ? Cfg.RageChainMult : 1;
-            if (kind == "mod") { rage += Cfg.RagePerMod * n * mult; AddHeat(Cfg.HeatMod * n); }
+            if (kind == "mod")
+            {
+                float fn = VrLevels.On ? n * 0.55f : n;   // 12-17 VR 楼平均加高约 1.8 倍：拆一层折算 0.55，怒气和通缉的涨速保持原来的节奏
+                rage += Cfg.RagePerMod * fn * mult; AddHeat(Cfg.HeatMod * fn);
+            }
             else { rage += Cfg.RagePerVehicle * mult; AddHeat(Cfg.HeatVehicle); kills++; Heal(Cfg.HealVehicle); }
             rage = Mathf.Min(Cfg.RageMax, rage);
             if (rage >= Cfg.RageMax && !rageTold) { rageTold = true; Emit(new Ev { type = "rage_full" }); } else if (rage < Cfg.RageMax) rageTold = false;

@@ -133,7 +133,9 @@ namespace Monster.Game
                 {
                     float gap = 0.05f * cityScale;
                     foreach (var bd in game.city.buildings) { if (bd.zone != e.zone || bd.kind != BuildingKind.House) continue; gap = e.zone.cell * 3 - Mathf.Max(bd.fw, bd.fd); break; }
-                    sizeOf[e.type] = k = Mathf.Clamp(gap * 0.8f, 0.03f, 0.075f) / ext;
+                    // 12-17 用户：VR 里机甲再大一点 —— 原来的 7.5cm 上限是按 MR 桌面定的，VR 城市大 2.9 倍、路宽 46cm，机甲被卡成路中间的小玩具。
+                    // VR：肩宽 = 路宽的 42%（约 19cm，比多数楼矮一头），上限按城市比例放大；MR 不变
+                    sizeOf[e.type] = k = (VrLevels.On ? Mathf.Clamp(gap * 0.42f, 0.03f, 0.075f * Mathf.Max(1, cityScale / 0.7f)) : Mathf.Clamp(gap * 0.8f, 0.03f, 0.075f)) / ext;
                 }
             }
             v.root.localScale = Vector3.one * k;

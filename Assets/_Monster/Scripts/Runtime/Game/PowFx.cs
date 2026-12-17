@@ -39,12 +39,16 @@ namespace Monster.Game
             var ink = NeonKit.Shape(root, "Ink", starInk, new Vector3(0, 0, 0.002f), NeonKit.Mat(NeonKit.Ink, 3300));
             var bs = NeonKit.Shape(root, "Burst", star, new Vector3(0, 0, 0.001f), NeonKit.Mat(w.burst, 3301));
             foreach (var t0 in new[] { ink, bs }) t0.localScale = new Vector3(0.056f, 0.04f, 1);
-            var t = NeonKit.Text(root, Vector3.zero, 26, new Color(1f, 0.9f, 0.18f), 3302);
+            // 12-17 用户：字和框同色看不清（“铛！”是黄框黄字；粉 / 青 / 橙框上的黄字也发虚）。
+            // 现在按框的亮度选字色：亮框 = 深紫黑字 + 细白边，暗框 = 浅黄字 + 深边 —— 字和框永远一深一浅
+            float lum = w.burst.r * 0.299f + w.burst.g * 0.587f + w.burst.b * 0.114f; bool lightBox = lum > 0.45f;
+            var t = NeonKit.Text(root, Vector3.zero, 26, lightBox ? new Color(0.09f, 0.05f, 0.14f) : new Color(1f, 0.93f, 0.4f), 3302);
             var list = Loc.En ? w.en : w.zh;
             t.text = list[Random.Range(0, list.Length)];
             t.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF");
             t.fontMaterial.renderQueue = 3302;
-            t.outlineWidth = 0.32f; t.outlineColor = new Color32(20, 12, 30, 255);
+            if (lightBox) { t.outlineWidth = 0.18f; t.outlineColor = new Color32(255, 250, 240, 255); }
+            else { t.outlineWidth = 0.32f; t.outlineColor = new Color32(20, 12, 30, 255); }
             t.fontStyle = Loc.En ? FontStyles.Normal : FontStyles.Bold;
             root.localScale = Vector3.zero;
             live.Add(new P { root = root, pos = at, tilt = Random.Range(-12f, 12f) });

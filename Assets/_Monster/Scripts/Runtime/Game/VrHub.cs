@@ -27,14 +27,27 @@ namespace Monster.Game
             if (kind == "interchange")
             {
                 // 低层：正前方 y = 0.9 那条马路上空，离地 0.15，左右伸到地平线
-                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "Low", ctl = new[] { new Vector3(-2.7f, 0.9f, 0.15f), new Vector3(2.7f, 0.9f, 0.15f) } }, lit, InClear));
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "Low", ctl = new[] { new Vector3(-2.7f, 0.9f, 0.15f), new Vector3(2.7f, 0.9f, 0.15f) },
+                    open = new[] { new VrElevated.Open { a = new Vector2(2.25f, 0.9f), b = new Vector2(2.45f, 0.9f), toward = new Vector2(2.35f, 1.2f) } } }, lit, InClear));
                 // 高层：右手边 x = 0.9 那条马路上空，离地 0.28，前后伸到地平线（在右前方从低层头顶跨过）
-                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "High", ctl = new[] { new Vector3(0.9f, -2.7f, 0.28f), new Vector3(0.9f, 2.7f, 0.28f) } }, lit, InClear));
-                // 匝道：右前方空街区 (6,6) 里一段四分之一圆弧，贴着低层北沿出来、爬升到高层东沿并进去（两头和主线并排、不重叠）
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "High", ctl = new[] { new Vector3(0.9f, -2.7f, 0.28f), new Vector3(0.9f, 2.7f, 0.28f) },
+                    open = new[] { new VrElevated.Open { a = new Vector2(0.9f, 1.41f), b = new Vector2(0.9f, 1.6f), toward = new Vector2(1.2f, 1.5f) } } }, lit, InClear));
+                // 匝道：右前方空街区 (6,6) 里一段四分之一圆弧，贴着低层北沿出来、爬升到高层东沿并进去。
+                // 12-17 用户（图 1）：两头原来只是贴着主线停住、主线护栏不断 = 断头路。现在两头各有一段和主线并排等高的并道段（x / y 1.42～1.6，在 x = 1.5 / y = 1.5 两条马路上空），
+                //   这段匝道靠主线那侧、主线靠匝道那侧的护栏都去掉，桥面连成一片；匝道在这段收成楔形，外侧护栏斜着并进主线护栏
+                // 12-17 用户第二次：匝道别扭着 —— 第一版在半径 0.15 的急弯上同时爬 13cm，内侧边几乎原地往上拧，桥面成了麻花。
+                //   现在爬坡只在直线上做、弯道全程水平：低层北沿并道（x 2.25～2.45）→ 贴着低层沿直线缓坡爬到 0.28（x 2.25 → 1.45，空出 (7,6)(8,6) 两块绿地）
+                //   → 半径 0.3 的水平弯转向北 → 贴着高层东沿并道（y 1.41～1.6）
+                const float RY = 0.9f + 0.21f;   // 中线离主线中线 0.21 = 两个半宽，桥面正好挨着
                 list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
                 {
-                    name = "Ramp", cars = false, extendStart = false, extendEnd = false, fillet = 0.285f,
-                    ctl = new[] { new Vector3(1.42f, 1.115f, 0.15f), new Vector3(1.115f, 1.115f, 0.215f), new Vector3(1.115f, 1.42f, 0.28f) },
+                    name = "Ramp", cars = false, extendStart = false, extendEnd = false, fillet = 0.3f, filletMax = 1f, taper0 = 0.2f, taper1 = 0.19f,
+                    ctl = new[] { new Vector3(2.45f, RY, 0.15f), new Vector3(2.25f, RY, 0.15f), new Vector3(1.45f, RY, 0.28f), new Vector3(RY, RY, 0.28f), new Vector3(RY, 1.6f, 0.28f) },
+                    open = new[]
+                    {
+                        new VrElevated.Open { a = new Vector2(2.23f, RY), b = new Vector2(2.47f, RY), toward = new Vector2(2.35f, 0.9f) },
+                        new VrElevated.Open { a = new Vector2(RY, 1.41f), b = new Vector2(RY, 1.62f), toward = new Vector2(0.9f, 1.5f) },
+                    },
                 }, lit, InClear));
             }
             else if (kind == "rail")
@@ -52,7 +65,7 @@ namespace Monster.Game
                 list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
                 {
                     name = "Flyover", cars = false, extendEnd = false, fillet = 0.16f,
-                    ctl = new[] { new Vector3(1.5f, 2.7f, 0.3f), new Vector3(1.5f, 1.78f, 0.3f), new Vector3(1.2f, 1.48f, 0.26f), new Vector3(1.2f, 0.43f, -0.024f) },
+                    ctl = new[] { new Vector3(1.5f, 2.7f, 0.3f), new Vector3(1.5f, 1.78f, 0.3f), new Vector3(1.2f, 1.48f, 0.26f), new Vector3(1.2f, 0.4f, 0.004f) },   // 12-17 用户（图 2）：原来终点桥面沉到地下 2.4cm、停在广场里 → 桥面顶在路边那条线上正好落到地面，接上 y = 0.3 那条马路
                 }, lit, InClear));
                 VrTerminal.Build(builder, lit);
             }

@@ -81,6 +81,7 @@ namespace Monster.Game
             if (hitStop > 0) { hitStop -= realDt; dt = realDt * 0.06f; if (hitStop <= 0) hitStopCd = 0.25f; }
             else hitStopCd -= realDt;
             Perf.Begin("输入"); var gi = input && input.Active ? input.Read() : simInput?.Invoke();
+            barrierIn = gi;   // 屏障的靠近提示要用头和手的位置
             Perf.Begin("逻辑"); game.Tick(dt, gi);
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
             Perf.Begin("楼"); UpdateBuildings(dt);
@@ -621,7 +622,29 @@ namespace Monster.Game
         //   · 一栋楼碎掉 = 一座“瓦砾堆”（Pile）：中间高、四周低（落定高度按到堆心的距离），底下垫一个低矮土丘（Mound）把缝补上；
         //   · 颜色 = 楼的主色深浅变化 6 成 + 混凝土灰 2.5 成 + 深色窗框 / 玻璃 1.5 成；形状 = 扁石板 + 长梁 + 不规则碎块。
         class Rub { public Matrix4x4 m; public bool hasM; public Vector3 p, v, s, spin; public Quaternion r; public Zone z; public Color c; public float floor, check, gone; public bool rest, chunk; public Pile pile; }
-        class Pile { public Vector3 c; public float R, H; }
+        // 12-17 用户（图 4）：塌下来的瓦砾悬在空中、上面那截塌的范围比下面楼还大。原因两条：
+        //   ① 堆在剩下的楼顶上时按“长边一半”画圆 —— 长方形楼的窄边外圆伸出去一截，块躺在圆上 = 悬空（下面楼还在，也不会再掉）；
+        //   ② 块的落定高度是一个比土丘高的抛物面，块和土丘之间有缝。
+        // 现在：堆 = 跟楼朝向对齐的椭球（u / v 两个半轴 a / b、高 H），土丘就是这个椭球，块落定高度 = 椭球表面（略陷进去）；
+        //   堆在楼顶上时半轴 = 楼顶的 0.78，绝不出楼顶；块的出生点也夹在堆的范围里，往外崩的速度小。
+        class Pile
+        {
+            public Vector3 c, u = Vector3.right, v = Vector3.forward; public float a, b, H; public bool up;
+            public float R => Mathf.Max(a, b);
+            /// <summary>p 处堆面相对堆底的高度；出了堆的范围返回 -1</summary>
+            public float Surf(Vector3 p)
+            {
+                var d = p - c; float x = Vector3.Dot(d, u) / a, z = Vector3.Dot(d, v) / b, q = x * x + z * z;
+                return q >= 1 ? -1 : H * Mathf.Sqrt(1 - q);
+            }
+            /// <summary>把一个点的水平位置夹进堆的范围（k = 占半轴的比例）</summary>
+            public Vector3 Clamp(Vector3 p, float k)
+            {
+                var d = p - c; float x = Vector3.Dot(d, u) / a, z = Vector3.Dot(d, v) / b, q = Mathf.Sqrt(x * x + z * z);
+                if (q > k) { x *= k / q; z *= k / q; }
+                return new Vector3(c.x, p.y, c.z) + u * (x * a) + v * (z * b);
+            }
+        }
         class Mound { public Vector3 p; public Vector3 s; public Quaternion r; public Color c; public float age, vy, check; public Zone z; }
         readonly List<Rub> rubs = new();
         readonly List<Mound> mounds = new();
@@ -640,17 +663,21 @@ namespace Monster.Game
         /// <summary>一栋楼被拍扁时的瓦砾堆：以楼脚为中心，半径 ≈ 占地对角线一半 × 1.15，高 ≈ 塌掉层数（最多 5 层）× 层高 × 0.4</summary>
         Pile PileFor(Building b, int storeys, float y)
         {
-            float R = Mathf.Max(b.fw, b.fd) * 0.5f + 0.003f;
-            float H = Mathf.Clamp(Mathf.Min(5, storeys) * b.modH * 0.4f, 0.004f, R * 0.7f);
-            if (y > b.zone.origin.y + 0.002f) { R = Mathf.Max(b.fw, b.fd) * 0.5f; H = Mathf.Min(H, R * 0.4f); }   // 堆在剩下的楼顶上：不超出楼顶
-            AddMound(new Vector3(b.Base.x, y, b.Base.z), R, H, BuildingTint(b));
-            return new Pile { c = new Vector3(b.Base.x, y, b.Base.z), R = R, H = H };
+            bool up = y > b.zone.origin.y + 0.002f;   // 堆在剩下的楼顶上：比楼顶小一圈，不出楼顶
+            float k = up ? 0.78f : 1.0f;
+            float a = b.fw * 0.5f * k + (up ? 0 : 0.002f), bb = b.fd * 0.5f * k + (up ? 0 : 0.002f);
+            float H = Mathf.Clamp(Mathf.Min(5, storeys) * b.modH * 0.4f, 0.004f, Mathf.Min(a, bb) * (up ? 0.45f : 0.7f));
+            var pile = new Pile { c = new Vector3(b.Base.x, y, b.Base.z), u = b.zone.u, v = b.zone.v, a = a, b = bb, H = H, up = up };
+            AddMound(pile, BuildingTint(b));
+            return pile;
         }
 
-        void AddMound(Vector3 p, float R, float H, Color tint)
+        void AddMound(Pile P, Color tint)
         {
             var c = Color.Lerp(tint, new Color(0.36f, 0.34f, 0.34f), 0.6f) * 0.72f; c.a = 1;   // 比瓦砾暗：只当堆底的阴影和填缝
-            mounds.Add(new Mound { p = p, s = new Vector3(R * 1.35f, H * 1.4f, R * 1.35f), r = Quaternion.Euler(0, Random.Range(0, 360f), 0), c = c, z = NearestZone(p), check = 0.3f });
+            var fwd = P.v; fwd.y = 0; if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.forward;
+            // 土丘 = 堆的椭球本身（Blob 直径 1：缩放 = 两倍半轴），中心在堆底 → 露出地面的正好是上半个椭球
+            mounds.Add(new Mound { p = P.c, s = new Vector3(P.a * 2, P.H * 2, P.b * 2), r = Quaternion.LookRotation(fwd.normalized, Vector3.up), c = c, z = NearestZone(P.c), check = 0.3f });
             if (mounds.Count > MoundMax) mounds.RemoveAt(0);
         }
 
@@ -682,9 +709,9 @@ namespace Monster.Game
             bool offCity = floor0 < 0.001f;
             if (pile == null)
             {
-                float R = Mathf.Max(ext.x, ext.z) * 0.9f + 0.003f, H = Mathf.Clamp(ext.y * 0.5f, 0.003f, R * 0.6f);
-                pile = new Pile { c = new Vector3(bb.center.x, floor0, bb.center.z), R = R, H = H };
-                if (b != null) AddMound(pile.c, R * 0.85f, H * 0.8f, tint);
+                float pa = ext.x * 0.9f + 0.003f, pb = ext.z * 0.9f + 0.003f, H = Mathf.Clamp(ext.y * 0.5f, 0.003f, Mathf.Min(pa, pb) * 0.6f);
+                pile = new Pile { c = new Vector3(bb.center.x, floor0, bb.center.z), a = pa, b = pb, H = H };
+                if (b != null) AddMound(pile, tint);
             }
             // 块的大小按这截楼的平面尺寸（约楼宽的 30%，有大有小）；块数按体积，每截 8～14 块
             float unit = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.3f, 0.0025f, 0.016f);
@@ -692,7 +719,9 @@ namespace Monster.Game
             for (int k = 0; k < n; k++)
             {
                 var p = bb.center + Vector3.Scale(ext, new Vector3(Random.Range(-0.85f, 0.85f), Random.Range(-0.6f, 0.6f), Random.Range(-0.85f, 0.85f)));
+                if (pile != null) p = pile.Clamp(p, 0.85f);   // 出生点夹在堆里（拍扁时外鼓的那截包围盒比楼大）
                 var out_ = p - bb.center; out_.y = 0;
+                float outV = pile != null && pile.up ? Random.Range(0.003f, 0.015f) : Random.Range(0.02f, 0.09f);   // 楼顶上的堆：不往外崩
                 float sz = unit * Random.Range(0.5f, 1.25f), kind = Random.value;
                 // 扁石板（楼板 / 墙板）6 成、长梁 1.5 成、不规则碎块 2.5 成
                 Vector3 sc = kind < 0.6f ? new Vector3(sz * Random.Range(1f, 1.6f), sz * Random.Range(0.18f, 0.32f), sz * Random.Range(0.8f, 1.3f))
@@ -701,7 +730,7 @@ namespace Monster.Game
                 rubs.Add(new Rub
                 {
                     p = p, s = sc, r = Random.rotation, chunk = kind >= 0.75f, pile = pile,
-                    v = push + out_.normalized * Random.Range(0.02f, 0.09f) + Vector3.up * Random.Range(0.0f, 0.08f),
+                    v = push + out_.normalized * outV + Vector3.up * Random.Range(0.0f, pile != null && pile.up ? 0.03f : 0.08f),
                     spin = Random.insideUnitSphere * 7, z = z, c = Color.Lerp(RubColor(tint), new Color(0.14f, 0.12f, 0.12f), char_ * 0.7f), floor = floor0, check = Random.value * 0.3f, gone = offCity ? Random.Range(3f, 5f) : 0,
                 });
             }
@@ -748,13 +777,12 @@ namespace Monster.Game
                     if (game.barrier != null && game.barrier.Bounce(r.p, ref rp1, ref r.v, out var rwh)) BarrierTouch(rwh, 0.15f, false);   // 12-14 瓦砾也不飞出 VR 屏障
                     r.p = rp1; r.r = Quaternion.Euler(r.spin * (dt * Mathf.Rad2Deg)) * r.r;
                     float sup = r.z != null ? Support(r.z, r.p, r.z.origin.y) : 0;
-                    // 瓦砾堆：离堆心越近落得越高（抛物面），堆出中间高、四周低的形状
+                    // 瓦砾堆：躺在土丘（椭球）表面上，略陷进去一点 → 块和土丘之间没有缝
                     float pileY = sup;
                     if (r.pile != null)
                     {
-                        var d = r.p - r.pile.c; d.y = 0;
-                        float q = d.magnitude / r.pile.R;
-                        if (q < 1) pileY = Mathf.Max(sup, r.pile.c.y + r.pile.H * (1 - q * q) * Random.Range(0.75f, 1.05f));
+                        float hs = r.pile.Surf(r.p);
+                        if (hs > 0 && Mathf.Abs(sup - r.pile.c.y) < 0.003f) pileY = Mathf.Max(sup, r.pile.c.y + hs * Random.Range(0.8f, 0.97f));
                     }
                     if (r.p.y - r.s.y * 0.5f < pileY && r.v.y < 0)
                     {
