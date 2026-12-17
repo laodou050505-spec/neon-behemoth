@@ -257,6 +257,9 @@ namespace Monster
             return r;
         }
 
+        /// <summary>12-17 VR 楼形档案（VrLevels.Def.skyline）：Build 开头设，MR = null（照旧）</summary>
+        public static string Skyline;
+
         // 每个街区怎么分、盖什么：返回 (分法, 楼型…)，楼型按地块轮流取
         static (string plan, Style[] styles) PlanBlock(Zone z, Block blk, Rng rng, ref bool gas)
         {
@@ -285,6 +288,41 @@ namespace Monster
             }
             else if (front && z.kind == ZoneKind.Table)
                 opts = new[] { (3, "twoU", new[] { D, C }), (2, "one", new[] { C }), (2, "twoU", new[] { Q, D }), (1, "twoU", new[] { B, Q }) };
+            else if (Skyline != null && Skyline != "downtown" && !(z.harbor && front))
+            {
+                // 12-17 区域楼形（VR）：同一套模块楼，按片区换楼型配比 —— rad：0 = 城区正中（玩家脚下），1 = 城区边缘（最远一圈）
+                bool inner = rad < 0.45f, mid = rad < 0.75f;
+                switch (Skyline)
+                {
+                    case "oldtown":     // 老街：一块切四块，砖楼 / 底商 / 商铺挨着，偶尔一栋老酒店
+                        opts = inner ? new[] { (4, "four", new[] { B, Q, S, Q }), (3, "four", new[] { Q, B, A, B }), (2, "twoU", new[] { Q, B }), (1, "one", new[] { D }) }
+                                     : new[] { (4, "four", new[] { B, Q, A, B }), (3, "twoU", new[] { Q, B }), (2, "twoV", new[] { A, Q }), (1, "one", new[] { D }), (1, "one", new[] { O }) };
+                        break;
+                    case "harbor":      // 滨海：细高的公寓塔楼、海滨酒店为主，少量写字楼，没有尖塔
+                        opts = inner ? new[] { (4, "one", new[] { C }), (3, "twoU", new[] { C, D }), (2, "twoU", new[] { D, Q }), (1, "one", new[] { G }) }
+                             : mid ? new[] { (3, "twoU", new[] { C, A }), (3, "one", new[] { C }), (2, "twoU", new[] { D, Q }), (2, "four", new[] { A, Q, B, S }) }
+                                   : new[] { (3, "twoU", new[] { A, Q }), (2, "one", new[] { C }), (2, "four", new[] { B, Q, A, S }), (2, "twoU", new[] { W, P }) };
+                        break;
+                    case "hub":         // 枢纽：整块一栋的宽胖写字楼 / 格栅楼，夹着停车楼；少高塔
+                        opts = inner ? new[] { (4, "one", new[] { O }), (3, "one", new[] { M }), (2, "twoU", new[] { O, P }), (1, "one", new[] { G }) }
+                             : mid ? new[] { (4, "one", new[] { O }), (3, "one", new[] { M }), (2, "twoU", new[] { P, O }), (2, "twoV", new[] { Q, O }) }
+                                   : new[] { (3, "one", new[] { O }), (3, "twoU", new[] { P, Q }), (2, "one", new[] { M }), (2, "twoU", new[] { W, O }) };
+                        break;
+                    case "uptown":      // 山脚住宅：中低层公寓、砖楼、底商，偶尔一栋写字楼
+                        opts = inner ? new[] { (4, "twoU", new[] { A, Q }), (3, "twoV", new[] { A, B }), (2, "one", new[] { A }), (1, "one", new[] { O }) }
+                                     : new[] { (4, "twoU", new[] { A, B }), (3, "four", new[] { A, Q, B, S }), (2, "one", new[] { C }), (1, "twoU", new[] { V, A }) };
+                        break;
+                    case "industrial":  // 老厂区：仓库、砖楼厂房、停车楼成片，零星底商
+                        opts = inner ? new[] { (4, "twoU", new[] { W, B }), (3, "one", new[] { W }), (3, "twoV", new[] { B, B }), (2, "twoU", new[] { P, B }) }
+                                     : new[] { (4, "one", new[] { W }), (3, "twoU", new[] { W, B }), (2, "four", new[] { B, Q, B, S }), (2, "twoU", new[] { P, W }) };
+                        break;
+                    default:            // corporate 公司城：玻璃摩天楼 / 尖塔 / 格栅楼，砖楼和商铺很少
+                        opts = inner ? new[] { (4, "one", new[] { G }), (4, "one", new[] { X }), (3, "one", new[] { M }), (1, "twoU", new[] { G, O }) }
+                             : mid ? new[] { (4, "one", new[] { G }), (3, "one", new[] { M }), (3, "one", new[] { X }), (2, "one", new[] { O }) }
+                                   : new[] { (3, "one", new[] { O }), (3, "one", new[] { G }), (2, "one", new[] { M }), (1, "twoU", new[] { Q, O }) };
+                        break;
+                }
+            }
             else if (rad < 0.45f)
                 opts = new[] { (4, "one", new[] { G }), (3, "one", new[] { X }), (3, "one", new[] { M }), (2, "one", new[] { C }), (2, "twoU", new[] { G, M }), (1, "twoV", new[] { C, O }) };
             else if (rad < 0.75f)
@@ -315,6 +353,7 @@ namespace Monster
         {
             var c = new CityLayout { zones = zones };
             var rng = new Rng((uint)seed);
+            Skyline = level.vr && VrLevels.On ? VrLevels.Cur.skyline : null;
             if (level.vr)
             {
                 // 12-10 VR：楼到腰到胸（城区地面约在眼高 − 0.95m）—— 近圈（第 1 圈）楼高不超过 0.45m、中圈 0.6m（塔要比它们高出一截）、外两圈 0.85 / 1.15m（往外渐高，衬出纵深）。
@@ -323,6 +362,15 @@ namespace Monster
                 // 12-17 用户：能打的楼再高一点，别让玩家低头玩。实测眼睛离地 0.85m、攻击区楼中位数只有 0.21m → 近圈上限提到 0.62m（到胸口），往外 0.85 / 1.1 / 1.45m
                 float[] capH = { 0.62f, 0.62f, 0.85f, 1.1f, 1.45f };
                 if (zones.Count > 0 && zones[0].market) capH = new[] { 0.48f, 0.48f, 0.62f, 0.8f, 1.2f };   // 夜市：老街矮楼，越往外才慢慢高起来
+                // 12-17 区域楼形：老街 / 老厂区整体矮，枢纽外圈不冲高（宽胖的中层楼），公司城外圈最高（近圈都不动：伸手拆的高度不变）
+                switch (Skyline)
+                {
+                    case "oldtown": capH = new[] { 0.48f, 0.48f, 0.62f, 0.8f, 1.1f }; break;
+                    case "industrial": capH = new[] { 0.55f, 0.55f, 0.7f, 0.85f, 1.05f }; break;
+                    case "hub": capH = new[] { 0.62f, 0.62f, 0.85f, 1.0f, 1.2f }; break;
+                    case "uptown": capH = new[] { 0.62f, 0.62f, 0.8f, 0.95f, 1.25f }; break;
+                    case "corporate": capH = new[] { 0.62f, 0.62f, 0.95f, 1.3f, 1.7f }; break;
+                }
                 // 真实层高要等搭模块时才知道（还随占地缩放），这里只记“最高多高”（设计尺寸），CityBuilder.BuildFromModules 按它减标准层
                 c.floorCap = (z, a, b) =>
                 {
@@ -503,7 +551,18 @@ namespace Monster
                             h = Mathf.Max(S.hMin, Mathf.RoundToInt(h * (low ? rng.Range(1.3f, 1.7f) : rng.Range(1.6f, 2.2f))));
                         }
                         float f = S.fill * rng.Range(0.9f, 1f);
-                        float fd = lot.d * (style == Style.Glass || style == Style.Spire ? S.fill * rng.Range(0.85f, 1f) : f);
+                        // 12-17 区域楼形的体量：枢纽的楼占满地块（宽胖的块）、公司城 / 滨海的高楼收窄（细高）、老街 / 老厂区挨得更紧
+                        if (level.vr && !signB)
+                        {
+                            bool tallS = style == Style.Glass || style == Style.Spire || style == Style.Modern || style == Style.Condo;
+                            switch (Skyline)
+                            {
+                                case "hub": f = Mathf.Min(0.97f, f * 1.1f); break;
+                                case "corporate": case "harbor": if (tallS) f *= 0.86f; break;
+                                case "oldtown": case "industrial": f = Mathf.Min(0.97f, f * 1.06f); break;
+                            }
+                        }
+                        float fd = lot.d * (style == Style.Glass || style == Style.Spire ? S.fill * rng.Range(0.85f, 1f) * f / S.fill : f);   // 12-17 尖塔 / 玻璃楼的进深也跟着体量系数走
                         // 码头那排：靠水留出 6cm 的码头作业带（岸桥、集装箱堆场在这），楼往里收
                         float lotD = lot.d, lotB = blk.b + lot.db;
                         if (dock) { float cut = Mathf.Min(0.06f, lotD * 0.45f); lotD -= cut; lotB -= cut * 0.5f; fd = Mathf.Min(fd, lotD * f); }

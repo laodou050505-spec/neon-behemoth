@@ -34,9 +34,23 @@ namespace Monster.Game
         [System.Serializable] class Layout { public List<StyleOut> styles = new(); }
 
         // 楼型按高度分档挑（和城里一样：矮的是商铺 / 仓库 / 砖楼，高的是玻璃楼 / 现代楼 / 尖塔）
-        static readonly string[] Low = { "Shop", "Warehouse", "Brick", "Mixed", "Apt", "Shop", "Mixed" };
-        static readonly string[] Mid = { "Office", "Condo", "Deco", "Apt", "Mixed", "Brick", "Office", "Condo" };
-        static readonly string[] Tall = { "Glass", "Modern", "Spire", "Office", "Condo", "Glass", "Modern" };
+        static readonly string[] Low0 = { "Shop", "Warehouse", "Brick", "Mixed", "Apt", "Shop", "Mixed" };
+        static readonly string[] Mid0 = { "Office", "Condo", "Deco", "Apt", "Mixed", "Brick", "Office", "Condo" };
+        static readonly string[] Tall0 = { "Glass", "Modern", "Spire", "Office", "Condo", "Glass", "Modern" };
+        string[] Low = Low0, Mid = Mid0, Tall = Tall0;
+        // 12-17 区域楼形：远景天际线跟着关卡的楼形档案（VrLevels.Def.skyline）换楼型池和高矮分布 ——
+        //   tall0 / tall1：高楼比例在低频噪声下的起伏范围；mid：中层（0.5～0.85m）占比；land：地标概率；hk：整体高度倍数
+        struct Prof { public string[] low, mid, tall; public float tall0, tall1, midP, land, hk; }
+        static Prof ProfFor(string sk) => sk switch
+        {
+            "oldtown" => new Prof { low = new[] { "Brick", "Mixed", "Shop", "Brick", "Apt", "Mixed" }, mid = new[] { "Brick", "Mixed", "Deco", "Apt", "Office" }, tall = new[] { "Office", "Condo", "Deco" }, tall0 = 0.0f, tall1 = 0.06f, midP = 0.22f, land = 0.01f, hk = 0.9f },
+            "harbor" => new Prof { low = new[] { "Mixed", "Apt", "Shop", "Warehouse", "Apt" }, mid = new[] { "Condo", "Deco", "Apt", "Condo", "Mixed" }, tall = new[] { "Condo", "Condo", "Glass", "Condo" }, tall0 = 0.1f, tall1 = 0.3f, midP = 0.35f, land = 0.02f, hk = 1f },
+            "hub" => new Prof { low = new[] { "Warehouse", "Mixed", "Office", "Shop" }, mid = new[] { "Office", "Modern", "Office", "Mixed" }, tall = new[] { "Office", "Modern", "Glass" }, tall0 = 0.03f, tall1 = 0.12f, midP = 0.5f, land = 0.01f, hk = 1f },
+            "uptown" => new Prof { low = new[] { "Apt", "Brick", "Mixed", "Apt", "Shop" }, mid = new[] { "Apt", "Condo", "Mixed", "Apt" }, tall = new[] { "Condo", "Office" }, tall0 = 0.02f, tall1 = 0.1f, midP = 0.3f, land = 0.01f, hk = 0.95f },
+            "industrial" => new Prof { low = new[] { "Warehouse", "Brick", "Warehouse", "Shop", "Brick" }, mid = new[] { "Brick", "Warehouse", "Office", "Mixed" }, tall = new[] { "Office", "Brick" }, tall0 = 0.0f, tall1 = 0.04f, midP = 0.18f, land = 0.005f, hk = 0.85f },
+            "corporate" => new Prof { low = new[] { "Office", "Mixed", "Shop" }, mid = new[] { "Office", "Modern", "Glass", "Condo" }, tall = new[] { "Glass", "Spire", "Modern", "Glass", "Spire" }, tall0 = 0.25f, tall1 = 0.5f, midP = 0.35f, land = 0.06f, hk = 1.08f },
+            _ => new Prof { low = Low0, mid = Mid0, tall = Tall0, tall0 = 0.05f, tall1 = 0.3f, midP = 0.3f, land = 0.03f, hk = 1f },
+        };
 
         // 网格数据
         readonly List<Vector3> V = new(), N = new(); readonly List<Color> C = new();
@@ -47,6 +61,7 @@ namespace Monster.Game
         public void Build(Zone zone, Color fog, int seed)
         {
             FogColor = fog;
+            var prof = ProfFor(VrLevels.On ? VrLevels.Cur.skyline : null); Low = prof.low; Mid = prof.mid; Tall = prof.tall;
             var lay = JsonUtility.FromJson<Layout>(Resources.Load<TextAsset>("VrImpostor/layout").text);
             var byName = new Dictionary<string, StyleOut>(); foreach (var s in lay.styles) byName[s.style] = s;
             var albT = Resources.Load<Texture2DArray>("VrImpostor/albedo"); var emiT = Resources.Load<Texture2DArray>("VrImpostor/emission");
@@ -139,13 +154,14 @@ namespace Monster.Game
                         //   高楼 0.9～1.6m（比例随一张低频噪声在 5%～30% 之间起伏：有的片区高楼扎堆，有的稀，远近都有 → 天际线起伏，不是一堵墙）、
                         //   3% 地标 1.6～1.9m（只有它们楼冠打泛光）
                         float cl = Mathf.PerlinNoise(lc.x * 0.09f + seed * 0.37f, lc.y * 0.09f + 11.3f);
-                        float pTall = Mathf.Lerp(0.05f, 0.3f, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.25f, 0.75f, cl)));   // 12-11 修：Mathf.SmoothStep 是插值不是阈值，原来只在 11%～24% 间起伏
+                        float pTall = Mathf.Lerp(prof.tall0, prof.tall1, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.25f, 0.75f, cl)));   // 12-11 修：Mathf.SmoothStep 是插值不是阈值，原来只在 11%～24% 间起伏
                         double roll = rnd.NextDouble();
-                        bool landmark = rr > 6 && roll < 0.03;
+                        bool landmark = rr > 6 && roll < prof.land;
                         if (landmark) h = Rf(1.6f, 1.9f);
-                        else if (roll < 0.03 + pTall) h = Rf(0.9f, 1.6f);
-                        else if (roll < 0.33 + pTall) h = Rf(0.5f, 0.85f);
+                        else if (roll < prof.land + pTall) h = Rf(0.9f, 1.6f);
+                        else if (roll < prof.land + pTall + prof.midP) h = Rf(0.5f, 0.85f);
                         else h = Rf(0.2f, 0.5f);
+                        h *= prof.hk;
                         var list = h < 0.45f ? Low : h < 0.85f ? Mid : Tall;
                         if (!byName.TryGetValue(list[rnd.Next(list.Length)], out var so)) continue;
                         // 正面朝玩家（四个正交方向里最朝向广场中心的那个）

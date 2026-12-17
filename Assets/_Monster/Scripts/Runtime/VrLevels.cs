@@ -55,6 +55,10 @@ namespace Monster
             public int mechStars, mechs;     // 机甲：通缉几星空降、一共几台（0 = 用借来那关的）
             public bool chain;               // 4-1 电网：塔按顺序连成一串，前一座没倒，后一座的护盾打不掉
             public bool finale;              // 5-2：最后一关，打赢接结局
+            // 12-17 用户：不同区域楼形要不同（画法固定）。楼形档案：城里每个街区盖什么楼型、远景天际线的楼型和高矮分布都跟着它变（CityLayout.PlanBlock / VrBackdrop）
+            //   downtown 市中心（混合天际线）/ oldtown 老街（矮而密的砖楼、底商）/ harbor 滨海（细高的公寓塔 + 酒店）/ hub 枢纽（宽胖的写字楼、停车楼，中等高）
+            //   uptown 山脚住宅（中低层公寓、砖楼）/ industrial 老厂区（砖楼、仓库、矮厂房）/ corporate 公司城（玻璃摩天楼、尖塔最多最高）
+            public string skyline = "downtown";
             public Def Copy() => (Def)MemberwiseClone();
         }
 
@@ -83,7 +87,7 @@ namespace Monster
             // 1-3 霓虹夜市：入夜、维修车会来修电站；电站加厚（拳头拆得慢），楼上的招牌 / 灯箱能拔下来当弹药砸
             new Def
             {
-                id = "1-3", name = "南门夜市",
+                id = "1-3", name = "南门夜市", skyline = "oldtown",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(2, 6), new Vector2Int(6, 6), new Vector2Int(6, 2) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
@@ -94,7 +98,7 @@ namespace Monster
             //   四座塔：左前（码头那排）、右前、正右、右后（要转身）；电站各挨着自己的塔，在近圈
             new Def
             {
-                id = "2-1", name = "七号码头",
+                id = "2-1", name = "七号码头", skyline = "harbor",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(5, 2) },
                 stations = new[] { new Vector2Int(3, 5), new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3) },
@@ -107,7 +111,7 @@ namespace Monster
             //   四座塔：左前第二圈（挨着桥头）、右前、正右、正后第二圈；电站各挨着自己的塔在近圈。规则借 MR「入夜大桥」（夜里、维修车）
             new Def
             {
-                id = "2-2", name = "新港大桥",
+                id = "2-2", name = "新港大桥", skyline = "harbor",
                 holes = new[] { new Vector2Int(4, 4) },
                 bridge = new[] { new Vector2Int(3, 5) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6), new Vector2Int(6, 4), new Vector2Int(4, 2) },
@@ -120,7 +124,7 @@ namespace Monster
             //   右前那块街区空出来放一条弯匝道把两层接起来；两条路都一直伸到地平线的雾里，车流不断。每一跨高架都能打断（3 下），整跨砸到下面马路上当路障
             new Def
             {
-                id = "3-1", name = "五岔路口",
+                id = "3-1", name = "五岔路口", skyline = "hub",
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6) },   // 12-17 匝道改成直线缓坡爬升：多空两块绿地
                 towers = new[] { new Vector2Int(3, 7), new Vector2Int(7, 4), new Vector2Int(2, 3), new Vector2Int(4, 2) },   // 不挨着高架线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(3, 4), new Vector2Int(4, 3) },
@@ -129,7 +133,7 @@ namespace Monster
             },
             new Def
             {
-                id = "3-2", name = "北山路",
+                id = "3-2", name = "北山路", skyline = "uptown",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(6, 6), new Vector2Int(6, 3), new Vector2Int(5, 1) },   // 不挨着轻轨线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(5, 4), new Vector2Int(3, 3), new Vector2Int(5, 2), new Vector2Int(4, 6) },
@@ -138,7 +142,7 @@ namespace Monster
             },
             new Def
             {
-                id = "3-3", name = "火车东站",
+                id = "3-3", name = "火车东站", skyline = "hub",
                 holes = new[] { new Vector2Int(4, 4) },
                 clear = new[] { new Vector2Int(3, 6), new Vector2Int(4, 6), new Vector2Int(5, 6), new Vector2Int(3, 7), new Vector2Int(4, 7), new Vector2Int(5, 7), new Vector2Int(6, 5), new Vector2Int(6, 6), new Vector2Int(6, 7) },
                 towers = new[] { new Vector2Int(1, 4), new Vector2Int(2, 1), new Vector2Int(6, 2), new Vector2Int(7, 4) },
@@ -148,7 +152,7 @@ namespace Monster
             },
             new Def
             {
-                id = "4-1", name = "红砖厂",
+                id = "4-1", name = "红砖厂", skyline = "industrial",
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 // 链的顺序：左 → 左后 → 右后 → 右（沿外圈绕到身后再回来，链子都离玩家 1.5m 以上，不从头顶掠过）；电站 k 归塔 k，在它外侧隔壁。
                 //   前排留空给状态立牌（总部正前方不能挡）
@@ -159,7 +163,7 @@ namespace Monster
             },
             new Def
             {
-                id = "4-2", name = "华辰广场",
+                id = "4-2", name = "华辰广场", skyline = "corporate",
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(6, 1), new Vector2Int(2, 1) },
                 stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(5, 2), new Vector2Int(3, 2) },
@@ -169,7 +173,7 @@ namespace Monster
             // ── 场景五 霓虹天穹 ──
             new Def
             {
-                id = "5-1", name = "西门老街",
+                id = "5-1", name = "西门老街", skyline = "oldtown",
                 // 穹顶按方位分四片（正前 / 右 / 后 / 左各 90°），四座塔各在一片的正中，拆一座灭一片
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(4, 7), new Vector2Int(7, 4), new Vector2Int(4, 1), new Vector2Int(1, 4) },
@@ -179,7 +183,7 @@ namespace Monster
             },
             new Def
             {
-                id = "5-2", name = "霓湾中心",
+                id = "5-2", name = "霓湾中心", skyline = "corporate",
                 // 总部楼顶的能量核心：四座塔的光束都汇过去。塔都在两侧偏前，光束不从玩家头顶掠过
                 holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(7, 3), new Vector2Int(1, 3) },
