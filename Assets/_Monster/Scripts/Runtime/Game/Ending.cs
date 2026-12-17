@@ -55,7 +55,7 @@ namespace Monster.Game
             if (wsh)
                 foreach (var z in game.city.zones)
                 {
-                    if (z.harbor) continue;
+                    if (z.harbor || VrLevels.On) continue;   // VR 另铺一整张（见下）
                     const float M = 0.025f;
                     var m = new Mesh { name = "flood" };
                     var vs = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>(); const int Seg = 12;
@@ -77,6 +77,31 @@ namespace Monster.Game
                     go.SetActive(false);
                     floods.Add((go.transform, mat, z.origin.y));
                 }
+            // 12-17 用户：涨水不能只在攻击范围里，要涨满肉眼看得见的范围。VR：城外一圈圈远景楼一直排到地平线 →
+            //   不再按城区一块块铺，改成以玩家为中心、边长 120 米的一整张水面（和城区地面同高），远处用和远景楼同一套地平线雾融进去，看不到边
+            if (wsh && VrLevels.On && game.city.zones.Count > 0)
+            {
+                var z = game.city.zones[0]; var c0 = z.Center; var R = VrLevels.Right; var F = VrLevels.Front; const float Half = 60f; const int Seg = 24;
+                var m = new Mesh { name = "flood_vr", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                var vs = new List<Vector3>(); var uvs = new List<Vector2>(); var tris = new List<int>();
+                for (int j = 0; j <= Seg; j++) for (int i = 0; i <= Seg; i++)
+                {
+                    float fx = (float)i / Seg, fy = (float)j / Seg;
+                    vs.Add(R * Mathf.Lerp(-Half, Half, fx) + F * Mathf.Lerp(-Half, Half, fy)); uvs.Add(new Vector2(fx, fy));
+                    if (i < Seg && j < Seg) { int k = j * (Seg + 1) + i; tris.AddRange(new[] { k, k + Seg + 1, k + 1, k + 1, k + Seg + 1, k + Seg + 2 }); }
+                }
+                m.SetVertices(vs); m.SetUVs(0, uvs); m.SetTriangles(tris, 0); m.RecalculateNormals();
+                if (Vector3.Dot(m.normals[0], Vector3.up) < 0) { for (int i = 0; i < tris.Count; i += 3) (tris[i + 1], tris[i + 2]) = (tris[i + 2], tris[i + 1]); m.SetTriangles(tris, 0); m.RecalculateNormals(); }
+                m.RecalculateBounds();
+                var mat = new Material(wsh) { name = "flood_vr" };
+                mat.SetFloat("_Len", Half * 2); mat.SetFloat("_Wid", Half * 2); mat.SetFloat("_Flood", 1); mat.SetFloat("_Stripes", 0); mat.SetFloat("_Night", 1); mat.SetFloat("_Opacity", 0);
+                mat.SetColor("_Fog", VrBackdrop.FogColor); mat.SetFloat("_FogNear", 3); mat.SetFloat("_FogFar", 42);
+                var go = new GameObject("Flood_VR"); go.transform.SetParent(view.builder.root, false); go.transform.position = new Vector3(c0.x, z.origin.y, c0.z);
+                go.AddComponent<MeshFilter>().sharedMesh = m;
+                var rr = go.AddComponent<MeshRenderer>(); rr.sharedMaterial = mat; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                go.SetActive(false);
+                floods.Add((go.transform, mat, z.origin.y));
+            }
             // 旁白卡：主城区远边的上空，正对玩家
             {
                 var z = game.city.zones[0]; var head = cam.transform.position;

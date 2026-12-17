@@ -130,6 +130,11 @@ namespace Monster
                 (new Vector3(0, -T, D / 2 + fr / 2), new Vector3(W + fr * 2, T + 0.0015f, fr)), (new Vector3(0, -T, -D / 2 - fr / 2), new Vector3(W + fr * 2, T + 0.0015f, fr)),
                 (new Vector3(W / 2 + fr / 2, -T, 0), new Vector3(fr, T + 0.0015f, D)), (new Vector3(-W / 2 - fr / 2, -T, 0), new Vector3(fr, T + 0.0015f, D)) })
                 Part(root, CityMeshes.Box(), rim, pos, size, "MatRim");
+            // 12-17 用户：走到边界能看穿 —— VR 里城区外圈露出这块地垫的草地（一圈绿边，城区成了孤零零的一块）。
+            //   VR 城外是接着城区街区网格铺到地平线的街道（VrBackdrop 的 Streets，低 3mm），地垫在 VR 里只留碰撞、不画：城里城外同一张路网
+            if (Monster.VrLevels.On)
+                foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))
+                    if (r.name is "MatStrata" or "MatTerrain" or "MatRim") r.enabled = false;
         }
 
         void BuildFurniture(Zone z)

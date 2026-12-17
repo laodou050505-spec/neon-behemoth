@@ -18,6 +18,7 @@ namespace Monster.Game
         public Material mat, cutMat, streetMat;
         /// <summary>12-12 地平线雾色（港湾的海面也融进同一种雾）</summary>
         public static Color FogColor = new(0.16f, 0.08f, 0.2f);
+        const float WalkR = 3.35f;   // 玩家最远能走到离出生点多远（VR 屏障最大半径 3.23 + 头探出去一点）
         VrTraffic traffic;
         Transform root;
         Texture2D ids;
@@ -218,7 +219,9 @@ namespace Monster.Game
                 if (kind < 2)
                 {
                     var mid = (a + b + cc + d) * 0.25f; var to = center - mid; to.y = 0;
-                    if (Vector3.Dot(n, to.normalized) < -0.2f) return;   // 背对玩家
+                    // 12-17 用户：走到边界旁边，边界外的楼也要完整，不能露出一块（原来按出生点剔背面墙，走到边上侧着看就看穿成空壳）。
+                    //   现在按“屏障里任何一个能站的位置看得到就留”：墙面所在平面离出生点（朝外为负）不到 WalkR 的都留
+                    var nf = n; nf.y = 0; if (Vector3.Dot(nf, to) < -WalkR * nf.magnitude - 0.05f) return;   // 整个可走范围都在墙背后
                 }
                 else if (a.y > eyeTop) return;   // 高过眼睛的顶面看不见
                 float U(Vector3 p) => kind == 0 ? (p.x + 16) / 32 * 0.5f : kind == 1 ? 0.5f + (-p.z + 16) / 32 * 0.5f : (p.x + 16) / 32 * 0.25f;
