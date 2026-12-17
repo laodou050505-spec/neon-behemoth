@@ -1,10 +1,10 @@
 // 12-16 用户看完场景三～五概念图：每个场景要看得出不同，别都像同一个东西 —— 但画风必须统一。
 //   画风不动（三渲二描边、模块楼同一张图集、楼身暗 + 窗灯稀疏）；变的是“氛围”：
 //   天幕（天顶 / 地平线 / 脚下 / 月亮 / 云的颜色和云量 / 星星）、地平线雾色（远景楼和海面都融进这个雾）、环境光偏色，外加每个场景一样招牌氛围件（VrAtmos）。
-//   场景一 霓虹街区：1-1 / 1-2 黄昏余晖，1-3 夜市暖夜
+//   场景一 霓虹街区：1-1 / 1-2 黄昏余晖，1-3 夜市暖夜（小雨）
 //   场景二 霓虹港湾：海雾 —— 青绿的地平线、冷月亮亮、云少星多
 //   场景三 霓虹枢纽：低云压城 —— 云底被城里的钠灯照成琥珀色，没有月亮、星星很少
-//   场景四 霓虹总部：干净冷峻 —— 钢蓝黑的天、几乎无云，远处几道探照灯光柱慢慢扫天
+//   场景四 霓虹总部：干净冷峻 —— 钢蓝黑的天、深夜大雨（12-17），远处几道探照灯光柱慢慢扫天
 //   场景五 霓虹天穹：紫夜 —— 紫色的天和地平线（穹顶的青色细线从这片紫里透出来），星星最满
 using System.Collections.Generic;
 using UnityEngine;
@@ -16,6 +16,8 @@ namespace Monster.Game
         public Color zenith, horizon, ground, glow, moon, cloudLit, cloudDark, ambient = Color.white;
         public float band = 0.5f, haze = 1, stars = 1, clouds = 0.5f, cloudScale = 0.45f, stretch = 1, moonSize = 0.032f, moonElev = 25;   // clouds：云的噪声阈值（越小云越多）；moonElev：月亮仰角（度，负 = 太阳在地平线下的黄昏）
         /// <summary>地平线雾色（远景楼群、海面都融进它）= 天空在地平线上的颜色</summary>
+        /// <summary>12-17 天气（VrWeather）：rain 雨量 0～1、wet 路面湿度 0～1、seaFog 海雾浓度、storm 有闪电雷声</summary>
+        public float rain, wet, seaFog; public bool storm;
         public Color Fog => new(horizon.r + glow.r, horizon.g + glow.g, horizon.b + glow.b);
 
         /// <summary>当前 VR 关属于第几个场景（关卡号 "3-2" 的第一位）；不在 VR = 0</summary>
@@ -33,33 +35,33 @@ namespace Monster.Game
             moon = new(1f, 0.52f, 0.36f, 0.75f), moonElev = -2, cloudLit = new(0.55f, 0.2f, 0.28f), cloudDark = new(0.05f, 0.035f, 0.1f),
             stars = 0.55f, band = 0.15f, clouds = 0.49f, cloudScale = 0.4f,
         };
-        // 1-3 夜市：入夜的暖夜 —— 夜市的暖光把低空染成琥珀粉，月亮偏暖
+        // 1-3 夜市：入夜的暖夜 —— 夜市的暖光把低空染成琥珀粉；12-17 起下小雨，月亮藏进云里
         static readonly VrMood Market = new()
         {
             zenith = new(0.008f, 0.008f, 0.03f), horizon = new(0.08f, 0.04f, 0.09f), ground = new(0.01f, 0.008f, 0.02f), glow = new(0.17f, 0.08f, 0.06f),
-            moon = new(1f, 0.9f, 0.75f, 0.45f), moonElev = 24, moonSize = 0.032f, cloudLit = new(0.24f, 0.13f, 0.13f), cloudDark = new(0.02f, 0.015f, 0.035f),
-            ambient = new(1.05f, 0.97f, 0.92f), stars = 0.8f, band = 0.3f, clouds = 0.52f,
+            moon = new(1f, 0.9f, 0.75f, 0f), moonElev = 24, moonSize = 0.032f, cloudLit = new(0.24f, 0.13f, 0.13f), cloudDark = new(0.02f, 0.015f, 0.035f),
+            ambient = new(1.05f, 0.97f, 0.92f), stars = 0.25f, band = 0.1f, clouds = 0.47f, rain = 0.3f, wet = 0.6f,   // 12-17 夜市小雨（月亮藏进云里、星星少）
         };
         // 场景二 霓虹港湾：海雾 —— 青绿的地平线、又大又亮的冷月亮（海面上一道月光）、云少星多
         static readonly VrMood Harbor = new()
         {
-            zenith = new(0.004f, 0.012f, 0.03f), horizon = new(0.025f, 0.07f, 0.09f), ground = new(0.004f, 0.012f, 0.018f), glow = new(0.025f, 0.08f, 0.09f),
+            zenith = new(0.004f, 0.012f, 0.03f), horizon = new(0.04f, 0.095f, 0.115f), ground = new(0.004f, 0.012f, 0.018f), glow = new(0.025f, 0.08f, 0.09f),
             moon = new(0.78f, 0.92f, 1f, 0.8f), moonElev = 22, moonSize = 0.04f, cloudLit = new(0.12f, 0.22f, 0.26f), cloudDark = new(0.008f, 0.02f, 0.03f),
-            ambient = new(0.85f, 1f, 1.05f), stars = 1f, band = 0.8f, clouds = 0.54f, cloudScale = 0.55f, stretch = 2.2f,
+            ambient = new(0.85f, 1f, 1.05f), stars = 1f, band = 0.8f, clouds = 0.54f, cloudScale = 0.55f, stretch = 2.2f, seaFog = 1, wet = 0.25f,   // 12-17 海雾
         };
         // 场景三 霓虹枢纽：低云压城 —— 厚厚的低云被城里的钠灯照成琥珀色，没有月亮、星星几乎看不见
         static readonly VrMood Hub = new()
         {
             zenith = new(0.014f, 0.01f, 0.014f), horizon = new(0.09f, 0.045f, 0.022f), ground = new(0.016f, 0.01f, 0.008f), glow = new(0.19f, 0.085f, 0.032f),
             moon = new(1f, 0.75f, 0.5f, 0f), cloudLit = new(0.34f, 0.17f, 0.075f), cloudDark = new(0.035f, 0.022f, 0.02f),
-            ambient = new(1.08f, 0.96f, 0.82f), stars = 0.2f, band = 0, clouds = 0.37f, cloudScale = 0.5f, haze = 1.3f,
+            ambient = new(1.08f, 0.96f, 0.82f), stars = 0.2f, band = 0, clouds = 0.37f, cloudScale = 0.5f, haze = 1.3f, rain = 0.6f, wet = 0.85f, storm = true,   // 12-17 雷暴
         };
         // 场景四 霓虹总部：干净冷峻 —— 钢蓝黑的天、高空几缕拉长的卷云，月亮小而冷；远处探照灯光柱扫天（VrAtmos）
         static readonly VrMood Hq = new()
         {
             zenith = new(0.002f, 0.005f, 0.016f), horizon = new(0.018f, 0.032f, 0.07f), ground = new(0.003f, 0.005f, 0.014f), glow = new(0.028f, 0.045f, 0.095f),
-            moon = new(0.62f, 0.72f, 1f, 0.4f), moonElev = 32, moonSize = 0.026f, cloudLit = new(0.08f, 0.11f, 0.2f), cloudDark = new(0.005f, 0.008f, 0.02f),
-            ambient = new(0.85f, 0.92f, 1.12f), stars = 0.75f, band = 0.35f, clouds = 0.46f, stretch = 4, cloudScale = 0.5f, haze = 0.8f,
+            moon = new(0.62f, 0.72f, 1f, 0f), moonElev = 32, moonSize = 0.026f, cloudLit = new(0.08f, 0.11f, 0.2f), cloudDark = new(0.005f, 0.008f, 0.02f),
+            ambient = new(0.85f, 0.92f, 1.12f), stars = 0.3f, band = 0.15f, clouds = 0.43f, stretch = 4, cloudScale = 0.5f, haze = 0.8f, rain = 1, wet = 1,   // 12-17 深夜大雨（月亮藏在云后，探照灯光柱在雨里更显眼）
         };
         // 场景五 霓虹天穹：紫夜 —— 紫色的天和地平线（穹顶的青色细线从这片紫里透出来），星星最满
         static readonly VrMood Dome = new()
@@ -90,6 +92,7 @@ namespace Monster.Game
         public void Init(Zone zone, Vector3 center)
         {
             if (VrMood.Scene == 4) BuildSearchlights(zone, center);
+            gameObject.AddComponent<VrWeather>().Init(zone, center);   // 12-17 天气
         }
 
         // 场景四：城外远处（6～9m，雾里）几座楼顶的探照灯，冷白光柱慢慢来回扫天 —— 公司城的戒备感；淡、慢，不抢城里的灯

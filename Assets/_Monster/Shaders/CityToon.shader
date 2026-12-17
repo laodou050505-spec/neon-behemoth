@@ -78,6 +78,7 @@ Shader "Monster/CityToon"
                 return o;
             }
 
+            float _Flash; float4 _FlashL;   // 12-17 闪电（全局量）：亮度 0～1；xyz = 指向闪电的方向
             float4 _Blackout;   // 结局“熄灯”：全局量，xyz = 圆心（世界坐标），w = 半径；离圆心比半径近的灯灭掉（w = 0 时全亮）
             half BlackoutK(float3 p) { return smoothstep(_Blackout.w - 0.06, _Blackout.w, distance(p, _Blackout.xyz)); }
             float _Relight;     // 结局“城市自己亮灯”：0 → 1。把空间切成小格（约 3×2×3cm），每格一个随机数：四成半的格子会亮，各自在不同的时刻亮起来
@@ -105,6 +106,7 @@ Shader "Monster/CityToon"
                 float3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
                 float rim = pow(1 - saturate(dot(n, viewDir)), 4) * hi;
                 col += _RimColor.rgb * rim * _RimStrength;
+                col += tex.rgb * half3(0.7, 0.76, 1.0) * _Flash * (0.2 + 0.8 * saturate(dot(n, _FlashL.xyz) * 0.6 + 0.4));   // 12-17 闪电
                 // 烧焦：压暗偏褐黑
                 col = lerp(col, col * half3(0.18, 0.14, 0.13), _Burn * 0.85);
                 // 窗灯 / 霓虹

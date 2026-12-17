@@ -43,6 +43,16 @@ Shader "Monster/VrStreet"
                 V o; UNITY_SETUP_INSTANCE_ID(i); UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 o.wp = TransformObjectToWorld(i.pos.xyz); o.pos = TransformWorldToHClip(o.wp); return o;
             }
+            float _Wet, _RainAmt; half4 _WetSky;   // 12-17 天气（全局量，VrWeather 设）：路面湿度 0～1、雨量 0～1、湿路面反射的天色
+            // 12-17 雨点打在湿路面上的小涟漪：每 4.5cm 一格，七成的格子里有一圈不断扩散、变淡的细环（像素太大时淡出，远处不闪）
+            float RippleK(float2 p, float fwp)
+            {
+                float2 c = floor(p / 0.045), f = p - (c + 0.5) * 0.045;
+                float h = frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
+                float2 o = (float2(frac(h * 7.13), frac(h * 3.71)) - 0.5) * 0.025;
+                float ph = frac(_Time.y * 1.3 + h), r = ph * 0.014, dd = length(f - o), w = max(0.0012, fwp);
+                return exp(-(dd - r) * (dd - r) / (w * w)) * (1 - ph) * step(h, 0.45) * saturate(1 - fwp / 0.004);
+            }
             float H1(float x) { return frac(sin(x) * 43758.5453); }
             float4 Cell(float2 c)
             {
@@ -62,6 +72,7 @@ Shader "Monster/VrStreet"
                 float3 rel = i.wp - _Org.xyz;
                 float2 l = float2(dot(rel, _AxR.xyz), dot(rel, _AxF.xyz));
                 float2 fw = fwidth(l);
+                float3 crel = _WorldSpaceCameraPos - _Org.xyz; float2 camL = float2(dot(crel, _AxR.xyz), dot(crel, _AxF.xyz));
                 float2 c = floor(l / _P + 0.5);
                 float2 f = l - c * _P;               // 小街区内的位置（-P/2 ~ P/2）
                 float hb = (_P - _Road) * 0.5;       // 街区半宽
@@ -114,8 +125,19 @@ Shader "Monster/VrStreet"
                         float la = frac(along / 0.3 + 0.5) - 0.5;
                         float r2 = (la * 0.3) * (la * 0.3) + pow(abs(across) - 0.085, 2);
                         float pool = exp(-r2 / 0.0009);
-                        em += half3(1.0, 0.6, 0.28) * 0.3 * lerp(pool, 0.3, smoothstep(0.01, 0.04, fl));
+                        // 12-17 路湿：灯在湿路面上的倒影 —— 从光斑朝玩家拉成一道长条（dv = 这一点相对路灯，按 沿路 / 离路边 分解；vd = 朝玩家的方向）
+                        float sgA = across >= 0 ? 1 : -1; float2 vc = camL - l;
+                        float2 dv = float2(la * 0.3, abs(across) - 0.085);
+                        float2 vd = normalize(float2(k == 0 ? vc.y : vc.x, (k == 0 ? vc.x : vc.y) * sgA) + 1e-5);
+                        float par = dot(dv, vd), perp = dv.x * vd.y - dv.y * vd.x, sl = par > 0 ? 1 + 4 * _Wet : 1;
+                        float streak = exp(-(perp * perp * 3 + par * par / (sl * sl)) / 0.0009) * _Wet;
+                        em += half3(1.0, 0.6, 0.28) * lerp(0.3 * pool + 0.35 * streak, 0.3 + 0.08 * _Wet, smoothstep(0.01, 0.04, fl));
                     }
+                }
+                if (_Wet > 0)
+                {
+                    float3 vdir = normalize(_WorldSpaceCameraPos - i.wp); half fres = 0.025 + 0.5 * pow(1 - saturate(vdir.y), 4);
+                    col = col * (1 - 0.35 * _Wet) + _WetSky.rgb * (fres * 0.8 * _Wet + RippleK(l, max(fw.x, fw.y)) * _RainAmt * 0.9 * (1 - smoothstep(1.2, 2.2, d)));
                 }
                 col += em * glowK;
                 float fg = saturate((d - _FogNear) / (_FogFar - _FogNear)); fg = fg * fg * (3 - 2 * fg);

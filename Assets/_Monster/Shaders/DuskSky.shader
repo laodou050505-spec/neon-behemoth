@@ -36,6 +36,7 @@ Shader "Monster/DuskSky"
                 o.dir = wp.xyz / wp.w - GetCameraPositionWS();
                 return o;
             }
+            float _Flash; float4 _FlashL;   // 12-17 闪电（全局量，VrWeather 设）
             half4 frag(V i) : SV_Target
             {
                 float3 d = normalize(i.dir); float h = d.y;
@@ -58,6 +59,9 @@ Shader "Monster/DuskSky"
                 float under = smoothstep(_CloudAmt + 0.06, _CloudAmt, n + h * 0.25) ;                       // 云的下缘
                 half3 ccol = lerp(_CloudDark.rgb, _CloudLit.rgb, saturate(under * 0.9 + pow(sd, 3.0) * 0.6) * step(_CloudAmt, n));
                 rgb = lerp(rgb, ccol, cl * 0.85); a = lerp(a, max(a, _CloudDark.a), cl);
+                // 12-17 MR 雨夜的闪电：云按原来的明暗成比例提亮（闪电那一侧亮得多），地平线也白一下
+                float dirF = pow(saturate(dot(normalize(d.xz + 1e-5), normalize(_FlashL.xz + 1e-5)) * 0.5 + 0.5), 3.0);
+                rgb += (rgb * half3(2.2, 2.4, 3.2) + half3(0.04, 0.045, 0.08)) * _Flash * (cl + 0.3 * exp(-abs(h) * 5.0)) * (0.25 + 0.75 * dirF);
                 a *= _Fade;
                 // 星星（11-16：天压黑以后要让人看得出“这是夜空”，不是一片黑）：把方向切成小格，每格按随机数决定有没有一颗、多大多亮；不闪烁；
                 // 只在地平线以上、没有云的地方；越靠近地平线越淡（被城市的光晕盖住）

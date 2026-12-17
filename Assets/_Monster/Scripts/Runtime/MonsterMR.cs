@@ -369,7 +369,8 @@ namespace Monster
                 // 黄昏天幕：落日在主城区的远侧（玩家面朝的方向）偏左、仰角约 7°
                 var mz = city.zones[0]; var away = VrLevels.On ? mz.v : -mz.v; var sky = gameObject.AddComponent<Monster.Game.DuskSky>();
                 sky.cam = cam; sky.time = lv.time; sky.sunDir = (away * 1f - mz.u * 0.35f + Vector3.up * (lv.time == "dusk" ? -0.02f : 0.13f)).normalized;
-                if (VrLevels.On) { var pc = cam ? cam.transform.position : mz.origin; pc.y = mz.origin.y; new GameObject("VrAtmos").AddComponent<Monster.Game.VrAtmos>().Init(mz, pc); }   // 12-16 场景招牌氛围件（单独一个根物体：不挂在会跟着回中移动的相机装置下面）
+                if (VrLevels.On) { var pc = cam ? cam.transform.position : mz.origin; pc.y = mz.origin.y; new GameObject("VrAtmos").AddComponent<Monster.Game.VrAtmos>().Init(mz, pc); }
+                else if (lv.time == "rain") new GameObject("MrWeather").AddComponent<Monster.Game.VrWeather>().InitMr(mz);   // 12-17 MR 雨夜：闪电 + 雷声 + 淡淡的低雾   // 12-16 场景招牌氛围件（单独一个根物体：不挂在会跟着回中移动的相机装置下面）
             }
             gameObject.AddComponent<Monster.Game.CityHud>().Init(game, view, cam);
             {

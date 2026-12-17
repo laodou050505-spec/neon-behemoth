@@ -95,6 +95,8 @@ Shader "Monster/VrSky"
                 float sh = Cel(0.22 + 0.55 * below + 0.4 * rim * (0.35 + 0.65 * moonSide) - 0.15 * b.y);
                 return lerp(_CloudDark.rgb, _CloudLit.rgb, 0.3 + 0.7 * sh) * (1.0 - 0.3 * b.z) + _Glow.rgb * below * 0.18 * _Haze;
             }
+            float _Flash; float4 _FlashL;   // 12-17 闪电（全局量）：亮度 0～1；xyz = 闪电方向，w = 这一道的随机种子
+            float Tri(float x) { return abs(frac(x) - 0.5) * 2.0 - 0.5; }
             half4 frag(V i) : SV_Target
             {
                 float3 d = normalize(i.dir); float h = d.y, hp = max(h, 0.0);
@@ -174,6 +176,9 @@ Shader "Monster/VrSky"
                 // 云堆的颜色
                 half3 bnCol = BankCol(bn, h, moonSide);
                 half3 bfCol = lerp(BankCol(bf, h, moonSide), _Horizon.rgb + _Glow.rgb * 0.6 * _Haze, 0.45);
+                // 12-17 贴着地平线的云底融进地平线的霾（空气透视）：云堆底边不再是一道压在地平线上的深色硬线（海雾关尤其明显）
+                half3 hzCol = _Horizon.rgb + _Glow.rgb * 0.8 * _Haze; float hzK = exp(-hp / 0.035);
+                bnCol = lerp(bnCol, hzCol, hzK * 0.75); bfCol = lerp(bfCol, hzCol, hzK * 0.85);
                 float dens = max(max(bn.x, bf.x), ov);
 
                 // 合成：星星、星带、月亮都在云后面
@@ -184,6 +189,25 @@ Shader "Monster/VrSky"
                 col = lerp(col, bfCol, bf.x * 0.93);
                 col = lerp(col, ovCol, ov * 0.94);
                 col = lerp(col, bnCol, bn.x * 0.97);
+                // ⑥ 闪电（12-17 场景三雷暴）：云从里面亮起来 —— 按云本来的明暗成比例提亮（三阶色带还在，不是一片平涂），闪电那一侧亮得多；天也整体发白一下
+                float2 flatF = normalize(_FlashL.xz + 1e-5);
+                float faz = atan2(flatF.x, flatF.y), sdF = _FlashL.w;
+                float dirF = pow(saturate(dot(flatD, flatF) * 0.5 + 0.5), 3.0);
+                col += (col * half3(2.0, 2.2, 3.0) + half3(0.02, 0.025, 0.05)) * _Flash * dens * (0.2 + 0.8 * dirF);
+                col += half3(0.12, 0.13, 0.22) * _Flash * exp(-hp * 3.0) * (0.2 + dirF);
+                // 电光：闪电方位一道折线，从云里劈到地平线，中途分一个叉（画在所有云前面；更低的部分被远景楼挡住）
+                if (_Flash > 0.4)
+                {
+                    float top = 0.24 + 0.1 * frac(sdF * 3.7), bk = smoothstep(0.4, 0.75, _Flash) * step(0.0, h);
+                    float off = 0.022 * Tri(h * 9.0 + sdF) + 0.01 * Tri(h * 27.0 + sdF * 2.3) + 0.004 * Tri(h * 71.0 + sdF * 5.1);
+                    float da = az - faz - off; da -= 6.2831853 * round(da / 6.2831853);
+                    float hb = top * 0.55, side = frac(sdF * 7.9) > 0.5 ? 1.0 : -1.0;
+                    float db = da - side * (hb - h) * 0.35 - 0.006 * Tri(h * 43.0 + sdF * 3.3);
+                    float main = (1.0 - smoothstep(top * 0.8, top, h));
+                    float br = step(h, hb) * smoothstep(hb * 0.25, hb * 0.6, h) * 0.6;
+                    col += (half3(1.0, 1.0, 1.25) * (exp(-pow(da / 0.0035, 2.0)) * main + exp(-pow(db / 0.0026, 2.0)) * br) * 2.4
+                          + half3(0.45, 0.5, 1.0) * (exp(-abs(da) / 0.02) * main + exp(-abs(db) / 0.015) * br) * 0.4) * bk;
+                }
                 // 地平线以下：融进雾里的地面
                 col = h >= 0 ? col : lerp(_Horizon.rgb + _Glow.rgb * 1.1 * _Haze, _Ground.rgb, smoothstep(0.0, -0.12, h));
                 return half4(col * _Fade, _Fade);

@@ -84,6 +84,7 @@ namespace Monster
             poolMat = new Material(Shader.Find("Monster/CityGlowAdd")) { name = "lamp_pool" };
             poolMat.SetTexture("_BaseMap", tex);
             poolMat.SetColor("_Color", new Color(1f, 0.72f, 0.38f) * 0.55f);
+            poolMat.SetFloat("_WetK", 1);   // 12-17 VR 下雨路湿：光斑朝玩家拉成倒影（MR 里 _Wet = 0，不变）
             return poolMat;
         }
 

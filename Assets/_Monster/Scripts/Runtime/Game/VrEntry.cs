@@ -187,15 +187,15 @@ namespace Monster.Game
         }
 
         // ───────── 低雾：6 层贴地薄片（地面以上 1.5～29cm，各层共用一份噪声、越高门槛越高 → 立体的雾堆），44m 见方；噪声贴图运行时生成一张 128² 可平铺的 ─────────
-        (GameObject go, Material m) BuildMist(Vector3 c)
+        public static (GameObject go, Material m) BuildMist(Vector3 c, float S = 22, float hk = 1)   // 12-17 场景二的海雾也用它（VrWeather）
         {
             var sh = Shader.Find("Monster/VrMist"); if (!sh) return (null, null);
             var m = new Material(sh) { name = "vr_mist" }; m.SetTexture("_Noise", NoiseTex()); m.SetVector("_Center", c);
             float[] hy = { 0.015f, 0.06f, 0.11f, 0.165f, 0.225f, 0.29f }, w = { 0.5f, 0.45f, 0.4f, 0.36f, 0.32f, 0.28f };
-            var V = new List<Vector3>(); var UV = new List<Vector2>(); var T = new List<int>(); const float S = 22;
+            var V = new List<Vector3>(); var UV = new List<Vector2>(); var T = new List<int>();
             for (int i = 0; i < hy.Length; i++)
             {
-                int b = V.Count; float y = c.y + hy[i];
+                int b = V.Count; float y = c.y + hy[i] * hk;
                 V.Add(new Vector3(c.x - S, y, c.z - S)); V.Add(new Vector3(c.x + S, y, c.z - S)); V.Add(new Vector3(c.x + S, y, c.z + S)); V.Add(new Vector3(c.x - S, y, c.z + S));
                 for (int j = 0; j < 4; j++) UV.Add(new Vector2(w[i], i / (float)(hy.Length - 1)));
                 T.AddRange(new[] { b, b + 2, b + 1, b, b + 3, b + 2 });

@@ -196,3 +196,26 @@ def neon_on():        # 霓虹灯管通电：变压器“咔哒” + 120Hz 嗡�
     crackle = hpf(noise(n), 3000) * (rng.random(n) > 0.997) * 2.5 * np.clip(1 - t / 0.8, 0, 1)
     return click + hum + crackle
 save('sfx_land', land(), gain=0.8); save('sfx_neon', neon_on(), gain=0.55)
+
+# ───── 天气（12-17 加）─────
+def rain_loop():      # 雨声循环（10 秒）：粉红噪声的“沙沙”底 + 随机雨滴点 + 远处屋檐滴水
+    d = 10.0; n = int(SR * d); t = t_(d)
+    X = np.fft.rfft(noise(n)); f = np.fft.rfftfreq(n, 1 / SR); X /= np.sqrt(np.maximum(f, 20)); pink = np.fft.irfft(X, n)
+    bed = hpf(lpf(pink, 6000), 250) * (0.85 + 0.15 * np.sin(2 * np.pi * t / 5)); bed /= np.max(np.abs(bed))
+    drops = np.zeros(n)
+    for k in range(900):   # 近处雨滴：很短的高频“嗒”
+        i = rng.integers(0, n - 800); m = int(rng.uniform(150, 700)); fr = rng.uniform(1800, 5200)
+        drops[i:i + m] += np.sin(2 * np.pi * fr * np.arange(m) / SR) * env(m, 0.0003, m / SR / 4) * rng.uniform(0.05, 0.25)
+    plink = np.zeros(n)
+    for k in range(14):    # 屋檐滴水：低一点、慢一点
+        i = rng.integers(0, n - 4000); m = 4000; fr = rng.uniform(600, 1100); u = np.arange(m) / SR
+        plink[i:i + m] += np.sin(2 * np.pi * (fr + 400 * np.exp(-u * 60)) * u) * env(m, 0.0005, 0.03) * 0.25
+    return loopfade(bed * 0.8 + drops + plink, 0.4)
+def thunder():        # 雷：近处炸裂 + 低频滚雷（6 秒，渐弱、有几次回响起伏）
+    d = 6.0; n = int(SR * d); t = t_(d)
+    crack = hpf(noise(n), 900) * env(n, 0.001, 0.08) * 0.9
+    roll = lpf(noise(n), 160)
+    swell = np.exp(-t / 2.2) * (0.6 + 0.4 * np.abs(np.sin(2 * np.pi * t * 0.55 + 0.4))) * np.minimum(1, t / 0.12)
+    mid = lpf(hpf(noise(n), 120), 600) * np.exp(-t / 1.0) * 0.5
+    return crack + roll / np.max(np.abs(roll)) * swell * 1.4 + mid
+save('amb_rain', rain_loop(), gain=0.5); save('sfx_thunder', thunder(), gain=0.85)
