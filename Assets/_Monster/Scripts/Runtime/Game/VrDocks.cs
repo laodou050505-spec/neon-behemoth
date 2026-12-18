@@ -24,14 +24,16 @@ namespace Monster.Game
         class Crane
         {
             public Transform t; public MeshRenderer r; public Vector3 p0, axis; public Quaternion r0; public Beacon beacon;
-            public int hp = 3; public float cd, shakeT = -1, fallT = -1, height, foot, sinkBy; public bool detached, down, gone;
+            public int hp = 2; public float cd, shakeT = -1, fallT = -1, height, foot, sinkBy; public bool detached, down, gone;
             public readonly List<Traffic.Obstacle> obs = new();
         }
-        class Moored { public Transform t; public MeshRenderer r; public Vector3 p0; public Quaternion r0; public float rockT = -1, sinkT = -1; public bool detached; }
+        class Moored { public Transform t; public MeshRenderer r; public Vector3 p0; public Quaternion r0; public int hp = 2; public float rockT = -1, sinkT = -1, smokeCd; public bool detached; }
+        class SinkBoat { public Transform t; public Vector3 p0; public Quaternion r0; public float age, h, smokeCd; }
         readonly List<Box> boxes = new(); readonly List<Beacon> beacons = new();
         readonly List<Crane> cranes = new(); readonly List<Moored> moored = new(); readonly List<Traffic> boats = new();
+        readonly List<SinkBoat> sinkingBoats = new();
         GameView view; MonsterGame game; CityBuilder builder; Vector3 seaDir = Vector3.left; float waterY, cityK = 1;
-        const int CraneHp = 3;
+        const int CraneHp = 2;
         static readonly Color HintC = new(0.55f, 1f, 0.95f), BeaconOn = new(2.4f, 0.25f, 0.2f), BeaconOff = new(0.12f, 0.03f, 0.03f);
 
         public int Count => boxes.Count;
@@ -178,61 +180,77 @@ namespace Monster.Game
             return Mathf.Abs(d.x) < e.x && Mathf.Abs(d.y) < e.y && Mathf.Abs(d.z) < e.z;
         }
 
-        /// <summary>手快速碰到码头上的东西。返回打到几样</summary>
+        /// <summary>12-18 集装箱整摞可破坏：打中任意一层箱子，连同压在它正上方的箱子全部轰飞翻滚碎裂</summary>
+        int KnockStack(Box hit, Vector3 v, Vector3 at)
+        {
+            int n = 0;
+            var stack = new List<Box> { hit };
+            foreach (var o in boxes)
+            {
+                if (o == hit || o.gone || !o.t || o.c0.y <= hit.c0.y + hit.size.y * 0.35f) continue;
+                var d = o.c0 - hit.c0; d.y = 0;
+                if (d.magnitude < Mathf.Min(hit.size.x, hit.size.z) * 0.72f) stack.Add(o);
+            }
+            stack.Sort((a, b) => b.c0.y.CompareTo(a.c0.y));
+            foreach (var bx in stack) { KnockBox(bx, v + Random.insideUnitSphere * 0.08f, at); n++; }
+            return n;
+        }
+
+        /// <summary>手快速碰到码头上的东西（集装箱任意层整摞轰飞、岸桥直接拍倒、货轮/海面船直接击沉）。返回打到几样</summary>
         public int HitHand(HandIn h, float speed)
         {
             int np = HandPts(h), n = 0; var v = h.vel;
-            // 集装箱：一摞最上面那只（一次一只）
+            // 集装箱：不再限制只能打最上层，打到任意一只连同上方整摞一起轰飞
             for (int i = 0; i < np && n == 0; i++)
-                foreach (var b in boxes) if (!b.gone && b.t && InBox(b, pts[i], 0.006f) && Top(b)) { KnockBox(b, v, pts[i]); n++; break; }
+                foreach (var b in boxes) if (!b.gone && b.t && InBox(b, pts[i], 0.018f)) { n += KnockStack(b, v, pts[i]); break; }
             foreach (var c in cranes)
             {
                 if (c.gone || c.down || c.fallT >= 0 || c.cd > Time.time) continue;
-                var bb = c.r.bounds; bb.Expand(0.01f);
-                for (int i = 0; i < np; i++) if (bb.Contains(pts[i]) && InMesh(c.t, c.t.GetComponent<MeshFilter>().sharedMesh, pts[i], 0.01f)) { HitCrane(c, pts[i], v, 1); n++; break; }
+                var bb = c.r.bounds; bb.Expand(0.045f);
+                for (int i = 0; i < np; i++) if (bb.Contains(pts[i])) { HitCrane(c, pts[i], v, 1); n++; break; }
             }
-            for (int i = 0; i < np; i++) n += HitBoats(pts[i], v, 0.008f, 1);
+            for (int i = 0; i < np; i++) n += HitBoats(pts[i], v, 0.028f, 2, true);
             foreach (var mo in moored)
             {
-                if (mo.sinkT >= 0 || mo.rockT >= 0 && mo.rockT < 0.6f) continue;
-                for (int i = 0; i < np; i++) if (InMesh(mo.t, mo.t.GetComponent<MeshFilter>().sharedMesh, pts[i], 0.008f)) { RockMoored(mo, pts[i]); n++; break; }
+                if (mo.sinkT >= 0 || mo.rockT >= 0 && mo.rockT < 0.45f) continue;
+                for (int i = 0; i < np; i++) if (InMesh(mo.t, mo.t.GetComponent<MeshFilter>().sharedMesh, pts[i], 0.035f)) { HitMoored(mo, pts[i], 1); n++; break; }
             }
             return n;
         }
 
-        /// <summary>扔过来的东西砸到 / 震波：p 周围 r 内。dmg 是对岸桥的伤害（扔中 2 格，震波 1 格）</summary>
-        public int HitPoint(Vector3 p, Vector3 v, float r, int dmg, int maxBoxes = 1)
+        /// <summary>扔过来的东西砸到 / 震波：p 周围 r 内。dmg 是对岸桥/货轮的伤害（扔中 2 格一击倒/沉，震波 1 格）</summary>
+        public int HitPoint(Vector3 p, Vector3 v, float r, int dmg, int maxBoxes = 2)
         {
             int n = 0, nb = 0;
             foreach (var b in boxes)
             {
                 if (nb >= maxBoxes) break;
-                if (b.gone || !b.t || !Top(b)) continue;
+                if (b.gone || !b.t) continue;
                 var q = Quaternion.Inverse(b.r0) * (p - b.c0); var he = b.size * 0.5f;
                 var o = new Vector3(Mathf.Max(0, Mathf.Abs(q.x) - he.x), Mathf.Max(0, Mathf.Abs(q.y) - he.y), Mathf.Max(0, Mathf.Abs(q.z) - he.z));
-                if (o.magnitude < r) { KnockBox(b, v.sqrMagnitude > 1e-4f ? v : (b.c0 - p).normalized * 0.4f, b.c0); n++; nb++; }
+                if (o.magnitude < r + 0.012f) { n += KnockStack(b, v.sqrMagnitude > 1e-4f ? v : (b.c0 - p).normalized * 0.4f, b.c0); nb++; }
             }
             foreach (var c in cranes)
             {
                 if (c.gone || c.down || c.fallT >= 0 || c.cd > Time.time) continue;
-                var bb = c.r.bounds; bb.Expand(r);
+                var bb = c.r.bounds; bb.Expand(r + 0.025f);
                 if (bb.Contains(p)) { HitCrane(c, bb.ClosestPoint(p), v, dmg); n++; }
             }
-            n += HitBoats(p, v, r, 3);
-            foreach (var mo in moored) if (mo.sinkT < 0 && (mo.rockT < 0 || mo.rockT > 0.6f) && InMesh(mo.t, mo.t.GetComponent<MeshFilter>().sharedMesh, p, r)) { RockMoored(mo, p); n++; }
+            n += HitBoats(p, v, r + 0.02f, 3, true);
+            foreach (var mo in moored) if (mo.sinkT < 0 && (mo.rockT < 0 || mo.rockT > 0.45f) && InMesh(mo.t, mo.t.GetComponent<MeshFilter>().sharedMesh, p, r + 0.025f)) { HitMoored(mo, p, dmg); n++; }
             return n;
         }
 
-        /// <summary>12-17 范围伤害（连锁 / 震地 / 爆炸）：c 周围 r 内的岸桥挨 dmg、集装箱掀飞（最多 3 只）、船被推开</summary>
+        /// <summary>12-17 范围伤害（连锁 / 震地 / 爆炸）：c 周围 r 内的岸桥/货轮挨 dmg、集装箱整摞掀飞、海面船击沉</summary>
         public int HitArea(Vector3 c, float r, int dmg)
         {
             int n = 0, nb = 0;
             foreach (var b in boxes)
             {
                 if (nb >= 3) break;
-                if (b.gone || !b.t || !Top(b)) continue;
+                if (b.gone || !b.t) continue;
                 var d = b.c0 - c; d.y = 0; if (d.magnitude > r) continue;
-                KnockBox(b, (d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward) * 0.35f + Vector3.up * 0.2f, b.c0); n++; nb++;
+                n += KnockStack(b, (d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward) * 0.35f + Vector3.up * 0.2f, b.c0); nb++;
             }
             foreach (var cr in cranes)
             {
@@ -240,10 +258,16 @@ namespace Monster.Game
                 var q = cr.r.bounds.ClosestPoint(c); if ((q - c).magnitude > r) continue;
                 cr.cd = 0; HitCrane(cr, q, q - c, dmg); n++;
             }
-            n += HitBoats(c, Vector3.zero, r, 3);
+            n += HitBoats(c, Vector3.zero, r, 3, true);
+            foreach (var mo in moored)
+            {
+                if (mo.sinkT >= 0) continue;
+                var q = mo.r.bounds.ClosestPoint(c); if ((q - c).magnitude > r) continue;
+                HitMoored(mo, q, dmg); n++;
+            }
             return n;
         }
-        /// <summary>12-17 大招光束扫到：岸桥直接倒、沿线最上面的集装箱掀飞</summary>
+        /// <summary>12-17 大招光束扫到：岸桥直接倒、货轮直接击沉、沿线集装箱整摞掀飞</summary>
         public bool HitBeam(Vector3 a, Vector3 b)
         {
             bool any = false; var ray = new Ray(a, b - a); float L = Vector3.Distance(a, b);
@@ -252,12 +276,17 @@ namespace Monster.Game
                 if (cr.gone || cr.down || cr.fallT >= 0) continue;
                 if (cr.r.bounds.IntersectRay(ray, out float t) && t < L) { cr.cd = 0; HitCrane(cr, ray.GetPoint(t), b - a, 99); any = true; }
             }
+            foreach (var mo in moored)
+            {
+                if (mo.sinkT >= 0) continue;
+                if (mo.r.bounds.IntersectRay(ray, out float t) && t < L) { HitMoored(mo, ray.GetPoint(t), 99); any = true; }
+            }
             int nb = 0;
             foreach (var bx in boxes)
             {
-                if (nb >= 2 || bx.gone || !bx.t || !Top(bx)) continue;
-                var bb = new Bounds(bx.c0, bx.size + Vector3.one * 0.02f);
-                if (bb.IntersectRay(ray, out float t) && t < L) { KnockBox(bx, (b - a).normalized * 0.4f, bx.c0); nb++; any = true; }
+                if (nb >= 3 || bx.gone || !bx.t) continue;
+                var bb = new Bounds(bx.c0, bx.size + Vector3.one * 0.025f);
+                if (bb.IntersectRay(ray, out float t) && t < L) { KnockStack(bx, (b - a).normalized * 0.4f, bx.c0); nb++; any = true; }
             }
             return any;
         }
@@ -296,7 +325,7 @@ namespace Monster.Game
             }
         }
 
-        int HitBoats(Vector3 p, Vector3 v, float pad, int max)
+        int HitBoats(Vector3 p, Vector3 v, float pad, int max, bool sinkable = false)
         {
             int n = 0;
             foreach (var tr in boats)
@@ -307,9 +336,23 @@ namespace Monster.Game
                     if (n >= max) return n;
                     if (c.hidden || !c.t || c.t.localScale.x < 0.9f || c.kickT >= 0) continue;
                     var mf = c.t.GetComponent<MeshFilter>(); if (!mf || !InMesh(c.t, mf.sharedMesh, p, pad)) continue;
+                    if (sinkable && tr.TryTakeWhere(x => x == c, out var mesh, out var mat, out var mtx))
+                    {
+                        // 12-18 海面货轮/游艇可直接击沉破坏：独立出船体，炸水花冒黑烟，侧倾缓缓沉没海底
+                        var sg = new GameObject("SinkingBoat").transform; sg.SetParent(transform, true);
+                        sg.SetPositionAndRotation(mtx.GetColumn(3), mtx.rotation); sg.localScale = mtx.lossyScale;
+                        sg.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+                        var mr = sg.gameObject.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        sinkingBoats.Add(new SinkBoat { t = sg, p0 = sg.position, r0 = sg.rotation, h = Mathf.Max(0.03f, mr.bounds.size.y) });
+                        if (view) { view.Splash(new Vector3(p.x, waterY, p.z), 0.06f * tr.scale); view.Sparks(p, 10, new Color(1f, 0.72f, 0.32f), 0.28f); view.Shake(0.28f); }
+                        MonsterAudio.Play("sfx_splash", p, 0.75f, 0.85f);
+                        MonsterAudio.Play("sfx_clang", p, 0.55f, 0.6f);
+                        n++;
+                        continue;
+                    }
                     var side = Vector3.Cross(Vector3.up, c.t.forward).normalized;
-                    var f = Flat(v); float sg = f.sqrMagnitude > 1e-4f ? Mathf.Sign(Vector3.Dot(f, side)) : Mathf.Sign(Vector3.Dot(seaDir, side));
-                    Traffic.Kick(c, side * sg * 0.022f * tr.scale, 3.6f);   // 撞开一小段（设计 2.2cm ≈ 真实 3 米），晃完漂回航线
+                    var f = Flat(v); float sg2 = f.sqrMagnitude > 1e-4f ? Mathf.Sign(Vector3.Dot(f, side)) : Mathf.Sign(Vector3.Dot(seaDir, side));
+                    Traffic.Kick(c, side * sg2 * 0.022f * tr.scale, 3.6f);
                     if (view) view.Splash(new Vector3(p.x, waterY, p.z), 0.035f * tr.scale);
                     MonsterAudio.Play("sfx_splash_s", p, 0.6f, Random.Range(0.9f, 1.1f));
                     n++;
@@ -318,13 +361,25 @@ namespace Monster.Game
             return n;
         }
 
-        void RockMoored(Moored mo, Vector3 at)
+        void HitMoored(Moored mo, Vector3 at, int dmg)
         {
             if (!mo.detached && builder != null) { builder.DetachPart(mo.r); mo.detached = true; }
+            mo.hp -= dmg;
             mo.rockT = 0;
-            if (view) view.Splash(new Vector3(at.x, waterY, at.z), 0.05f * cityK);
-            MonsterAudio.Play("sfx_splash_s", at, 0.7f, 0.8f);
-            MonsterAudio.Play("sfx_clang", at, 0.4f, 0.5f);
+            if (view)
+            {
+                view.Splash(new Vector3(at.x, waterY, at.z), (mo.hp <= 0 ? 0.11f : 0.055f) * cityK);
+                view.Sparks(at, mo.hp <= 0 ? 18 : 10, new Color(1f, 0.75f, 0.35f), 0.35f);
+                view.AddDust(at + Vector3.up * 0.02f, 0.04f);
+                view.Shake(mo.hp <= 0 ? 0.55f : 0.25f);
+            }
+            MonsterAudio.Play(mo.hp <= 0 ? "sfx_splash" : "sfx_splash_s", at, 0.85f, 0.75f);
+            MonsterAudio.Play("sfx_clang", at, 0.65f, 0.45f);
+            if (mo.hp <= 0 && mo.sinkT < 0)
+            {
+                mo.sinkT = 0;
+                MonsterAudio.Play("sfx_creak", at, 0.85f, 0.55f);
+            }
         }
 
         void UpdateHits(float dt)
@@ -382,8 +437,10 @@ namespace Monster.Game
                 {
                     float T = mo.sinkT += dt; if (T > 6f) { mo.r.enabled = false; continue; }
                     float k = Mathf.SmoothStep(0, 1, T / 5.5f);
-                    var R = Quaternion.AngleAxis(22 * k, mo.r0 * Vector3.forward);
-                    mo.t.SetPositionAndRotation(mo.p0 + Vector3.down * (mo.r.bounds.size.y * 1.1f * k), R * mo.r0);
+                    var R = Quaternion.AngleAxis(28 * k, mo.r0 * Vector3.forward);
+                    mo.t.SetPositionAndRotation(mo.p0 + Vector3.down * (mo.r.bounds.size.y * 1.15f * k), R * mo.r0);
+                    mo.smokeCd -= dt;
+                    if (mo.smokeCd <= 0 && T < 4.5f && view) { mo.smokeCd = 0.25f; view.AddDust(mo.t.position + Vector3.up * 0.025f, 0.035f); }
                 }
                 else if (mo.rockT >= 0)
                 {
@@ -391,6 +448,17 @@ namespace Monster.Game
                     mo.t.SetPositionAndRotation(mo.p0, Quaternion.AngleAxis(ang, mo.r0 * Vector3.forward) * mo.r0);
                     if (mo.rockT > 5) { mo.rockT = -1; mo.t.SetPositionAndRotation(mo.p0, mo.r0); }
                 }
+            }
+            for (int i = sinkingBoats.Count - 1; i >= 0; i--)
+            {
+                var sb = sinkingBoats[i];
+                sb.age += dt;
+                if (!sb.t || sb.age > 3.8f) { if (sb.t) Destroy(sb.t.gameObject); sinkingBoats.RemoveAt(i); continue; }
+                float k = Mathf.SmoothStep(0, 1, sb.age / 3.6f);
+                var R = Quaternion.AngleAxis(34 * k, sb.r0 * Vector3.forward) * Quaternion.AngleAxis(14 * k, sb.r0 * Vector3.right);
+                sb.t.SetPositionAndRotation(sb.p0 + Vector3.down * (sb.h * 1.3f * k), R * sb.r0);
+                sb.smokeCd -= dt;
+                if (sb.smokeCd <= 0 && sb.age < 2.8f && view) { sb.smokeCd = 0.28f; view.AddDust(sb.t.position + Vector3.up * 0.012f, 0.022f); }
             }
         }
 

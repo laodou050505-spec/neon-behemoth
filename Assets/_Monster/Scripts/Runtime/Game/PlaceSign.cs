@@ -193,27 +193,21 @@ namespace Monster.Game
             bool ok = false;
             try
             {
+                // 12-18 遵循“非必要不在场景刻意添加效果不好的地名文字”：
+                // 仅保留钟楼、跨轨轻轨站、传统牌坊等建筑本体，彻底移除生硬违和的场景大字地名牌（桥塔竖牌、墙刷字、铁皮厂名、路名杆、龙门架、东站檐字、总部石名等）
                 ok = d.id switch
                 {
                     "1-1" => s.Clock(z, builder, view),
-                    "1-2" => s.Gantry(builder, view),
                     "1-3" => s.Arch(city, builder, view, false),
-                    "2-1" => s.Painted(builder, view, pickWall),
-                    "2-2" => s.Pylon(),
-                    "3-1" => s.Direction(city, builder, view),
                     "3-2" => s.Station(builder, view),
-                    "3-3" => s.Letters3D(city, builder, view),
-                    "4-1" => s.Tin(builder, view, pickWall),
-                    "4-2" => s.HqStone(city, builder, view),
                     "5-1" => s.Arch(city, builder, view, true),
-                    "5-2" => s.Pole(city, builder, view),
                     _ => false,
                 };
             }
             catch (Exception e) { Debug.LogException(e); ok = false; }
-            if (!ok || s.Letters <= 0) { Debug.Log($"[怪兽][VR] 关名牌 {d.id}：没放成"); Destroy(go); return null; }
+            if (!ok) { Debug.Log($"[怪兽][VR] 关名牌/地标 {d.id}：未建"); Destroy(go); return null; }
             s.TubeK(0); s.Lit(0);
-            Debug.Log($"[怪兽][VR] 关名牌 {d.id} {s.zh}：玩家视角 ({Vector3.Dot(go.transform.position - C, R):F2}, {Vector3.Dot(go.transform.position - C, F):F2}, {go.transform.position.y - C.y:F2})");
+            Debug.Log($"[怪兽][VR] 场景地标 {d.id}：玩家视角 ({Vector3.Dot(go.transform.position - C, R):F2}, {Vector3.Dot(go.transform.position - C, F):F2}, {go.transform.position.y - C.y:F2})");
             return s;
         }
         void OnDestroy() { foreach (var (m, _, _) in pow) if (m) Destroy(m); }
@@ -278,12 +272,9 @@ namespace Monster.Game
                 var fg = Group(lo, "Face" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
                 foreach (float x in new[] { -0.032f, 0.032f })
                 {
-                    if (f > 0)
-                    {
-                        Bx(fg, new Vector3(x, 0.430f, -0.082f), new Vector3(0.018f, 0.088f, 0.004f), win);
-                        Bx(fg, new Vector3(x, 0.478f, -0.084f), new Vector3(0.026f, 0.010f, 0.007f), stoneL);   // 窗楣
-                        Bx(fg, new Vector3(x, 0.383f, -0.084f), new Vector3(0.024f, 0.007f, 0.007f), stoneD);   // 窗台
-                    }
+                    Bx(fg, new Vector3(x, 0.430f, -0.082f), new Vector3(0.018f, 0.088f, 0.004f), win);
+                    Bx(fg, new Vector3(x, 0.478f, -0.084f), new Vector3(0.026f, 0.010f, 0.007f), stoneL);   // 窗楣
+                    Bx(fg, new Vector3(x, 0.383f, -0.084f), new Vector3(0.024f, 0.007f, 0.007f), stoneD);   // 窗台
                     Bx(fg, new Vector3(x, 0.285f, -0.082f), new Vector3(0.018f, 0.076f, 0.004f), win);
                     Bx(fg, new Vector3(x, 0.326f, -0.084f), new Vector3(0.026f, 0.009f, 0.007f), stoneL);
                     Bx(fg, new Vector3(x, 0.244f, -0.084f), new Vector3(0.024f, 0.007f, 0.007f), stoneD);
@@ -307,19 +298,20 @@ namespace Monster.Game
             for (int f = 0; f < 4; f++)
             {
                 var fg = Group(up, "Dial" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
+                // 12-18 严格拉开表盘每一层的 Z 间距（≥2.5mm），杜绝圆盘共面 Z-fighting 放射穿模
                 var o = new Vector3(0, 0.635f, -0.086f);
-                Disc(fg, o, 0.146f, 0.005f, bronze, 28);
-                Disc(fg, o + new Vector3(0, 0, -0.0045f), 0.134f, 0.002f, gold, 28);
-                Disc(fg, o + new Vector3(0, 0, -0.0062f), 0.122f, 0.002f, dial, 28);
-                Disc(fg, o + new Vector3(0, 0, -0.0072f), 0.078f, 0.001f, M("#e6d8b3"), 24);
+                Disc(fg, o, 0.146f, 0.005f, bronze, 24);
+                Disc(fg, o + new Vector3(0, 0, -0.0055f), 0.134f, 0.0022f, gold, 24);
+                Disc(fg, o + new Vector3(0, 0, -0.0082f), 0.122f, 0.0022f, dial, 24);
+                Disc(fg, o + new Vector3(0, 0, -0.0110f), 0.076f, 0.0014f, M("#e6d8b3"), 20);
                 for (int i = 0; i < 12; i++)
                 {
-                    float a = i * 30 * Mathf.Deg2Rad; var p = o + new Vector3(Mathf.Sin(a) * 0.050f, Mathf.Cos(a) * 0.050f, -0.0085f);
+                    float a = i * 30 * Mathf.Deg2Rad; var p = o + new Vector3(Mathf.Sin(a) * 0.050f, Mathf.Cos(a) * 0.050f, -0.0138f);
                     Bx(fg, p, new Vector3(i % 3 == 0 ? 0.006f : 0.0032f, i % 3 == 0 ? 0.015f : 0.009f, 0.0016f), dark, -i * 30);
                 }
-                Bx(fg, o + new Vector3(-0.0024f, 0.017f, -0.0096f), new Vector3(0.0065f, 0.036f, 0.0018f), dark, 7.5f);   // 时针
-                Bx(fg, o + new Vector3(-0.025f, 0, -0.0106f), new Vector3(0.0045f, 0.050f, 0.0018f), dark, 90);          // 分针
-                Disc(fg, o + new Vector3(0, 0, -0.0112f), 0.011f, 0.0028f, gold, 12);
+                Bx(fg, o + new Vector3(-0.0024f, 0.017f, -0.0162f), new Vector3(0.0065f, 0.036f, 0.0018f), dark, 7.5f);   // 时针
+                Bx(fg, o + new Vector3(-0.025f, 0, -0.0188f), new Vector3(0.0045f, 0.050f, 0.0018f), dark, 90);          // 分针
+                Disc(fg, o + new Vector3(0, 0, -0.0205f), 0.012f, 0.0030f, gold, 10);
             }
             Bx(up, new Vector3(0, 0.722f, 0), new Vector3(0.204f, 0.014f, 0.204f), stoneD);
             Bx(up, new Vector3(0, 0.734f, 0), new Vector3(0.194f, 0.010f, 0.194f), stoneL);
@@ -359,20 +351,8 @@ namespace Monster.Game
             Bx(up, new Vector3(0.014f, 1.058f, 0), new Vector3(0.044f, 0.005f, 0.003f), gold);       // 铜风向标箭杆
             Bx(up, new Vector3(-0.010f, 1.058f, 0), new Vector3(0.012f, 0.014f, 0.003f), gold);      // 风向标尾翼
 
-            // 6) 挂在朝玩家面塔身的精铸铜牌 + 双照灯
-            const float zf = -0.090f, yp = 0.448f;
-            foreach (float x in new[] { -0.06f, 0.06f }) Bx(lo, new Vector3(x, yp, zf + 0.003f), new Vector3(0.008f, 0.074f, 0.007f), dark);
-            Bx(lo, new Vector3(0, yp, zf - 0.002f), new Vector3(0.212f, 0.094f, 0.005f), M("#48361f"));
-            Bx(lo, new Vector3(0, yp, zf - 0.0048f), new Vector3(0.196f, 0.080f, 0.003f), M("#a8843f"));
-            foreach (float x in new[] { -0.090f, 0.090f }) foreach (float y in new[] { yp - 0.034f, yp + 0.034f }) Disc(lo, new Vector3(x, y, zf - 0.0064f), 0.0065f, 0.0018f, M("#6b5428"), 8);
-            Names(lo, Ink.Face.Serif, new Vector3(0, yp, zf - 0.0072f), 0.042f, 0.013f, 0.007f, new Color(0.33f, 0.25f, 0.12f), new Color(1f, 0.88f, 0.55f), 0.168f);
-            foreach (float x in new[] { -0.06f, 0.06f })
-            {
-                Bx(lo, new Vector3(x, yp + 0.059f, zf - 0.004f), new Vector3(0.003f, 0.003f, 0.011f), dark);
-                Bx(lo, new Vector3(x, yp + 0.059f, zf - 0.012f), new Vector3(0.019f, 0.008f, 0.012f), dark);
-                Bx(lo, new Vector3(x, yp + 0.0545f, zf - 0.012f), new Vector3(0.015f, 0.0016f, 0.009f), lamp);
-            }
-            // 12-18 性能守门：将钟楼上下两段 200+ 精雕小零件按材质原地合批为 ~10 个 Mesh（跳过 TextMeshPro），大幅降低 1-1 SetPass
+            // 12-18 取消刻意挂载在钟楼正面的大字铜牌，四面保持完整欧式红砖拱窗与精雕钟盘
+            // 性能守门：将钟楼上下两段 200+ 精雕小零件按材质原地合批为 ~10 个 Mesh，大幅降低 1-1 SetPass
             CombineByMaterial(lo);
             CombineByMaterial(up);
             // 12-18 同步美化 1-1 正中状态牌下方的光秃灰水泥广场 (4,6)（欧式石砖拼花 + 四角绿篱花坛 + 中央小石钵喷泉 + 复古木铁长椅，避开立牌两柱）
@@ -544,23 +524,10 @@ namespace Monster.Game
                 var b = Part(t, "Lantern", CityMeshes.Sphere(8, 6), lan); b.localPosition = new Vector3(x, 0.108f, -0.002f); b.localScale = new Vector3(0.018f, 0.022f, 0.018f);
                 Bx(t, new Vector3(x, 0.1065f, -0.002f), new Vector3(0.008f, 0.0025f, 0.008f), gold);
             }
-            var face = new Vector3(0, 0.001f, -0.0006f);
-            if (old)
-                Names(plq, Ink.Face.Brush, face, 0.03f, 0.009f, 0.002f, new Color(0.36f, 0.27f, 0.12f), new Color(1f, 0.83f, 0.42f), 0.142f);
-            else
-                Names(plq, Ink.Face.Serif, face, 0.029f, 0.009f, 0.002f, new Color(0.38f, 0.26f, 0.1f), new Color(1f, 0.86f, 0.45f), 0.142f, new Color(1f, 0.55f, 0.15f, 0.7f));
-            if (!old)
-            {   // 柱子正面一串小灯箱（真实虚构小店名，不再只写泛品类词）：两根柱子各三块，颜色错开
-                string[] words = { "陈记", "阿婆", "福兴", "旺角", "阿强", "春和" }; string[] cols = { "#ffb43c", "#3ef0ff", "#ff4fa8", "#58ff9a", "#ffd34a", "#ff6b4a" };
-                int k = 0;
-                foreach (var x in new[] { -px, px }) for (int j = 0; j < 3; j++, k++)
-                {
-                    float y = 0.05f + j * 0.038f;
-                    Bx(t, new Vector3(x, y, -0.0095f), new Vector3(0.016f, 0.032f, 0.003f), Pow("#1a1418", cols[k], 1.15f));
-                    var tx = Tx(t, words[k][0] + "\n" + words[k][1], FontZh(Ink.Face.Serif), 0.011f, new Vector3(x, y, -0.0112f), new Color(0.12f, 0.07f, 0.08f), 3010);
-                    tx.lineSpacing = -30;
-                }
-            }
+            // 12-18 牌坊保留精美中式建筑与红灯笼本体，去掉刻意硬写的大字地名与小字贴片，改为典雅金边中式装饰纹匾
+            Bx(plq, new Vector3(0, 0, -0.0015f), new Vector3(0.118f, 0.022f, 0.0012f), gold);
+            Bx(plq, new Vector3(0, 0, -0.0024f), new Vector3(0.106f, 0.014f, 0.0012f), M(old ? "#241712" : "#2a1412"));
+            CombineByMaterial(t);
             Breakable(view, builder, C.y, (t, 4, old ? new Color(0.45f, 0.22f, 0.2f) : new Color(0.62f, 0.2f, 0.18f), 0.4f));
             return true;
         }
@@ -719,13 +686,7 @@ namespace Monster.Game
             Bx(t, new Vector3(0, roofY + 0.011f, 0.30f), new Vector3(0.36f, 0.005f, 0.14f), glass);   // 屋顶中央玻璃天窗
             Bx(t, new Vector3(0, roofY - 0.001f, yN0 - 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
             Bx(t, new Vector3(0, roofY - 0.001f, yF1 + 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
-            // 4) 站台顶部醒目亮蓝站名灯箱（常亮清晰，不被车顶遮挡）
-            float hb = roofY + 0.044f, zb = yN0 + 0.045f;
-            foreach (float x in new[] { -0.09f, 0.09f }) Bx(t, new Vector3(x, roofY + 0.014f, zb + 0.004f), new Vector3(0.006f, 0.018f, 0.006f), steel);
-            Bx(t, new Vector3(0, hb, zb + 0.004f), new Vector3(0.28f, 0.068f, 0.014f), dark);
-            Bx(t, new Vector3(0, hb + 0.003f, zb - 0.003f), new Vector3(0.266f, 0.050f, 0.002f), box);
-            Bx(t, new Vector3(0, hb - 0.027f, zb - 0.003f), new Vector3(0.266f, 0.006f, 0.002f), led);
-            Names(t, Ink.Face.Corp, new Vector3(0, hb + 0.003f, zb - 0.0045f), 0.031f, 0.010f, 0.004f, new Color(0.55f, 0.72f, 0.95f), Color.white, 0.22f);
+            // 4) 12-18 保留跨轨双侧钢结构高架轻轨站本体，取消顶部刻意的大字地名灯箱
             CombineByMaterial(t);
             Breakable(view, builder, C.y, (t, 5, new Color(0.55f, 0.55f, 0.56f), 0.5f));
             return true;

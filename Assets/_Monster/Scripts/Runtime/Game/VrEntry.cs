@@ -14,6 +14,8 @@ namespace Monster.Game
     {
         public Camera cam;
         public float OpenAt = -1;   // 睁眼开始的时刻（编辑器逐帧自查用）
+        /// <summary>12-18 眼皮即将睁开（未见画面先闻其声）时是否已播本关开场报道语音，供 GameView 防重播</summary>
+        public static bool IntroVoicePlayed;
         const int UILayer = 5;
         Material lidMat; Transform lidQ; float lid; VrHeli heli;
 
@@ -112,6 +114,7 @@ namespace Monster.Game
 
             // 睁眼这一刻封面音乐淡出（1.5 秒），亮灯波时城市环境声进来、灯箱通电时游戏音乐进来；结算后重进本来就是游戏音乐 / 静音，不打断
             if (MonsterAudio.CurMusic != "music_game") MonsterAudio.Music(null);
+            IntroVoicePlayed = false;
             float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false, amb = false, mus = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
             AudioSource siren = null;
             // 12-17 第⑥步 B：亮灯波走完车流就放开（原来等到开打）；完整开场时脚边的车看见巨兽 —— 按喇叭、原地掉头、猛踩油门跑
@@ -144,6 +147,13 @@ namespace Monster.Game
                 if (!quick && !br1 && t > 3.4f) { br1 = true; MonsterAudio.Play("sfx_breath", null, 0.38f, 0.78f); }
                 if (!quick && !br2 && t > 7.0f) { br2 = true; MonsterAudio.Play("sfx_breath", null, 0.32f, 0.74f); }
                 if (!rumble && t > 0.3f) { rumble = true; MonsterAudio.Play("sfx_land", null, 0.5f, 0.55f); MonsterAudio.Play("sfx_breath", null, 0.4f, 0.8f); }
+                // 12-18 眼皮快要睁开、还未看见城面时先声夺人：播响本关新闻/电台/指挥部紧急报道声（全 12 关通用）
+                if (!IntroVoicePlayed && t > 0.06f && VrLevels.On)
+                {
+                    IntroVoicePlayed = true;
+                    string vk = VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start";
+                    MonsterAudio.Voice(vk, true);
+                }
                 // 声音跟着城一起醒：亮灯波一起城市环境声进来，灯箱通电（关名亮起）时游戏音乐进来（交叉淡入 1.5 秒）
                 if (!amb && t > T.wave0) { amb = true; MonsterAudio.Ambience(true); }
                 if (!mus && t > T.sign) { mus = true; MonsterAudio.Music("music_game"); }

@@ -388,8 +388,9 @@ namespace Monster
                 float lim = Mathf.Asin(Mathf.Clamp01(0.017f / Mathf.Max(0.012f, c.len))) * Mathf.Rad2Deg;
                 c.skewTo = (R(0, 1) < 0.5f ? -1 : 1) * Mathf.Min(26f, lim) * R(0.45f, 1f);
             }
-            if (c.hazard <= 0 && R(0, 1) < 0.40f) c.hazard = 9999f;   // 约四成弃车常驻双闪
-            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.14f))
+            // 12-18 并非所有弃车都打双闪：仅约 18% 急停/事故弃车亮双闪，其余熄火停稳在路边
+            if (c.hazard <= 0 && R(0, 1) < 0.18f) c.hazard = 9999f;
+            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.12f))
             {
                 c.smoking = true;
                 // 冒烟事故车带 3.5°–7.5° 受损轻微侧倾，打破呆板水平停放感

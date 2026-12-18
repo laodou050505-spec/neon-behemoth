@@ -64,7 +64,7 @@ namespace Monster.Game
         public static Mesh BuildAtlasFaceMesh(float w, float h, float halfD, bool blade, int cellIdx, bool doubleSided)
         {
             const float TexN = 2048f;
-            int cols = blade ? 10 : 5, cw = blade ? 204 : 409, ch = blade ? 682 : 341;
+            int cols = blade ? 10 : 4, cw = blade ? 204 : 512, ch = blade ? 682 : 256;
             int idx = ((cellIdx % 30) + 30) % 30;
             int col = idx % cols, row = idx / cols;
             // 内缩 2px 杜绝 Mipmap 渗色
@@ -166,7 +166,7 @@ namespace Monster.Game
                     float faceW = Mathf.Abs(tan.x) * (mx.x - mn.x) + Mathf.Abs(tan.z) * (mx.z - mn.z);
                     int fi = k % faces.Count, slot = k / faces.Count, slots = (want - fi + faces.Count - 1) / faces.Count;
                     bool blade = hgt > 0.145f && (k + b.id) % 2 == 0;
-                    // 严格匹配图集纵横比（横招 409:341 ≈ 1.20，竖招 204:682 ≈ 0.30），绝不拉伸变形
+                    // 严格匹配图集纵横比（横招 512:256 = 2.0 经典门头比例，竖招 204:682 ≈ 0.30），绝不拉伸变形
                     float sw, sh;
                     if (blade)
                     {
@@ -176,9 +176,9 @@ namespace Monster.Game
                     }
                     else
                     {
-                        sw = Mathf.Min(faceW * (slots > 1 ? 0.44f : 0.72f), R(0.062f, 0.088f));
-                        sh = sw * (341f / 409f);
-                        if (sw < 0.042f) continue;
+                        sw = Mathf.Min(faceW * (slots > 1 ? 0.48f : 0.78f), R(0.068f, 0.098f));
+                        sh = sw * (256f / 512f);
+                        if (sw < 0.044f) continue;
                     }
                     float side = slots <= 1 ? R(-0.2f, 0.2f) : Mathf.Lerp(-0.28f, 0.28f, slot / (float)(slots - 1)) + R(-0.02f, 0.02f);
                     float along = blade ? Mathf.Clamp(side + (side < 0 ? -0.15f : 0.15f), -0.4f, 0.4f) * faceW : side * Mathf.Max(0, faceW - sw);

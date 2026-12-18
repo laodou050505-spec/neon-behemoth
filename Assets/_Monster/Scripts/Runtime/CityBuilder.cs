@@ -745,7 +745,7 @@ namespace Monster
                     shopBoxMat.SetFloat("_NightGlow", night ? 1f : 0.25f);
                 }
                 float fw = set.size.x * sx, fd = set.size.y * sz, baseH = set.baseH * sy;
-                float sw = Mathf.Clamp(fw * 0.56f, 0.025f, 0.095f), sh = sw * (341f / 409f);
+                float sw = Mathf.Clamp(fw * 0.68f, 0.032f, 0.112f), sh = sw * (256f / 512f);
                 if (sh < baseH * 0.78f && sw > 0.022f)
                 {
                     var host0 = storeys[0];

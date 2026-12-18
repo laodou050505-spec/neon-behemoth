@@ -378,7 +378,7 @@ namespace Monster
         {
             float r = rng.Range(0.006f, 0.01f);
             if (!Claim(pos, r * 0.5f)) return;
-            Part(t, CityMeshes.Sphere(), PM(new[] { "#3f8f4e", "#4f9d55", "#5f9a48" }[rng.Int(0, 2)], 0.0014f), pos, new Vector3(r, r * 0.7f, r), "Bush", Quaternion.Euler(0, rng.Range(0, 360), 0));
+            Part(t, CityMeshes.Sphere(6, 4), PM(new[] { "#3f8f4e", "#4f9d55", "#5f9a48" }[rng.Int(0, 2)], 0.0014f), pos, new Vector3(r, r * 0.7f, r), "Bush", Quaternion.Euler(0, rng.Range(0, 360), 0));
         }
 
         void Pool(Transform t, Zone z, Vector2 c, float w, float d)
@@ -511,12 +511,13 @@ namespace Monster
             float h = rng.Range(0.024f, 0.034f), r = rng.Range(0.013f, 0.018f);
             if (!Claim(pos, r * 0.62f)) return;   // 树冠半径约 0.6r（球网格半径 0.5 × 缩放 r，再加上偏出去的副冠）
             var p = new GameObject("Tree").transform; p.SetParent(t, false); p.position = pos;
-            // 12-18 更真实深沉丰满的阔叶行道树/老榕树（三球错落树冠 + 深绿夜色叶色，告别全城塑料椰子树）
+            // 12-18 更真实深沉丰满的阔叶行道树/老榕树（三球错落低面数 7×5 硬边块面球，兼顾造型立体感并削减 75% 树冠三角面稳保 90 帧）
             Part(p, CityMeshes.Cylinder(6), PM("#563c2a", 0.0018f), Vector3.zero, new Vector3(0.0022f, h * 0.56f, 0.0022f), "Trunk");
             var leaf = PM(new[] { "#2b5e36", "#356e40", "#3d7a47", "#255231" }[rng.Int(0, 3)]);
-            Part(p, CityMeshes.Sphere(), leaf, new Vector3(0, h * 0.44f, 0), new Vector3(r * 1.15f, r * 0.88f, r * 1.15f), "Crown", Quaternion.Euler(0, rng.Range(0, 360), 0));
-            Part(p, CityMeshes.Sphere(), leaf, new Vector3(r * 0.28f, h * 0.48f + r * 0.38f, r * 0.14f), new Vector3(r * 0.78f, r * 0.65f, r * 0.78f), "Crown2");
-            Part(p, CityMeshes.Sphere(), leaf, new Vector3(-r * 0.26f, h * 0.44f + r * 0.22f, -r * 0.18f), new Vector3(r * 0.72f, r * 0.58f, r * 0.72f), "Crown3");
+            var crownMesh = CityMeshes.Sphere(7, 5);
+            Part(p, crownMesh, leaf, new Vector3(0, h * 0.44f, 0), new Vector3(r * 1.15f, r * 0.88f, r * 1.15f), "Crown", Quaternion.Euler(0, rng.Range(0, 360), 0));
+            Part(p, crownMesh, leaf, new Vector3(r * 0.28f, h * 0.48f + r * 0.38f, r * 0.14f), new Vector3(r * 0.78f, r * 0.65f, r * 0.78f), "Crown2");
+            Part(p, crownMesh, leaf, new Vector3(-r * 0.26f, h * 0.44f + r * 0.22f, -r * 0.18f), new Vector3(r * 0.72f, r * 0.58f, r * 0.72f), "Crown3");
             Part(p, CityMeshes.Box(), PM("#6a5a48", 0.0012f), new Vector3(0, 0, 0), new Vector3(0.007f, 0.0013f, 0.007f), "Pit");   // 高出地面 0.5mm，不和地面同高（会闪）
         }
         static bool UsePalm(Zone z) => z != null && (z.harbor || (VrLevels.On && VrLevels.Cur.id is "1-2" or "2-1" or "2-2"));
@@ -862,9 +863,10 @@ namespace Monster
                 for (float ax = 0.24f; ax < z.w - 0.14f; ax += 0.50f)
                 {
                     if (!Free(z, ax, wb - 0.016f, 0.012f, 0.012f)) continue;
-                    Part(t, CityMeshes.Cylinder(6), iron, z.Point(ax, wb - 0.015f, 0.006f), new Vector3(0.005f, 0.16f, 0.005f), "MastPole");
-                    Part(t, CityMeshes.Box(), iron, z.Point(ax, wb - 0.015f, 0.164f), new Vector3(0.026f, 0.006f, 0.007f), "MastBar", Face(z, Vector2.up));
-                    Part(t, CityMeshes.Box(), floodLit, z.Point(ax, wb - 0.012f, 0.160f), new Vector3(0.021f, 0.0045f, 0.004f), "MastLamp", Face(z, Vector2.up));
+                    var mp = new GameObject("MastPole").transform; mp.SetParent(t, false); mp.position = z.Point(ax, wb - 0.015f, 0.006f);
+                    Part(mp, CityMeshes.Cylinder(6), iron, Vector3.zero, new Vector3(0.005f, 0.16f, 0.005f), "Pole");
+                    Part(mp, CityMeshes.Box(), iron, new Vector3(0, 0.158f, 0), new Vector3(0.026f, 0.006f, 0.007f), "MastBar", Face(z, Vector2.up));
+                    Part(mp, CityMeshes.Box(), floodLit, new Vector3(0, 0.154f, 0.003f), new Vector3(0.021f, 0.0045f, 0.004f), "MastLamp", Face(z, Vector2.up));
                 }
             }
             if (farShore)
@@ -1106,12 +1108,13 @@ namespace Monster
         // 12-18 全可破坏（举一反三）：除树之外，把路灯、红绿灯、公交亭、喷泉、塔吊、长椅、花池、垃圾箱、旗杆、霓虹灯柱全部纳入分块合批 + 可拆系统
         class TreeRec { public Transform cell; public Vector3 pos; public float r; public string kind; public bool taken; public readonly List<(Mesh mesh, Material mat, Matrix4x4 m)> parts = new(); }
         readonly List<TreeRec> treeRecs = new();
-        // 12-18 性能锁 90 帧：大区块合批（VR 全城从 ~100 碎格压至 ~16 区块，省去 250+ SetPass，受击拆件时仅重建命中单格）
-        const float TreeCell = 1.50f;
+        // 12-18 性能锁 90 帧：1.10m 甜点区块合批 + 脏格延迟重建免重算法线（兼顾极低 SetPass 与拆件零掉帧）
+        const float TreeCell = 1.10f;
+        readonly HashSet<Transform> dirtyPropCells = new();
         static readonly HashSet<string> BreakPropNames = new()
         {
             "Tree", "Palm", "Bush", "Lamp", "Signal", "BusShelter", "Fountain", "TowerCrane",
-            "Bench", "Dumpster", "FlagPole", "Planter", "PlazaPlanter", "NeonPylon"
+            "Bench", "Dumpster", "FlagPole", "Planter", "PlazaPlanter", "NeonPylon", "MastPole"
         };
         List<Transform> SplitTrees(Transform props, Zone z)
         {
@@ -1160,7 +1163,16 @@ namespace Monster
                     c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
                 }
             }
-            CombineStatic(cell);
+            // 运行时重建跳过昂贵的 BakeSmoothNormals（原始子网格已烘法线），大幅消除拆灯/拆树瞬间卡顿
+            CombineStatic(cell, false);
+        }
+
+        /// <summary>帧末统一刷脏格（每帧至多合并 1 次，同帧扫碎多件零卡顿）</summary>
+        public void FlushDirtyPropCells()
+        {
+            if (dirtyPropCells.Count == 0) return;
+            foreach (var cell in dirtyPropCells) if (cell) RebuildPropCell(cell);
+            dirtyPropCells.Clear();
         }
 
         /// <summary>在 p 附近 r 内摘一棵树（兼容旧接口：只摘 Tree / Palm）</summary>
@@ -1190,7 +1202,7 @@ namespace Monster
                 c.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var mr = c.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            RebuildPropCell(best.cell);
+            dirtyPropCells.Add(best.cell);
             return go;
         }
 
@@ -1221,7 +1233,7 @@ namespace Monster
 
         // ───────── 静态小件合并：按材质合成一个网格（路灯、树、红绿灯杆、停车场的车……）─────────
         static readonly Dictionary<Material, Material> mergedNoOutline = new();
-        static void CombineStatic(Transform root)
+        static void CombineStatic(Transform root, bool bakeSmooth = true)
         {
             var filters = root.GetComponentsInChildren<MeshFilter>();
             if (filters.Length == 0) return;
@@ -1237,7 +1249,7 @@ namespace Monster
             {
                 var mesh = new Mesh { name = "props_" + g.Key.name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
                 mesh.CombineMeshes(g.Select(x => x.ci).ToArray(), true, true);
-                CityMeshes.BakeSmoothNormals(mesh);
+                if (bakeSmooth) CityMeshes.BakeSmoothNormals(mesh);
                 mesh.RecalculateBounds();
                 var go = new GameObject("Merged_" + g.Key.name); go.transform.SetParent(root, false);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;

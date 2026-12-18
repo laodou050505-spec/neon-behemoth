@@ -87,7 +87,7 @@ namespace Monster.Game
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
             Perf.Begin("楼"); UpdateBuildings(dt);
             UpdateFalling(dt);
-            Perf.Begin("碎块"); UpdatePieces(dt); UpdateCratersAndStumps(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt); UpdateBarrier(dt);
+            Perf.Begin("碎块"); UpdatePieces(dt); UpdateCratersAndStumps(dt); builder?.FlushDirtyPropCells(); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt); UpdateBarrier(dt);
             UpdateRegrow(dt);
             UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
@@ -162,6 +162,7 @@ namespace Monster.Game
                 case "hurt": OnHurt(ev); break;
                 case "blast": AddBlast(ev.pos ?? Vector3.zero, ev.r); break;
                 case "chip": OnChip(ev); break;
+                case "pull_strain": OnPullStrain(ev); break;
                 case "ricochet": if (ev.pos.HasValue) OnRicochet(ev); break;
                 case "parry": if (ev.pos.HasValue) pow?.Show("smack", ev.pos.Value + Vector3.up * 0.03f); break;
                 case "tower_down": { var tb = B(game, ev.id); if (tb != null) pow?.Show("tower", tb.Base + Vector3.up * 0.14f); break; }
@@ -386,9 +387,17 @@ namespace Monster.Game
             else Crumble(b, go, ev.dir);
             if (ev.to == 0)
             {
+                // 12-18 楼塌改为厚重 3D 锯齿残桩 + 碎石焦土底垫（不再往楼基贴重复假黑蜘蛛弹坑贴纸），同步触发周边汽车防盗警报与小火
                 AddStump(b);
-                AddCrater(b.Base + b.zone.v * b.bodyOff, Mathf.Max(b.fw, b.fd) * 0.65f, b.kind == BuildingKind.House);
                 BreakStreetProps(b.Base, Mathf.Max(b.fw, b.fd) * 0.9f, ev.dir ?? Vector3.forward);
+                float alarmR = VrLevels.On ? 0.65f : 0.35f;
+                if (Traffic.TriggerCarAlarms(b.Base, alarmR, out var carPos) > 0 && Time.time > carAlarmAudioCd)
+                {
+                    carAlarmAudioCd = Time.time + 2.2f;
+                    MonsterAudio.Play("sfx_horn", carPos, 0.24f, 2.15f);
+                }
+                if (b.kind == BuildingKind.House && Random.value < 0.22f)
+                    AddSmallFire(b.Base + Vector3.up * 0.008f, Random.Range(6f, 10f));
                 if (b.kind == BuildingKind.Station)
                 {
                     AddOutage(b.Base, 0.65f * (VrLevels.On ? 1.6f : 1f), 999f);   // 12-18 电站被毁：周边整片街区瞬间停电
@@ -1384,7 +1393,13 @@ namespace Monster.Game
         {
             if (game.tut != null || game.result != null || game.Winning) return;
             voLeaveCd -= dt; voMiscCd -= dt;
-            if (!voStart && game.time > 1.5f) { voStart = true; MonsterAudio.Voice(VrLevels.On && VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start", true); }   // VR 每关有自己的开局广播
+            if (!voStart && game.time > 1.5f)
+            {
+                voStart = true;
+                // 12-18 VR 模式开场报道已在睁眼之前提前响起（VrEntry.IntroVoicePlayed），不重复播放；MR 模式照常播放
+                if (!VrLevels.On || !VrEntry.IntroVoicePlayed)
+                    MonsterAudio.Voice(VrLevels.On && VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start", true);
+            }
             float left = game.sealMax - game.seal;
             foreach (var (th, key) in new[] { (60f, "nuke60"), (30f, "nuke30"), (10f, "nuke10") })
                 if (voLastLeft > th && left <= th && game.time > 13) MonsterAudio.Voice(key, true);   // 时限短的关开局就不到 60 秒：不让报时打断开场广播
@@ -2318,18 +2333,78 @@ namespace Monster.Game
             pow?.Show("crash", p + Vector3.up * 0.03f);
         }
 
+        // 12-18 VR 模式连根拔楼结构感：拉扯蓄力期间楼身高频震颤 + 底座崩碎块/扬尘/火花/钢筋嘎吱断裂声
+        readonly Dictionary<int, (BuildingView v, Vector3 p0, Quaternion r0, float until, float k)> pullShakes = new();
+        void OnPullStrain(Ev ev)
+        {
+            var b = B(game, ev.id); var v = builder != null ? builder.View(ev.id) : null;
+            if (b == null || !v) return;
+            builder.Detach(v);
+            float k = Mathf.Clamp01(ev.r);
+            if (!pullShakes.TryGetValue(b.id, out var st)) st = (v, v.transform.position, v.transform.rotation, 0, k);
+            pullShakes[b.id] = (v, st.p0, st.r0, Time.time + 0.16f, k);
+            var bp = b.Base + Vector3.up * 0.008f;
+            float rad = Mathf.Max(b.fw, b.fd) * 0.55f;
+            AddDust(bp + new Vector3(Random.Range(-rad, rad), 0, Random.Range(-rad, rad)), 0.024f + k * 0.02f);
+            Sparks(bp + new Vector3(Random.Range(-rad, rad), 0.01f, Random.Range(-rad, rad)), 4 + Mathf.RoundToInt(k * 6), new Color(1f, 0.82f, 0.45f), 0.22f);
+            MonsterAudio.Play("sfx_creak", bp, 0.42f + k * 0.35f, 0.72f + k * 0.35f);
+            var tint = BuildingTint(b);
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = Random.value * Mathf.PI * 2f;
+                var d = new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang));
+                rubs.Add(new Rub
+                {
+                    p = bp + d * rad, s = Vector3.one * (b.modH * Random.Range(0.22f, 0.42f)), r = Random.rotation,
+                    v = d * Random.Range(0.06f, 0.16f) + Vector3.up * Random.Range(0.08f, 0.18f),
+                    spin = Random.insideUnitSphere * 11, z = b.zone, c = RubColor(tint), floor = b.zone.origin.y, check = 0.25f
+                });
+            }
+            Shake(0.08f + k * 0.14f);
+        }
+
         void UpdateCarried(float dt)
         {
+            // 推进 VR 拔楼蓄力震颤与松手回正
+            if (pullShakes.Count > 0)
+            {
+                var rm = new List<int>();
+                float now = Time.time;
+                foreach (var kv in pullShakes)
+                {
+                    var st = kv.Value;
+                    if (!st.v || !st.v.gameObject.activeInHierarchy || now > st.until)
+                    {
+                        if (st.v) st.v.transform.SetPositionAndRotation(st.p0, st.r0);
+                        rm.Add(kv.Key);
+                    }
+                    else
+                    {
+                        float amp = 0.004f + st.k * 0.009f;
+                        var j = new Vector3(Mathf.Sin(now * 68f + kv.Key) * amp, st.k * 0.018f, Mathf.Cos(now * 74f + kv.Key) * amp);
+                        st.v.transform.SetPositionAndRotation(st.p0 + j, st.r0 * Quaternion.Euler(Mathf.Sin(now * 45f) * 2.5f * st.k, 0, Mathf.Cos(now * 51f) * 2.5f * st.k));
+                    }
+                }
+                foreach (var id in rm) pullShakes.Remove(id);
+            }
             UpdateProps(dt);
             foreach (var h in game.held.Values)
                 if (h.kind == "chunk" && carried.TryGetValue(h.chunk, out var g) && h.hasPos)
                 {
-                    // 抓哪儿就提哪儿（原来是楼的正中间对到手上：抓楼脚的话整栋往下沉半截、插进桌子）；跟手略带一点缓冲，不抖
+                    // 抓哪儿就提哪儿；12-18 VR 模式拎起高楼带沉重惯性滞后感，不再像 MR 桌面小积木一样轻飘飘贴手
                     float gy = h.grabY >= 0 ? h.grabY : h.chunk.mods * h.chunk.modH * 0.5f;
                     var want = h.pos - Vector3.up * gy;
-                    // 12-09：跟手按落后多少自适应 —— 落后 1cm 以内带一点缓冲防抖，越落后跟得越紧，落后 4cm 以上直接贴到手上（快速甩手时楼不再拖在后面）
                     float lag = (want - g.position).magnitude;
-                    g.position = lag > 0.04f ? want : Vector3.Lerp(g.position, want, 1 - Mathf.Exp(-dt * Mathf.Lerp(30, 120, Mathf.Clamp01((lag - 0.01f) / 0.03f))));
+                    bool heavyVr = VrLevels.On && h.chunk.mods >= 2;
+                    if (heavyVr)
+                    {
+                        float k = 1 - Mathf.Exp(-dt * Mathf.Clamp(11f + lag * 45f, 10f, 32f));
+                        g.position = Vector3.Lerp(g.position, want, k);
+                    }
+                    else
+                    {
+                        g.position = lag > 0.04f ? want : Vector3.Lerp(g.position, want, 1 - Mathf.Exp(-dt * Mathf.Lerp(30, 120, Mathf.Clamp01((lag - 0.01f) / 0.03f))));
+                    }
                 }
             foreach (var f in game.flying)
                 if (f.kind == "chunk" && f.chunk != null && carried.TryGetValue(f.chunk, out var g)) { g.position = f.pos; g.rotation = Quaternion.Euler(f.spin * (dt * Mathf.Rad2Deg)) * g.rotation; }

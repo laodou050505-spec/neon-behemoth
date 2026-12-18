@@ -347,7 +347,7 @@ namespace Monster.Game
         float steamCd;
         void DrawPanicLights(float dt)
         {
-            float t = Time.time; bool blink = Mathf.Repeat(t * 1.6f, 1) < 0.5f, flash = Mathf.Repeat(t * 4f, 1) < 0.5f;
+            float t = Time.time; bool flash = Mathf.Repeat(t * 4f, 1) < 0.5f;
             steamCd -= dt; bool steam = steamCd <= 0; if (steam) steamCd = 0.22f;
             int smokeN = 0;
             foreach (var tr in Traffics)
@@ -360,8 +360,13 @@ namespace Monster.Game
                         float Lw = c.len * tr.scale;
                         bool brake = !c.abandoned && (c.panic == Traffic.PBrake || c.panic == Traffic.PWreck && c.panicT < 1.5f || c.panic == Traffic.PTail && c.panicT > 0 && c.v < 0.3f * tr.vmax);
                         if (c.alarmT > 0) c.alarmT = Mathf.Max(0, c.alarmT - dt);
-                        bool fastBlink = ((int)(Time.time * 9f) & 1) == 0;
-                        if (c.hazard > 0 && (c.alarmT > 0 ? fastBlink : blink)) CarLamps(c.t, Lw, HazardC, true, true);
+                        // 12-18 每辆车独立错峰双闪（独立相位 + 微差频率，杜绝全城齐刷刷同步闪烁）
+                        int cid = c.GetHashCode();
+                        float ph = (cid & 255) * 0.037f;
+                        float freq = 1.32f + ((cid >> 8) & 15) * 0.035f;
+                        bool carBlink = Mathf.Repeat(t * freq + ph, 1f) < 0.45f;
+                        bool fastBlink = Mathf.Repeat(t * 4.5f + ph, 1f) < 0.5f;
+                        if (c.hazard > 0 && (c.alarmT > 0 ? fastBlink : carBlink)) CarLamps(c.t, Lw, HazardC, true, true);
                         if (brake) CarLamps(c.t, Lw, BrakeC, false, true);
                         if (c.panic == Traffic.PRush && !c.abandoned && flash) CarLamps(c.t, Lw, HeadC, true, false);
                         // 12-18 路口应急封控警车：车顶红蓝爆闪警灯 + 车前两侧橙色路障锥（全走共享 FxBatch，零新增材质/DrawCall）
@@ -402,7 +407,13 @@ namespace Monster.Game
                         }
                     }
             }
-            if (blink) foreach (var d in ditches) if (d.t && (d.phase != 0 || d.age > 0.15f) && (Traffic.Halt || !(d.phase == 3 && d.age > 14f))) CarLamps(d.t, d.len, HazardC, true, true);   // 甩出去一瞬间起就打双闪
+            foreach (var d in ditches)
+            {
+                if (!d.t || (d.phase == 0 && d.age <= 0.15f) || (!Traffic.Halt && d.phase == 3 && d.age > 14f)) continue;
+                int did = d.GetHashCode();
+                if (Mathf.Repeat(t * (1.35f + (did & 15) * 0.03f) + (did & 255) * 0.041f, 1f) < 0.45f)
+                    CarLamps(d.t, d.len, HazardC, true, true);   // 打横弃车同样各自独立错峰双闪
+            }
         }
         /// <summary>车的四个角灯（前两盏 / 后两盏）：亮芯 + 一圈光晕。位置按模型包围盒的四角（公交、轿车长宽比不一样），大小按车宽</summary>
         void CarLamps(Transform t, float L, Color c, bool front, bool back)

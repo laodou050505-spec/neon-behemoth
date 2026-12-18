@@ -7,11 +7,12 @@ namespace Monster.Game
 {
     public partial class GameView
     {
-        // ═══════════ 1. 地面弹坑对象池（最多 48 个，外圈带 3D 向上翘起碎沥青翻边块环，全走共享 FxBatch）═══════════
-        class CraterRec { public Transform t; public Material m; public float alpha = 1, fade; public readonly List<(Matrix4x4 m, Color c)> rims = new(); }
+        // ═══════════ 1. 地面弹坑对象池（全局共享材质 + MaterialPropertyBlock 零运行时 new Material 防卡顿；外圈 3D 翘起碎沥青块）═══════════
+        class CraterRec { public Transform t; public MeshRenderer mr; public float alpha = 1, fade; public readonly List<(Matrix4x4 m, Color c)> rims = new(); }
         readonly List<CraterRec> craters = new();
-        const int CraterMax = 40;
-        static Texture2D craterTex, dentTex;
+        const int CraterMax = 36;
+        static Texture2D craterTex;
+        static Material craterSharedMat, dentSharedMat;
         static Mesh flatQuad;
 
         static Mesh FlatQuad()
@@ -34,10 +35,9 @@ namespace Monster.Game
         {
             if (craterTex) return craterTex;
             const int N = 128; var tex = new Texture2D(N, N, TextureFormat.RGBA32, true) { name = "crater_tex", wrapMode = TextureWrapMode.Clamp };
-            // 7 条非对称主裂纹 + 4 条短次裂纹（绝不呈规则花瓣状）
-            float[] mainA = { 0.12f, 0.95f, 1.88f, 2.61f, 3.55f, 4.42f, 5.48f };
-            float[] mainL = { 0.92f, 0.78f, 0.88f, 0.72f, 0.95f, 0.81f, 0.85f };
-            float[] subA  = { 0.54f, 2.24f, 4.02f, 5.05f };
+            // 12-18 彻底告别假黑蜘蛛洞贴纸：自然低对比灰黑焦土 + 细碎不规则龟裂纹 + 沥青颗粒渐变融入路面
+            float[] mainA = { 0.18f, 1.08f, 2.02f, 3.14f, 4.35f, 5.42f };
+            float[] mainL = { 0.86f, 0.72f, 0.82f, 0.68f, 0.88f, 0.76f };
             var px = new Color[N * N];
             for (int y = 0; y < N; y++)
                 for (int x = 0; x < N; x++)
@@ -45,42 +45,49 @@ namespace Monster.Game
                     float u = (x / (N - 1f)) * 2f - 1f, v = (y / (N - 1f)) * 2f - 1f;
                     float r = Mathf.Sqrt(u * u + v * v), ang = Mathf.Atan2(v, u);
                     if (ang < 0) ang += Mathf.PI * 2f;
-                    // 非周期多频凹凸轮廓，彻底打破圆整感
-                    float jag = 0.09f * Mathf.Sin(ang * 3f + 0.7f) + 0.06f * Mathf.Cos(ang * 5f - 1.3f) + 0.035f * Mathf.Sin(ang * 11f + 2.1f);
-                    float rn = r + jag;
-                    float core = 1f - SStep(0.18f, 0.42f, rn);
-                    float rim = Mathf.Exp(-Mathf.Pow((rn - 0.44f) / 0.085f, 2f));
-                    // 计算到最近锯齿裂纹线的角距（细锐折线而非宽瓣）
-                    float crack = 0f, crackEdge = 0f;
-                    float zig = Mathf.Sin(r * 26f + 0.4f) * 0.045f + Mathf.Cos(r * 41f) * 0.025f;
+                    float n1 = Mathf.PerlinNoise(x * 0.08f + 4.2f, y * 0.08f + 9.1f);
+                    float n2 = Mathf.PerlinNoise(x * 0.24f + 1.7f, y * 0.24f + 6.3f);
+                    float rn = r + (n1 - 0.5f) * 0.26f;
+                    // 柔和碎石焦土中心（不再死黑成墨团）
+                    float scorch = (1f - SStep(0.10f, 0.56f, rn)) * (0.65f + 0.35f * n2);
+                    float dustRing = Mathf.Exp(-Mathf.Pow((rn - 0.52f) / 0.14f, 2f)) * (0.5f + 0.5f * n2);
+                    // 细锐不规则龟裂纹（线宽更细、不呈辐射蜘蛛脚）
+                    float crack = 0f;
+                    float zig = (n1 - 0.5f) * 0.32f + Mathf.Sin(r * 22f) * 0.03f;
                     for (int i = 0; i < mainA.Length; i++)
                     {
-                        float d = Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, (mainA[i] + zig * (i % 2 == 0 ? 1f : -1f)) * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
-                        float arc = d * Mathf.Max(r, 0.15f);
-                        float lenFade = (1f - SStep(mainL[i] * 0.55f, mainL[i], r)) * SStep(0.18f, 0.30f, r);
-                        float w = Mathf.Lerp(0.024f, 0.007f, r);
-                        crack = Mathf.Max(crack, (1f - SStep(w * 0.4f, w, arc)) * lenFade);
-                        crackEdge = Mathf.Max(crackEdge, (1f - SStep(w, w * 2.2f, arc)) * lenFade * 0.75f);
+                        float d = Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, (mainA[i] + zig * ((i & 1) == 0 ? 1f : -1f)) * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
+                        float arc = d * Mathf.Max(r, 0.16f);
+                        float lenFade = (1f - SStep(mainL[i] * 0.45f, mainL[i], r)) * SStep(0.14f, 0.26f, r);
+                        float w = Mathf.Lerp(0.014f, 0.0045f, r);
+                        crack = Mathf.Max(crack, (1f - SStep(w * 0.35f, w, arc)) * lenFade);
                     }
-                    for (int i = 0; i < subA.Length; i++)
-                    {
-                        float d = Mathf.Abs(Mathf.DeltaAngle(ang * Mathf.Rad2Deg, (subA[i] - zig) * Mathf.Rad2Deg)) * Mathf.Deg2Rad;
-                        float arc = d * Mathf.Max(r, 0.15f);
-                        float lenFade = (1f - SStep(0.45f, 0.68f, r)) * SStep(0.28f, 0.38f, r);
-                        crack = Mathf.Max(crack, (1f - SStep(0.006f, 0.015f, arc)) * lenFade * 0.85f);
-                    }
-                    // 碎粒噪点让翻边有混凝土粗糙颗粒感
-                    float grain = Mathf.PerlinNoise(x * 0.25f + 3.1f, y * 0.25f + 7.4f);
-                    rim *= 0.68f + 0.48f * grain;
-                    float a = Mathf.Clamp01(core * 0.98f + rim * 0.88f + crack * 0.95f + crackEdge * 0.55f);
-                    a *= 1f - SStep(0.88f, 0.99f, r);
-                    Color col = new Color(0.05f, 0.045f, 0.055f);
-                    col = Color.Lerp(col, new Color(0.56f, 0.53f, 0.50f) * (0.85f + 0.3f * grain), Mathf.Clamp01(rim * 0.85f + crackEdge * 0.55f));
-                    col = Color.Lerp(col, new Color(0.025f, 0.025f, 0.03f), Mathf.Clamp01(crack * 0.94f + core * 0.85f));
+                    float a = Mathf.Clamp01(scorch * 0.78f + dustRing * 0.48f + crack * 0.85f);
+                    a *= 1f - SStep(0.84f, 0.98f, r);
+                    Color col = Color.Lerp(new Color(0.16f, 0.15f, 0.17f), new Color(0.42f, 0.40f, 0.39f), Mathf.Clamp01(dustRing * 0.9f + n2 * 0.35f));
+                    col = Color.Lerp(col, new Color(0.06f, 0.055f, 0.065f), Mathf.Clamp01(crack * 0.85f + (1f - SStep(0.05f, 0.26f, rn)) * 0.55f));
                     px[y * N + x] = new Color(col.r, col.g, col.b, a);
                 }
             tex.SetPixels(px); tex.Apply(true);
             return craterTex = tex;
+        }
+
+        static Material SharedCraterMat()
+        {
+            if (craterSharedMat) return craterSharedMat;
+            craterSharedMat = new Material(Shader.Find("Monster/ComicCard")) { name = "crater_shared", renderQueue = 3010 };
+            craterSharedMat.mainTexture = CraterTex();
+            craterSharedMat.color = Color.white;
+            return craterSharedMat;
+        }
+
+        static Material SharedDentMat()
+        {
+            if (dentSharedMat) return dentSharedMat;
+            dentSharedMat = new Material(Shader.Find("Monster/ComicCard")) { name = "wall_dent_shared", renderQueue = 3012 };
+            dentSharedMat.mainTexture = CraterTex();
+            dentSharedMat.color = new Color(0.92f, 0.91f, 0.94f, 0.94f);
+            return dentSharedMat;
         }
 
         /// <summary>在地面 p 处砸出一个永久弹坑（半径 r），附带碎沥青迸飞、偶发井盖弹跳与消防栓喷水</summary>
@@ -94,12 +101,11 @@ namespace Monster.Game
             var pos = new Vector3(p.x, gy + 0.0085f + (craters.Count % 7) * 0.00022f, p.z);
             var go = new GameObject("Crater"); go.transform.SetParent(fxRoot, false);
             go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, Random.Range(0f, 360f), 0));
+            // 360° 随机旋转打破重复感（严禁负缩放单面片触发背面剔除），共享材质避免运行时 new Material 卡顿
             go.transform.localScale = new Vector3(rad * 2f, 1f, rad * 2f);
             go.AddComponent<MeshFilter>().sharedMesh = FlatQuad();
-            var m = new Material(Shader.Find("Monster/ComicCard")) { name = "crater", renderQueue = 3010 };
-            m.mainTexture = CraterTex(); m.color = Color.white;
-            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
-            var crec = new CraterRec { t = go.transform, m = m };
+            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = SharedCraterMat(); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+            var crec = new CraterRec { t = go.transform, mr = mr };
             // 12-18 弹坑外圈 9 块向上翘起 22°–42° 的 3D 碎沥青/混凝土翻边块环（近看有真实立体坑沿体积感）
             for (int ri = 0; ri < 9; ri++)
             {
@@ -168,8 +174,9 @@ namespace Monster.Game
         class Hydrant { public Vector3 p; public float age, life, h, cd; }
         readonly List<Hydrant> hydrants = new();
 
-        // ═══════════ 3. 墙面拳坑凹痕（挥拳砸楼留坑，贴在对应楼层上随层倒而消失）═══════════
-        readonly List<(Transform t, Material m)> wallDents = new();
+        // ═══════════ 3. 墙面拳坑凹痕（挥拳砸楼留坑：精确贴合真实外墙最外沿，挂在 fxRoot 防被 Remerge 吞并且随宿主楼层坍塌自动销毁）═══════════
+        class WallDentRec { public Transform t, host; public Vector3 hostP0; }
+        readonly List<WallDentRec> wallDents = new();
         const int DentMax = 36;
         public void AddWallDent(Building b, int storeyIdx, Vector3 hitPos, Vector3 hitDir, float rad)
         {
@@ -179,39 +186,89 @@ namespace Monster.Game
             BuildingFoot(b, out var bc, out float hw, out float hd);
             var n = hitDir.sqrMagnitude > 1e-6f ? -new Vector3(hitDir.x, 0, hitDir.z).normalized : (hitPos - bc); n.y = 0;
             if (n.sqrMagnitude < 1e-6f) n = Vector3.forward; else n.Normalize();
-            // 贴到最接近受击方向的墙面最外沿（含阳台/凸窗），绝不浮空也不被阳台板遮挡
             float du = Vector3.Dot(n, b.zone.u), dv = Vector3.Dot(n, b.zone.v);
             Vector3 wallN = Mathf.Abs(du) > Mathf.Abs(dv) ? b.zone.u * Mathf.Sign(du) : b.zone.v * Mathf.Sign(dv);
-            float faceDist = Mathf.Abs(du) > Mathf.Abs(dv) ? hw : hd;
-            float wy = Mathf.Clamp(hitPos.y, b.Base.y + b.TopH(storeyIdx) + 0.006f, b.Base.y + b.TopH(storeyIdx + 1) - 0.006f);
-            var bodyMr = host.Find("Body")?.GetComponent<MeshRenderer>();
-            if (bodyMr != null)
+            Vector3 wallT = Vector3.Cross(Vector3.up, wallN).normalized;
+
+            // 以大楼静止基准位置 bc 与真实外墙半宽/半深（含窗框/装饰凸沿约 +13%，并用底层静止网格兜底）定位外墙最外沿，彻底杜绝钻墙或晃动吞坑
+            float halfSpan = Mathf.Max(Mathf.Abs(du) > Mathf.Abs(dv) ? hw : hd, (Mathf.Abs(du) > Mathf.Abs(dv) ? b.fw : b.fd) * 0.5f);
+            float outerSpan = halfSpan * 1.13f;
+            if (bv.storeys.Length > 0 && bv.storeys[0])
             {
-                var eb = bodyMr.bounds;
-                float proj = Mathf.Abs(Vector3.Dot(eb.extents, new Vector3(Mathf.Abs(wallN.x), Mathf.Abs(wallN.y), Mathf.Abs(wallN.z))));
-                float centerProj = Vector3.Dot(eb.center - bc, wallN);
-                faceDist = Mathf.Max(faceDist, centerProj + proj);
-                wy = eb.center.y;
+                foreach (var mf in bv.storeys[0].GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (!mf.sharedMesh) continue;
+                    var lb = mf.sharedMesh.bounds; var tr = mf.transform;
+                    for (int c = 0; c < 8; c++)
+                    {
+                        var lp = lb.center + Vector3.Scale(lb.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1));
+                        outerSpan = Mathf.Max(outerSpan, Vector3.Dot(tr.TransformPoint(lp) - bc, wallN));
+                    }
+                }
             }
-            var wp = new Vector3(bc.x, wy, bc.z) + wallN * (faceDist + 0.008f);
-            float sz = Mathf.Clamp(rad * 1.65f, 0.045f, Mathf.Min(hw, hd) * 0.95f);
-            var go = new GameObject("WallDent"); go.transform.SetParent(host, true);
-            // 先让平面法线 +Y 对齐墙面外法线 wallN，再绕法线自旋，确保严格贴墙不翻斜
-            var rot = Quaternion.LookRotation(wallN, Vector3.up) * Quaternion.Euler(90f, 0f, 0f) * Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.up);
-            go.transform.SetPositionAndRotation(wp, rot);
-            go.transform.localScale = new Vector3(sz, 1f, sz);
-            go.AddComponent<MeshFilter>().sharedMesh = FlatQuad();
-            var m = new Material(Shader.Find("Monster/ComicCard")) { name = "wall_dent", renderQueue = 3012 };
-            m.mainTexture = CraterTex(); m.color = new Color(0.95f, 0.94f, 0.96f, 0.96f);
-            var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
-            // 12-18 墙面拳坑 3D 破洞暗核：紧贴裂纹中央的不规则多面体深黑凹洞（无子件旋转，杜绝非均匀缩放父节点引发的斜切外凸）
-            var holeGo = new GameObject("WallHoleCore"); holeGo.transform.SetParent(go.transform, false);
-            holeGo.transform.localPosition = new Vector3(0, 0.0005f, 0);
-            holeGo.transform.localScale = new Vector3(0.32f, 0.0015f, 0.28f);
-            holeGo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Blob();
-            var hmr = holeGo.AddComponent<MeshRenderer>(); hmr.sharedMaterial = CityMaterials.Solid("#100e14"); hmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            wallDents.Add((go.transform, m));
-            while (wallDents.Count > DentMax) { var old = wallDents[0]; wallDents.RemoveAt(0); if (old.t) Destroy(old.t.gameObject); if (old.m) Destroy(old.m); }
+            float wy = Mathf.Clamp(hitPos.y, b.Base.y + b.TopH(storeyIdx) + 0.008f, b.Base.y + b.TopH(storeyIdx + 1) - 0.008f);
+            float maxOff = (Mathf.Abs(du) > Mathf.Abs(dv) ? b.fd : b.fw) * 0.20f;
+            float tOff = Mathf.Clamp(Vector3.Dot(hitPos - bc, wallT), -maxOff, maxOff);
+            var wp = new Vector3(bc.x, wy, bc.z) + wallN * (outerSpan + 0.0025f) + wallT * tOff;
+
+            float sz = Mathf.Clamp(rad * 1.75f, 0.052f, Mathf.Min(b.fw, b.fd) * 0.62f);
+            var rootGo = new GameObject("WallDent"); rootGo.transform.SetParent(fxRoot, false);
+            var faceRot = Quaternion.LookRotation(wallN, Vector3.up);
+            rootGo.transform.SetPositionAndRotation(wp, faceRot);
+            rootGo.transform.localScale = Vector3.one;
+
+            // 1) 贴墙碎裂与粉尘辐射层
+            var decalGo = new GameObject("WallCrack"); decalGo.transform.SetParent(rootGo.transform, false);
+            decalGo.transform.localRotation = Quaternion.Euler(90f, 0f, 0f) * Quaternion.AngleAxis(Random.Range(0f, 360f), Vector3.up);
+            decalGo.transform.localScale = new Vector3(sz, 1f, sz);
+            decalGo.AddComponent<MeshFilter>().sharedMesh = FlatQuad();
+            var mr = decalGo.AddComponent<MeshRenderer>(); mr.sharedMaterial = SharedDentMat(); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+
+            // 2) 不规则锯齿状 3D 破墙暗腔（深建筑灰，彻底告别扁圆纯黑饼）
+            var boxMesh = CityMeshes.Box();
+            var cavityMat = CityMaterials.Solid("#191b22");
+            float holeR = sz * 0.21f;
+            for (int k = 0; k < 3; k++)
+            {
+                var cg = new GameObject("Cavity"); cg.transform.SetParent(rootGo.transform, false);
+                float a = k * 58f + Random.Range(-18f, 18f);
+                cg.transform.localPosition = new Vector3(Random.Range(-0.18f, 0.18f) * holeR, Random.Range(-0.18f, 0.18f) * holeR, 0.0010f);
+                cg.transform.localRotation = Quaternion.Euler(0, 0, a);
+                cg.transform.localScale = new Vector3(holeR * Random.Range(0.90f, 1.25f), holeR * Random.Range(0.65f, 0.92f), 0.0020f);
+                cg.AddComponent<MeshFilter>().sharedMesh = boxMesh;
+                var cmr = cg.AddComponent<MeshRenderer>(); cmr.sharedMaterial = cavityMat; cmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            // 3) 破洞边缘向外崩裂的精致 3D 混凝土碎碴（浅灰断面与暗腔形成清晰立体层次）
+            var rimMat = CityMaterials.Solid("#7e7a74");
+            int nRim = 8;
+            for (int k = 0; k < nRim; k++)
+            {
+                float ang = (k + Random.Range(-0.22f, 0.22f)) * (Mathf.PI * 2f / nRim);
+                float rr = holeR * Random.Range(0.64f, 0.86f);
+                var rg = new GameObject("Rim"); rg.transform.SetParent(rootGo.transform, false);
+                rg.transform.localPosition = new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0020f);
+                rg.transform.localRotation = Quaternion.Euler(Random.Range(-18f, 18f), Random.Range(-18f, 18f), ang * Mathf.Rad2Deg + Random.Range(-22f, 22f));
+                rg.transform.localScale = new Vector3(holeR * Random.Range(0.30f, 0.50f), holeR * Random.Range(0.16f, 0.26f), Mathf.Clamp(holeR * 0.18f, 0.0018f, 0.0032f));
+                rg.AddComponent<MeshFilter>().sharedMesh = boxMesh;
+                var rmr = rg.AddComponent<MeshRenderer>(); rmr.sharedMaterial = rimMat; rmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            // 4) 从破洞内部斜探出的 3 根纤细暗锈钢筋
+            var barMat = CityMaterials.Solid("#3e3835");
+            for (int k = 0; k < 3; k++)
+            {
+                float ang = k * 2.1f + Random.Range(0f, 1.2f);
+                var bg = new GameObject("Rebar"); bg.transform.SetParent(rootGo.transform, false);
+                bg.transform.localPosition = new Vector3(Mathf.Cos(ang) * holeR * 0.28f, Mathf.Sin(ang) * holeR * 0.28f, 0.0032f);
+                bg.transform.localRotation = Quaternion.Euler(Random.Range(-30f, 30f), Random.Range(-30f, 30f), ang * Mathf.Rad2Deg);
+                bg.transform.localScale = new Vector3(0.0013f, holeR * Random.Range(0.58f, 0.90f), 0.0013f);
+                bg.AddComponent<MeshFilter>().sharedMesh = boxMesh;
+                var bmr = bg.AddComponent<MeshRenderer>(); bmr.sharedMaterial = barMat; bmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            wallDents.Add(new WallDentRec { t = rootGo.transform, host = host, hostP0 = host.position });
+            while (wallDents.Count > DentMax) { var old = wallDents[0]; wallDents.RemoveAt(0); if (old.t) Destroy(old.t.gameObject); }
         }
 
         // ═══════════ 4. 倒塌残桩与弯曲钢筋（12-18 升级：高低参差锯齿断墙 + 碎砖斜坡裙边 + 两段 L 形折弯暗锈钢筋，全走共享 FxBatch）═══════════
@@ -237,6 +294,8 @@ namespace Monster.Game
             var rng = new System.Random(b.id * 97 + 13);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
 
+            // 0) 灰黑碎石焦土废墟底垫（取代楼塌后生硬重复的假黑蜘蛛洞贴纸）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.003f, bc.z), rot, new Vector3(hw * 2.02f, 0.006f, hd * 2.02f)), new Color(0.20f, 0.19f, 0.21f, 1f)));
             // 1) 4–5 块高低参差、带断裂倾角的混凝土碎墙残块（彻底告别光滑规整长方体）
             Vector2[] slots = { new(-0.46f, -0.44f), new(0.45f, -0.42f), new(-0.44f, 0.45f), new(0.46f, 0.44f), new(0f, 0f) };
             for (int i = 0; i < slots.Length; i++)
@@ -339,7 +398,7 @@ namespace Monster.Game
                         });
                     AddDust(new Vector3(c.x, bb.min.y + 0.002f, c.z), 0.014f);
                 }
-                else if (kind == "Lamp" || kind == "Signal" || kind == "NeonPylon")
+                else if (kind == "Lamp" || kind == "Signal" || kind == "NeonPylon" || kind == "MastPole")
                 {
                     // 路灯 / 红绿灯 / 霓虹灯柱：蓝白电火花 + 短路滋滋声 + 杆体翻滚飞出 + 触发小范围停电闪烁
                     Sparks(c + Vector3.up * bb.extents.y * 0.6f, 12, new Color(0.55f, 0.9f, 1f), 0.32f);
@@ -477,17 +536,25 @@ namespace Monster.Game
                     });
                 }
             }
-            // 1. 弹坑淡出回收
+            // 1. 弹坑淡出回收（MaterialPropertyBlock 控透明度，零材质实例化）
             for (int i = craters.Count - 1; i >= 0; i--)
             {
                 var c = craters[i];
-                if (!c.t) { if (c.m) Destroy(c.m); craters.RemoveAt(i); continue; }
+                if (!c.t) { craters.RemoveAt(i); continue; }
                 if (c.fade > 0)
                 {
                     c.alpha -= dt * 0.8f;
-                    if (c.alpha <= 0) { Destroy(c.t.gameObject); if (c.m) Destroy(c.m); craters.RemoveAt(i); continue; }
-                    if (c.m) c.m.color = new Color(1, 1, 1, c.alpha);
+                    if (c.alpha <= 0) { Destroy(c.t.gameObject); craters.RemoveAt(i); continue; }
+                    if (c.mr) { c.mr.GetPropertyBlock(mpb); mpb.SetColor("_Color", new Color(1, 1, 1, c.alpha)); c.mr.SetPropertyBlock(mpb); }
                 }
+            }
+            // 1.5 墙面拳坑生命周期：宿主楼层坍塌、失活或被拔起搬离（>12cm）即自动销毁，避免被受击摇晃误删
+            for (int i = wallDents.Count - 1; i >= 0; i--)
+            {
+                var wd = wallDents[i];
+                if (!wd.t) { wallDents.RemoveAt(i); continue; }
+                if (!wd.host || !wd.host.gameObject.activeInHierarchy || (wd.host.position - wd.hostP0).sqrMagnitude > 0.014f)
+                { Destroy(wd.t.gameObject); wallDents.RemoveAt(i); }
             }
             // 2. 消防栓喷水柱
             for (int i = hydrants.Count - 1; i >= 0; i--)

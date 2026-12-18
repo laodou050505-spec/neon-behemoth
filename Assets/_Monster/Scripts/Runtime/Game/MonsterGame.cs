@@ -376,11 +376,11 @@ namespace Monster.Game
             if (down > speed * 0.7f) return ToppleAt(b, Mathf.Max(0, Mathf.Min(k, b.h - 1 - Mathf.FloorToInt(Mathf.Max(0, speed - 0.5f) * 2.2f))), null, "smash");   // 越用力拍掉越多层
             var flat = new Vector3(vel.x, 0, vel.z);
             var dir = flat.magnitude > 1e-4f ? flat.normalized : (Vector3?)null;
-            // 12-18 挥拳打高楼要有“砸出坑、碎玻璃、裂纹爬升”的扎实感：高楼（≥5层）首拳先砸出拳坑并累计结构损伤，再挥一拳或超重拳直接倾倒
-            if (b.kind == BuildingKind.House && b.h >= 5 && speed < 1.35f && b.dmg < 1.5f)
+            // 12-18 挥拳打楼必须清晰砸出墙面凹坑与碎窗裂纹：所有 ≥3 层民用楼首拳侧击必先轰出明显拳坑，再挥一拳才倾倒（不再因挥拳太快而跳过拳坑）
+            if (b.kind == BuildingKind.House && b.h >= 3 && b.dmg < 1.5f)
             {
                 b.dmg += 1.6f; b.hitCd = 0.22f; idle = 0; AddHeat(Cfg.HeatMod * 0.5f); Gain("mod", 1);
-                Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = 3 });
+                Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = 4 });
                 return true;
             }
             b.dmg = 0;
@@ -1171,9 +1171,14 @@ namespace Monster.Game
             if (o != null)
             {
                 var b2 = city.buildings.FirstOrDefault(x => CanLift(x) && InsideBuilding(x, h.pos, 0.04f) && InsideBuilding(x, o.pos, 0.04f));
-                if (b2 != null && Uproot("both", b2)) { var mp = (h.pos + o.pos) * 0.5f; held["both"].grabY = Mathf.Clamp(mp.y - b2.Base.y, 0, b2.TopH(b2.maxH)); HoldAt("both", mp); return true; }
+                if (b2 != null)
+                {
+                    // 12-18 VR 模式高楼（≥2层）不再一捏瞬间拎起，改为进入连根拔起蓄力过程（MR 照旧轻快拔起）
+                    if (VrLevels.On && b2.h >= 2) { BeginPull("both", b2, (h.pos + o.pos) * 0.5f, true); return true; }
+                    if (Uproot("both", b2)) { var mp = (h.pos + o.pos) * 0.5f; held["both"].grabY = Mathf.Clamp(mp.y - b2.Base.y, 0, b2.TopH(b2.maxH)); HoldAt("both", mp); return true; }
+                }
             }
-            // 单手从侧面握住一栋楼（11-11 用户）：手在楼侧面 3.5cm 内、低于楼顶 → 整栋拿起来（选水平距离最近的那栋）
+            // 单手从侧面握住一栋楼：MR 直接拔起；VR 仅矮建筑（1层）可直接抓，≥2 层高楼进入发力拔起蓄力（震颤+崩碎块+嘎吱断裂声）
             Building best = null; float bd = 9;
             foreach (var b in city.buildings)
             {
@@ -1181,8 +1186,62 @@ namespace Monster.Game
                 var d = h.pos - b.Base; d.y = 0;
                 if (d.magnitude < bd) { bd = d.magnitude; best = b; }
             }
-            if (best != null && Uproot(id, best)) { held[id].grabY = Mathf.Clamp(h.pos.y - best.Base.y, 0, best.TopH(best.maxH)); HoldAt(id, h.pos); return true; }
+            if (best != null)
+            {
+                if (VrLevels.On && best.h >= 2) { BeginPull(id, best, h.pos, false); return true; }
+                if (Uproot(id, best)) { held[id].grabY = Mathf.Clamp(h.pos.y - best.Base.y, 0, best.TopH(best.maxH)); HoldAt(id, h.pos); return true; }
+            }
             return false;
+        }
+
+        // ═══════════ 12-18 VR 拔楼三段结构感（预警震颤崩碎块 → 持续发力扯断钢筋 → 沉重离地）═══════════
+        class PullWork { public string side; public Building b; public float prog, y0, fxCd; public bool both; }
+        PullWork pullWork;
+        void BeginPull(string side, Building b, Vector3 handPos, bool both)
+        {
+            if (pullWork != null && pullWork.b == b) { pullWork.both |= both; return; }
+            pullWork = new PullWork { side = side, b = b, prog = 0.05f, y0 = handPos.y, fxCd = 0f, both = both };
+            Emit(new Ev { type = "pull_strain", id = b.id, pos = b.Base, r = 0.12f });
+        }
+        void TickPull(float dt, List<HandIn> live)
+        {
+            if (pullWork == null) return;
+            var pw = pullWork;
+            if (pw.b == null || !CanLift(pw.b) || held.ContainsKey("both") || (!pw.both && held.ContainsKey(pw.side))) { pullWork = null; return; }
+            HandIn L = Side(live, "left"), R = Side(live, "right"), H = pw.both ? null : Side(live, pw.side);
+            bool gripping; Vector3 curPos;
+            if (pw.both)
+            {
+                gripping = L != null && R != null && (L.pinch || L.grip || DistToSegXZ(pw.b.Base, L.palm, R.palm) < Mathf.Min(pw.b.fw, pw.b.fd) * 0.65f);
+                curPos = (L != null && R != null) ? (L.pos + R.pos) * 0.5f : pw.b.Base;
+            }
+            else
+            {
+                gripping = H != null && (H.pinch || H.grip) && InsideBuilding(pw.b, H.pos, 0.09f);
+                curPos = H != null ? H.pos : pw.b.Base;
+            }
+            if (!gripping) { pullWork = null; return; }
+            liftIntent.Add(pw.b.id);
+            float liftDy = Mathf.Max(0f, curPos.y - pw.y0);
+            // 持续握住并向上提拉：双手拔约 0.36s、单手拔约 0.50s，上拉位移越明显拔断越快
+            float rate = (pw.both ? 2.6f : 1.85f) + liftDy * 12f;
+            pw.prog = Mathf.Min(1f, pw.prog + dt * rate);
+            pw.fxCd -= dt;
+            if (pw.fxCd <= 0)
+            {
+                pw.fxCd = 0.11f;
+                Emit(new Ev { type = "pull_strain", id = pw.b.id, pos = pw.b.Base, r = pw.prog });
+            }
+            if (pw.prog >= 1f)
+            {
+                string key = pw.both ? "both" : pw.side;
+                var b = pw.b; pullWork = null;
+                if (Uproot(key, b))
+                {
+                    held[key].grabY = Mathf.Clamp(curPos.y - b.Base.y, 0, b.TopH(b.maxH));
+                    HoldAt(key, curPos);
+                }
+            }
         }
 
         // ═══════════ 环握（11-11 用户：为什么拿不起整栋楼）═══════════
@@ -1204,6 +1263,7 @@ namespace Monster.Game
         bool CanLift(Building b) => b.h > 0 && !(b.kind == BuildingKind.Station && b.armor > 1) && !HasShield(b);
         void TickWrap(float dt, List<HandIn> live)
         {
+            TickPull(dt, live);
             // 单手环握
             foreach (var h in live)
             {
@@ -1233,10 +1293,14 @@ namespace Monster.Game
                 bool squeeze = st.Item3 - span > 0.012f || span < best.Foot + 0.02f;                 // 往里收了 1.2cm，或手指已经贴到楼身
                 // 12-09 改版：只认“收手”这一个动作 —— 去掉了“环着不动停满 0.5 秒自动拿起”（手停在楼边想事情会被误拿）
                 float sp = h.vel.magnitude;
-                if (squeeze && st.Item2 > 0.08f && sp < 0.6f && Uproot(id, best))
+                if (squeeze && st.Item2 > 0.08f && sp < 0.6f)
                 {
-                    var hd = held[id]; hd.wrap = true; hd.span0 = Mathf.Max(span, 0.03f); hd.grabY = Mathf.Clamp(mid.y - best.Base.y, 0, best.TopH(best.maxH));
-                    HoldAt(id, mid); wrapState.Remove(id);
+                    if (VrLevels.On && best.h >= 2) { BeginPull(id, best, mid, false); wrapState.Remove(id); }
+                    else if (Uproot(id, best))
+                    {
+                        var hd = held[id]; hd.wrap = true; hd.span0 = Mathf.Max(span, 0.03f); hd.grabY = Mathf.Clamp(mid.y - best.Base.y, 0, best.TopH(best.maxH));
+                        HoldAt(id, mid); wrapState.Remove(id);
+                    }
                 }
             }
             // 双手抱：两只手掌一左一右夹住同一栋楼
@@ -1258,10 +1322,14 @@ namespace Monster.Game
             if (hugState.id != hug.id) Recog("both", "hug", pm);   // 认出“双手夹住了”
             hugState = hugState.id == hug.id ? (hug.id, hugState.t + dt, Mathf.Max(hugState.gmax, gap)) : (hug.id, 0f, gap);
             // 12-09 改版：双手抱也要“往里一夹”（两掌间距比刚夹住时缩了 1cm）才拿起，不再是夹着停 0.25 秒就自动拿
-            if (hugState.t > 0.06f && hugState.gmax - gap > 0.01f && L.vel.magnitude < 0.6f && R.vel.magnitude < 0.6f && Uproot("both", hug))
+            if (hugState.t > 0.06f && hugState.gmax - gap > 0.01f && L.vel.magnitude < 0.6f && R.vel.magnitude < 0.6f)
             {
-                var hd = held["both"]; hd.wrap = true; hd.span0 = gap; hd.grabY = Mathf.Clamp(pm.y - hug.Base.y, 0, hug.TopH(hug.maxH));
-                HoldAt("both", pm); hugState = (-1, 0, 0);
+                if (VrLevels.On && hug.h >= 2) { BeginPull("both", hug, pm, true); hugState = (-1, 0, 0); }
+                else if (Uproot("both", hug))
+                {
+                    var hd = held["both"]; hd.wrap = true; hd.span0 = gap; hd.grabY = Mathf.Clamp(pm.y - hug.Base.y, 0, hug.TopH(hug.maxH));
+                    HoldAt("both", pm); hugState = (-1, 0, 0);
+                }
             }
         }
 

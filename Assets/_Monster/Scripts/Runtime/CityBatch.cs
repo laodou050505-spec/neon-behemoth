@@ -67,7 +67,11 @@ namespace Monster
                 if (c.parts.Count < 2) continue;
                 var go = new GameObject("Chunk_" + c.mat.name); go.transform.SetParent(parent, false);
                 c.mf = go.AddComponent<MeshFilter>();
-                var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = c.mat; mr.shadowCastingMode = c.shadow;
+                var mr = go.AddComponent<MeshRenderer>();
+                // 12-18 屋顶细小水箱管线杂物关掉描边双 Pass，直接砍掉 ~24 万近景无用描边三角面
+                bool isRoofClutter = c.mat.name.Contains("roof_clutter");
+                mr.sharedMaterial = isRoofClutter ? NoOutline(c.mat) : c.mat;
+                mr.shadowCastingMode = isRoofClutter ? UnityEngine.Rendering.ShadowCastingMode.Off : c.shadow;
                 c.hasLod = c.parts.Any(p => LodMesh(p.r) != p.r.GetComponent<MeshFilter>().sharedMesh);
                 if (c.hasLod)
                 {
@@ -87,11 +91,11 @@ namespace Monster
             root.gameObject.AddComponent<CityLod>().builder = this;
         }
 
-        // 远处用哪个网格：楼模块换简化版；楼顶杂物、招牌、楼顶附件远处不画（null）；其余同一个
+        // 远处用哪个网格：楼模块换简化版；楼顶杂物、招牌、石材基座台阶、楼顶附件远处不画（null）；其余同一个
         static Mesh LodMesh(MeshRenderer r)
         {
             var m = r.GetComponent<MeshFilter>().sharedMesh;
-            if (r.name == "RoofClutter" || r.name.StartsWith("Sign") || r.name.StartsWith("Prop_")) return null;
+            if (r.name == "RoofClutter" || r.name.StartsWith("Sign") || r.name.StartsWith("Prop_") || r.name.StartsWith("Plinth")) return null;
             return ModuleSet.Lod1.TryGetValue(m, out var l) ? l : m;
         }
 
@@ -162,9 +166,9 @@ namespace Monster
             noOutline[m] = n; return n;
         }
 
-        // ───────── 远近切换：离玩家（相机）1.6 米以外的块用简化版；影子永远用简化版画 ─────────
+        // ───────── 远近切换：离玩家（相机）1.35 米以外的块用简化版去描边；影子永远用简化版画 ─────────
         readonly HashSet<Chunk> chunkLod1 = new();
-        public const float LodDistance = 1.6f;
+        public const float LodDistance = 1.35f;
         void ApplyLod(Chunk c, bool far)
         {
             if (far) chunkLod1.Add(c); else chunkLod1.Remove(c);
