@@ -816,24 +816,29 @@ namespace Monster
                     int lr = cell / 2;
                     float u0 = u0s[cell], u1 = u1s[cell];
                     float v1 = 1f - (lr * 160f + 8f) / 640f, v0 = 1f - ((lr + 1) * 160f - 8f) / 640f;
-                    var lm = new Mesh { name = "corp_logo_" + cell };
-                    float hw = lw * 0.5f, hh = lh * 0.5f;
-                    // 与 CityMeshes.SignQuad 相同绕序：从 +Z 面向看顺时针，+X 在屏幕左（放 u0），不背面剔除且不镜像
-                    lm.SetVertices(new[] { new Vector3(hw, -hh, 0), new Vector3(-hw, -hh, 0), new Vector3(-hw, hh, 0), new Vector3(hw, hh, 0) });
-                    lm.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
-                    lm.SetUVs(0, new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
-                    lm.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
-                    lm.RecalculateBounds();
+                    // 12-18 性能稳帧优化：全局复用 8 份单位 1x1 网格 + localScale，让整城写字楼 Logo 全面走 GPU Instancing 合批
+                    var lm = corpLogoMeshes[cell];
+                    if (!lm)
+                    {
+                        lm = new Mesh { name = "corp_logo_unit_" + cell };
+                        lm.SetVertices(new[] { new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) });
+                        lm.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+                        lm.SetUVs(0, new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
+                        lm.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                        lm.RecalculateBounds();
+                        corpLogoMeshes[cell] = lm;
+                    }
                     var posBack = mc + nL * (faceD + 0.0045f) + Vector3.up * localY;
                     var backGo = Part(topHost, CityMeshes.Box(), CityMaterials.Solid("#14171f"), posBack - Vector3.up * (lh * 0.5f), new Vector3(lw + 0.003f, lh + 0.003f, 0.0035f), "SignCorpBack_" + cell, rotL);
                     backGo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     var posL = mc + nL * (faceD + 0.0068f) + Vector3.up * localY;
-                    var lgo = Part(topHost, lm, corpLogoMat, posL, Vector3.one, "SignCorpLogo_" + cell, rotL);
+                    var lgo = Part(topHost, lm, corpLogoMat, posL, new Vector3(lw, lh, 1f), "SignCorpLogo_" + cell, rotL);
                     lgo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
             }
         }
         Material shopBoxMat, corpLogoMat; bool shopBoxEn;
+        static readonly Mesh[] corpLogoMeshes = new Mesh[8];
 
         // ───────── 楼上的涂鸦（11-08 用户：涂鸦可以贴在任何地方，比如贴在楼上）─────────
         // 约三成普通楼：楼顶刷一块大涂鸦（站着俯视城市最显眼）、朝玩家那一侧的侧墙贴海报 / 喷漆。

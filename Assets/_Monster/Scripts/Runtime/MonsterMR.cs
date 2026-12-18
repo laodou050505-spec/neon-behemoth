@@ -43,7 +43,22 @@ namespace Monster
             StartCoroutine(BuildWhenReady());
         }
 
-        void OnApplicationPause(bool paused) { if (!paused) ApplyPassthrough(); }
+        void OnApplicationPause(bool paused) { if (!paused) { ApplyPassthrough(); ApplyPerfTarget(); } }
+
+        // 12-18 真机稳 90 帧策略：显式向 PICO 申请 90Hz 刷新率 + CPU/GPU 持续高性能档（防止空闲降频导致开打瞬间掉帧）
+        bool perfLocked;
+        void ApplyPerfTarget()
+        {
+            if (Application.isEditor || !XRSettings.isDeviceActive) return;
+            try
+            {
+                PXR_Plugin.System.UPxr_SetSystemDisplayFrequency(90f);
+                PXR_System.SetPerformanceLevels(PxrPerfSettings.CPU, PxrSettingsLevel.SUSTAINED_HIGH);
+                PXR_System.SetPerformanceLevels(PxrPerfSettings.GPU, PxrSettingsLevel.SUSTAINED_HIGH);
+                if (!perfLocked) { perfLocked = true; Debug.Log("[怪兽][性能] 已向头显申请 90Hz + CPU/GPU SUSTAINED_HIGH 稳帧档位"); }
+            }
+            catch (System.Exception e) { Debug.LogWarning("[怪兽][性能] 申请高刷新率/性能档位跳过：" + e.Message); }
+        }
 
         // 12-09 改版方案：系统重置位置（长按 Home 回中）后城市跟着重新对齐 —— 回中会把整个追踪空间挪到玩家当前的位置 / 朝向，
         // 不处理的话城市还留在旧坐标里（跑到身边、身后，甚至压在身上）。两路都接：PICO 自己的回中回调 + Unity 的追踪原点变化事件；
@@ -67,6 +82,7 @@ namespace Monster
 
         void ApplyPassthrough()
         {
+            ApplyPerfTarget();
             if (VrLevels.On)
             {
                 // 12-10 VR「全境沉浸」：关透视、全不透明，远景要看到地平线（远裁剪面 200m）；系统边界照常显示（保留安全提示）
@@ -513,17 +529,31 @@ namespace Monster
         // ───────── 性能读数 ─────────
         int frames, slow; float acc, worst, cpuAcc, gpuAcc; int timed;
         readonly FrameTiming[] ft = new FrameTiming[1];
+        int drop90, smoothWins; bool fovBoosted;
         void Measure()
         {
             float dt = Time.unscaledDeltaTime;
-            frames++; acc += dt; worst = Mathf.Max(worst, dt); Monster.Game.Perf.Frame(); if (dt > 0.02f) slow++;
+            frames++; acc += dt; worst = Mathf.Max(worst, dt); Monster.Game.Perf.Frame(); if (dt > 0.02f) slow++; if (dt > 0.0135f) drop90++;
             FrameTimingManager.CaptureFrameTimings();
             if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { cpuAcc += (float)ft[0].cpuFrameTime; gpuAcc += (float)ft[0].gpuFrameTime; timed++; }
             if (acc < 5f) return;
             float fps = frames / acc;
+            // 12-18 动态注视点护帧兜底：默认 Med 保清晰描边；若重度战斗连续掉出 90 帧则自动切 High 护帧，恢复流畅后平稳切回 Med
+            if (!Application.isEditor && XRSettings.isDeviceActive && built)
+            {
+                var pxr = GetComponent<PXR_Manager>();
+                if (pxr)
+                {
+                    if (!fovBoosted && (fps < 82f || drop90 >= 14))
+                    { pxr.foveationLevel = FoveationLevel.High; fovBoosted = true; smoothWins = 0; Debug.Log("[怪兽][性能] 负载偏高 → 注视点自动切 High 护 90 帧"); }
+                    else if (fovBoosted && fps >= 87f && drop90 <= 3)
+                    { if (++smoothWins >= 2) { pxr.foveationLevel = FoveationLevel.Med; fovBoosted = false; smoothWins = 0; Debug.Log("[怪兽][性能] 帧率恢复平稳 → 注视点切回 Med"); } }
+                    else smoothWins = 0;
+                }
+            }
             string line = $"FPS {fps:0} | 最慢一帧 {worst * 1000:0}ms 超过 20ms 的 {slow} 帧 | CPU {(timed > 0 ? cpuAcc / timed : 0):0.0}ms | GPU {(timed > 0 ? gpuAcc / timed : 0):0.0}ms" + (built ? "" : " | 生成中");
             if (game != null) line += " | " + Monster.Game.Perf.Report(frames);   // 各段脚本耗时、垃圾内存、场上数量（见 Perf.cs）
-            slow = 0;
+            slow = 0; drop90 = 0;
             Debug.Log("[怪兽][性能] " + line);
             if (stats) stats.text = line;
             frames = 0; acc = 0; worst = 0; cpuAcc = 0; gpuAcc = 0; timed = 0;

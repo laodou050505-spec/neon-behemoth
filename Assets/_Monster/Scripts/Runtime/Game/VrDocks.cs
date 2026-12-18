@@ -17,7 +17,7 @@ namespace Monster.Game
     {
         class Box
         {
-            public Transform t, hint; public Vector3 c0, p0, size; public Quaternion r0; public Material hintMat;
+            public Transform t, hint; public Vector3 c0, p0, size; public Quaternion r0; public Renderer[] hintRs;
             public float hintK, wob; public bool gone, creaked;
         }
         class Beacon { public Material m; public Vector3 p; public float litAt = -1, ph, flick = -9; public Transform g; }
@@ -34,7 +34,8 @@ namespace Monster.Game
         readonly List<Crane> cranes = new(); readonly List<Moored> moored = new(); readonly List<Traffic> boats = new();
         readonly List<SinkBoat> sinkingBoats = new(); readonly List<WreckBox> wreckBoxes = new();
         readonly Dictionary<Traffic.Car, int> boatDmg = new();
-        MaterialPropertyBlock wreckMpb;
+        Material sharedHintMat;
+        MaterialPropertyBlock wreckMpb, hintMpb;
         const int WreckBoxMax = 18;
         GameView view; MonsterGame game; CityBuilder builder; Vector3 seaDir = Vector3.left; float waterY, cityK = 1;
         const int CraneHp = 2;
@@ -100,14 +101,15 @@ namespace Monster.Game
         public int Beacons => beacons.Count;
         public void LightAll() { foreach (var b in beacons) if (b.litAt < 0) b.litAt = -99; }
 
-        // 描边：沿箱子十二条棱各一根细亮条（局部坐标，跟着箱子晃）
+        // 描边：沿箱子十二条棱各一根细亮条（12-18 稳帧优化：全部箱子共用同一份共享材质 + MPB，零重复材质）
         void MakeHint(Box b, Bounds lb)
         {
             var h = new GameObject("Hint").transform; h.SetParent(b.t, false); b.hint = h;
-            var mat = new Material(CityMaterials.GlowShader) { name = "container_hint" }; mat.SetColor("_Color", HintC); b.hintMat = mat;
+            if (!sharedHintMat) { sharedHintMat = new Material(CityMaterials.GlowShader) { name = "container_hint_shared", enableInstancing = true }; sharedHintMat.SetColor("_Color", HintC); }
             var sc = b.t.lossyScale; float tk = 0.0022f;   // 世界尺寸 2.2mm
             var tl = new Vector3(tk / Mathf.Max(1e-5f, sc.x), tk / Mathf.Max(1e-5f, sc.y), tk / Mathf.Max(1e-5f, sc.z));
             var e = lb.extents + tl * 0.6f; var c = lb.center;
+            var list = new List<Renderer>(12);
             for (int ax = 0; ax < 3; ax++)
                 for (int s1 = -1; s1 <= 1; s1 += 2)
                     for (int s2 = -1; s2 <= 1; s2 += 2)
@@ -118,8 +120,10 @@ namespace Monster.Game
                         if (ax == 2) { pos += new Vector3(s1 * e.x, s2 * e.y, 0); size.z = e.z * 2 + tl.z; }
                         var g = GameObject.CreatePrimitive(PrimitiveType.Cube); Destroy(g.GetComponent<Collider>()); g.name = "Edge";
                         g.transform.SetParent(h, false); g.transform.localPosition = pos; g.transform.localScale = size;
-                        var r = g.GetComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+                        var r = g.GetComponent<MeshRenderer>(); r.sharedMaterial = sharedHintMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+                        list.Add(r);
                     }
+            b.hintRs = list.ToArray();
             h.gameObject.SetActive(false);
         }
 
@@ -544,7 +548,12 @@ namespace Monster.Game
                     float ang = b.hintK * (2.2f + Mathf.Sin(b.wob * 9) * 0.8f);
                     var rot = Quaternion.AngleAxis(-ang, side);
                     b.t.SetPositionAndRotation(pivot + rot * (b.p0 - pivot) + Vector3.up * 0.002f * b.hintK, rot * b.r0);
-                    b.hintMat.SetColor("_Color", HintC * (b.hintK * (0.75f + 0.25f * Mathf.Sin(now * 18))));
+                    if (b.hintRs != null)
+                    {
+                        hintMpb ??= new MaterialPropertyBlock();
+                        hintMpb.SetColor("_Color", HintC * (b.hintK * (0.75f + 0.25f * Mathf.Sin(now * 18))));
+                        for (int ri = 0; ri < b.hintRs.Length; ri++) if (b.hintRs[ri]) b.hintRs[ri].SetPropertyBlock(hintMpb);
+                    }
                 }
                 else if (b.hint.gameObject.activeSelf) { b.hint.gameObject.SetActive(false); b.t.SetPositionAndRotation(b.p0, b.r0); b.creaked = false; }
             }
@@ -563,7 +572,7 @@ namespace Monster.Game
         void OnDestroy()
         {
             if (view) view.propSources.Remove(this);
-            foreach (var b in boxes) if (b.hintMat) Destroy(b.hintMat);
+            if (sharedHintMat) Destroy(sharedHintMat);
             foreach (var bc in beacons) if (bc.m) Destroy(bc.m);
             foreach (var c in cranes) foreach (var ob in c.obs) Traffic.Obstacles.Remove(ob);
         }

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: ByteDance.PICO.XR::ByteDance.PICO.XR.PXR_Settings
   appMode: 0
   stereoRenderingModeAndroid: 1
-  systemDisplayFrequency: 0
+  systemDisplayFrequency: 2
   optimizeBufferDiscards: 1
   enableAppSpaceWarp: 0
   systemSplashScreen: {fileID: 0}

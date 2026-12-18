@@ -178,6 +178,19 @@ namespace Monster.Game
         class WallDentRec { public Transform t, host; public Vector3 hostP0; }
         readonly List<WallDentRec> wallDents = new();
         const int DentMax = 36;
+        static readonly Dictionary<Mesh, Vector3[]> meshSampleCache = new();
+        static Vector3[] SampleMeshVerts(Mesh mesh)
+        {
+            if (meshSampleCache.TryGetValue(mesh, out var arr)) return arr;
+            var vs = mesh.vertices;
+            int step = Mathf.Max(1, vs.Length / 140);
+            int cnt = (vs.Length + step - 1) / step;
+            arr = new Vector3[cnt];
+            for (int i = 0, o = 0; i < vs.Length; i += step) arr[o++] = vs[i];
+            if (meshSampleCache.Count > 256) meshSampleCache.Clear();
+            meshSampleCache[mesh] = arr;
+            return arr;
+        }
         public void AddWallDent(Building b, int storeyIdx, Vector3 hitPos, Vector3 hitDir, float rad)
         {
             if (b == null || builder == null) return;
@@ -205,10 +218,9 @@ namespace Monster.Game
                 var mesh = mf.sharedMesh; var tr = mf.transform;
                 if (mesh.isReadable && mesh.vertexCount > 0)
                 {
-                    var vs = mesh.vertices;
-                    int step = Mathf.Max(1, vs.Length / 180);
+                    var vs = SampleMeshVerts(mesh);
                     float maxInBand = -9f;
-                    for (int vi = 0; vi < vs.Length; vi += step)
+                    for (int vi = 0; vi < vs.Length; vi++)
                     {
                         var vp = tr.TransformPoint(vs[vi]);
                         if (Mathf.Abs(vp.y - wy) > Mathf.Max(0.024f, b.modH * 0.35f)) continue;

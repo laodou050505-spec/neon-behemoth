@@ -155,7 +155,7 @@ namespace Monster.Game
             MonsterAudio.OnEvent(ev, game); VoiceEvent(ev); HitStopFor(ev);
             switch (ev.type)
             {
-                case "recog": if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0; if (handView) handView.Flash(ev.cause); break;
+                case "recog": FindHand()?.Flash(ev.cause); break;
                 case "collapse": OnCollapse(ev); break;
                 case "ignite": { var v = builder.View(ev.id); if (v) { builder.Detach(v); builder.QueueRemerge(v); } break; }
                 case "regrow": Regrow(ev.id); break;
@@ -2540,7 +2540,17 @@ namespace Monster.Game
             }
         }
         readonly Dictionary<int, (Building b, float nextDrop)> leaningBldgs = new();
-        float rageSparkCd;
+        HandView FindHand()
+        {
+            if (handView) return handView;
+            if (Time.time < handLookCd) return null;
+            handLookCd = Time.time + 1.5f;
+            foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) { handView = hv0; break; }
+            return handView;
+        }
+        float handLookCd, rageSparkCd;
+        readonly List<int> tmpRmIds = new();
+        readonly List<int> tmpKeys = new();
 
         // 12-18 VR 模式连根拔楼结构感：拉扯蓄力期间楼身高频震颤 + 底座崩碎块/扬尘/火花/钢筋嘎吱断裂声
         readonly Dictionary<int, (BuildingView v, Vector3 p0, Quaternion r0, float until, float k)> pullShakes = new();
@@ -2558,12 +2568,12 @@ namespace Monster.Game
             Sparks(bp + new Vector3(Random.Range(-rad, rad), 0.01f, Random.Range(-rad, rad)), 4 + Mathf.RoundToInt(k * 6), new Color(1f, 0.82f, 0.45f), 0.22f);
             MonsterAudio.Play("sfx_creak", bp, 0.42f + k * 0.35f, 0.72f + k * 0.35f);
             // 12-18 拔楼蓄力时巨兽双爪脉动发亮、指缝迸过载电弧与扬尘
-            if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0;
-            if (handView)
+            var hvPull = FindHand();
+            if (hvPull)
             {
-                handView.Surge("both", 0.35f + k * 0.65f);
+                hvPull.Surge("both", 0.35f + k * 0.65f);
                 for (int s = 0; s < 2; s++)
-                    if (handView.TryPalmWorld(s == 1, out var hp))
+                    if (hvPull.TryPalmWorld(s == 1, out var hp))
                         Sparks(hp, 2 + Mathf.RoundToInt(k * 3), new Color(0.55f, 0.92f, 1f), 0.16f);
             }
             var tint = BuildingTint(b);
@@ -2583,10 +2593,10 @@ namespace Monster.Game
 
         void UpdateCarried(float dt)
         {
-            // 推进 VR 拔楼蓄力震颤与松手回正
+            // 推进 VR 拔楼蓄力震颤与松手回正（零 GC 复用缓存列表）
             if (pullShakes.Count > 0)
             {
-                var rm = new List<int>();
+                tmpRmIds.Clear();
                 float now = Time.time;
                 foreach (var kv in pullShakes)
                 {
@@ -2594,7 +2604,7 @@ namespace Monster.Game
                     if (!st.v || !st.v.gameObject.activeInHierarchy || now > st.until)
                     {
                         if (st.v) st.v.transform.SetPositionAndRotation(st.p0, st.r0);
-                        rm.Add(kv.Key);
+                        tmpRmIds.Add(kv.Key);
                     }
                     else
                     {
@@ -2605,18 +2615,19 @@ namespace Monster.Game
                         st.v.transform.SetPositionAndRotation(st.p0 + j, st.r0 * Quaternion.Euler(Mathf.Sin(now * 38f) * 3.2f * st.k, 0, Mathf.Cos(now * 44f) * 3.2f * st.k));
                     }
                 }
-                foreach (var id in rm) pullShakes.Remove(id);
+                for (int i = 0; i < tmpRmIds.Count; i++) pullShakes.Remove(tmpRmIds[i]);
             }
-            // 12-18 临断微倾大楼持续掉落零星混凝土碎屑与嘎吱预警（大厦将倾张力）
+            // 12-18 临断微倾大楼持续掉落零星混凝土碎屑与嘎吱预警（零 GC 复用列表）
             if (leaningBldgs.Count > 0)
             {
                 float now = Time.time;
-                var rmL = new List<int>();
-                var keys = new List<int>(leaningBldgs.Keys);
-                foreach (var id in keys)
+                tmpRmIds.Clear(); tmpKeys.Clear();
+                foreach (var k in leaningBldgs.Keys) tmpKeys.Add(k);
+                for (int i = 0; i < tmpKeys.Count; i++)
                 {
+                    int id = tmpKeys[i];
                     var st = leaningBldgs[id];
-                    if (st.b == null || st.b.h <= 0) { rmL.Add(id); continue; }
+                    if (st.b == null || st.b.h <= 0) { tmpRmIds.Add(id); continue; }
                     if (now >= st.nextDrop)
                     {
                         var sp = st.b.Base + Vector3.up * (st.b.TopH(st.b.h) * Random.Range(0.45f, 0.92f)) + Random.insideUnitSphere * (st.b.Foot * 0.38f);
@@ -2630,16 +2641,16 @@ namespace Monster.Game
                         leaningBldgs[id] = (st.b, now + Random.Range(0.55f, 1.05f));
                     }
                 }
-                foreach (var id in rmL) leaningBldgs.Remove(id);
+                for (int i = 0; i < tmpRmIds.Count; i++) leaningBldgs.Remove(tmpRmIds[i]);
             }
             // 12-18 满怒实体化反馈：双掌自然间歇迸出紫粉等离子电弧火星，不用塑料 UI 弹窗提醒
             if (game != null && game.rage >= Cfg.RageMax * 0.99f && Time.time >= rageSparkCd)
             {
                 rageSparkCd = Time.time + 0.22f;
-                if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0;
-                if (handView)
+                var hvRage = FindHand();
+                if (hvRage)
                     for (int s = 0; s < 2; s++)
-                        if (handView.TryPalmWorld(s == 1, out var hp))
+                        if (hvRage.TryPalmWorld(s == 1, out var hp))
                             Sparks(hp, 2, new Color(1f, 0.35f, 0.95f), 0.14f);
             }
             UpdateProps(dt);
