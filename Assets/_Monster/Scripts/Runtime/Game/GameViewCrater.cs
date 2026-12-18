@@ -234,6 +234,13 @@ namespace Monster.Game
                     r.GetPropertyBlock(mpb);
                     mpb.SetFloat("_Damage", nv);
                     r.SetPropertyBlock(mpb);
+                    // 12-18 举一反三：挂在受击楼层上的霓虹招牌/广告牌同步迸火花、短路滋滋作响，重损时歪斜熄灭（VR + MR 通用）
+                    if (r.name.Contains("Sign") || (r.sharedMaterial && r.sharedMaterial.name.Contains("sign")))
+                    {
+                        Sparks(r.bounds.center, 8, new Color(0.55f, 0.95f, 1f), 0.28f);
+                        MonsterAudio.Play("sfx_neon", r.bounds.center, 0.3f, 0.6f);
+                        if (nv >= 0.6f) r.transform.localRotation *= Quaternion.Euler(0, 0, ((b.seed + k) % 2 == 0 ? 1f : -1f) * 11f);
+                    }
                 }
             }
             builder.QueueRemerge(bv);

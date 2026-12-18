@@ -82,7 +82,7 @@ namespace Monster.Game
             // 大屏 + 铁框不挂进楼层（楼层会被合批，屏上的字会被合成死网格）：记住所在的那层，那层塌了大屏迸火花、黑屏、跟着掉下去碎掉
             int k = bd.StoreyAt(screenH);
             var hs = screen ? screen.GetComponent<HqScreen>() : null;
-            if (hs) { hs.host = storeys[k]; hs.frame = frame; hs.view = g; }
+            if (hs) { hs.host = storeys[k]; hs.frame = frame; hs.view = g; hs.hq = bd; g.hittables.Add(hs); }
             Hq = bd;
             // 12-18 总部大型能量护盾 + 所有防御塔能量连线（全部塔倒下前保护总部，单塔倒断线削弱，末塔倒 0.65s 预警碎裂）
             if (city.towers.Count > 0)
@@ -90,79 +90,242 @@ namespace Monster.Game
         }
     }
 
-    /// <summary>总部正面的大屏：深色底 + 霓虹字。Show 切内容（带一下花屏换台）；Glitch 花屏一下；Alarm 红色呼吸</summary>
-    public class HqScreen : MonoBehaviour
+    /// <summary>
+    /// 12-18 总部正面巨型 LED 大屏（设计贴图 + ScreenGlitch 着色器 + 三段受击故障过程）：
+    ///   · 常态展示集团视觉设计画面（hq_corp_zh/en），警戒切红黑斜纹最终防线画面（hq_alert_zh/en），随中英语言自动切换；
+    ///   · 实现 GameView.IHittable，可被手拍、扔物、爆炸直接击打：
+    ///     1 击 → 剧烈花屏撕裂+RGB偏色+受击点局部坏块与蜘蛛网裂纹；
+    ///     2 击 → 大面积黑屏坏块+高频闪烁+持续冒火花与黑烟；
+    ///     3 击 → 整屏熄灭发黑+持续黑烟+半边脱扣歪挂在楼上晃动；
+    ///     4 击或楼层倒塌 → 连同铁框脱落坠毁成瓦砾！
+    /// </summary>
+    public class HqScreen : MonoBehaviour, GameView.IHittable
     {
-        Material bg; TextMeshPro big, small; float w, h, glitchT = -1, onT = -1; bool on, alarm, dying; string nextBig, nextSmall; Color nextCol;
-        static readonly Color Off = new(0.02f, 0.02f, 0.04f), Base = new(0.05f, 0.05f, 0.14f);
+        Material mat; MeshRenderer panelMr; Transform panelTr;
+        Texture2D texCorp, texAlert; bool loadedEn;
+        float w, h, glitchT = -1, onT = -1, hitCd, sparkCd, smokeCd, hangT;
+        bool on, alarm, dying, nextAlarm, hanging, dropped;
+        int dmgStage;   // 0=完好 1=花屏轻损 2=大面积坏块闪烁 3=熄灭歪挂 4=坠落
+        Vector2 hitUV = new(0.5f, 0.5f);
+        static Mesh screenQuad;
+        public Transform host, frame; public GameView view; public Building hq; bool hostGone;
+
+        static Mesh ScreenQuad(float w, float h)
+        {
+            var m = new Mesh { name = "hq_screen_quad" };
+            float hw = w * 0.5f, hh = h * 0.5f;
+            // 面向 -Z（玩家方向），左 -X -> u=0，右 +X -> u=1，保证文字与标志正向不镜像
+            m.SetVertices(new[] { new Vector3(-hw, -hh, 0), new Vector3(hw, -hh, 0), new Vector3(hw, hh, 0), new Vector3(-hw, hh, 0) });
+            m.SetNormals(new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back });
+            m.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) });
+            m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
+            m.RecalculateBounds();
+            return m;
+        }
+
+        void EnsureTextures()
+        {
+            if (texCorp != null && loadedEn == Loc.En) return;
+            loadedEn = Loc.En;
+            string suf = loadedEn ? "en" : "zh";
+            texCorp = Resources.Load<Texture2D>("Signs/hq_corp_" + suf) ?? Resources.Load<Texture2D>("Signs/hq_corp_zh");
+            texAlert = Resources.Load<Texture2D>("Signs/hq_alert_" + suf) ?? Resources.Load<Texture2D>("Signs/hq_alert_zh");
+            if (mat) mat.mainTexture = alarm ? (texAlert ?? texCorp) : (texCorp ?? texAlert);
+        }
+
         public void Make(Vector3 center, Quaternion faceAway, float w, float h)
         {
             this.w = w; this.h = h;
-            // 本地 −Z 朝玩家（和 NeonKit 的牌子一样）：faceAway = 朝楼里
             transform.SetPositionAndRotation(center, faceAway);
-            bg = NeonKit.Mat(Off, 3000);
-            NeonKit.Shape(transform, "Panel", NeonKit.RoundRect(w, h, 0.004f), Vector3.zero, bg);
-            big = NeonKit.Text(transform, new Vector3(0, h * 0.08f, -0.002f), 110, NeonKit.Pink, 3002);
-            small = NeonKit.Text(transform, new Vector3(0, -h * 0.26f, -0.002f), 48, NeonKit.Cyan, 3002);
-            foreach (var t in new[] { big, small }) { t.transform.localScale = Vector3.one * 0.01f; t.text = ""; }
+            var sh = Shader.Find("Monster/ScreenGlitch") ?? Shader.Find("Monster/ComicCard");
+            mat = new Material(sh) { name = "hq_screen_mat" };
+            EnsureTextures();
+            mat.mainTexture = texCorp ?? texAlert;
+            mat.SetFloat("_Off", 1f);
+            var go = new GameObject("Panel"); go.transform.SetParent(transform, false);
+            panelTr = go.transform;
+            go.AddComponent<MeshFilter>().sharedMesh = ScreenQuad(w, h);
+            panelMr = go.AddComponent<MeshRenderer>(); panelMr.sharedMaterial = mat;
+            panelMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; panelMr.receiveShadows = false;
         }
-        /// <summary>开机 / 换台：先花屏 0.35 秒再出新内容</summary>
+
+        /// <summary>开机 / 换台：常态展示集团设计画面，警戒展示红黑最终防线设计画面，带花屏切换</summary>
         public void Show(string zh, string sub, Color c, bool alarmOn = false)
         {
-            nextBig = zh; nextSmall = sub; nextCol = c; alarm = alarmOn; glitchT = 0;
+            if (dmgStage >= 3 || dropped) return;
+            nextAlarm = alarmOn || (zh != null && (zh.Contains("警") || zh.Contains("危") || zh.Contains("防线") || zh.Contains("出动")));
+            glitchT = 0;
             if (!on) { on = true; onT = 0; MonsterAudio.Play("sfx_neon", transform.position, 0.45f, 0.7f); }
         }
+
         /// <summary>结局熄灯扫到这里：花屏一下，然后黑屏（集团的霓虹不再亮）</summary>
-        public void PowerOff() { if (!on || dying) return; dying = true; nextBig = ""; nextSmall = ""; nextCol = Color.clear; alarm = false; glitchT = 0; MonsterAudio.Play("sfx_blackout", transform.position, 0.35f, 1.3f); }
-        public void Glitch() { if (on) { nextBig ??= big.text; glitchT = 0; nextBig = big.text; nextSmall = small.text; nextCol = big.color; } }
-        public Transform host, frame; public GameView view; bool hostGone;
+        public void PowerOff()
+        {
+            if (!on || dying || dropped) return;
+            dying = true; alarm = false; glitchT = 0;
+            MonsterAudio.Play("sfx_blackout", transform.position, 0.35f, 1.3f);
+        }
+
+        public void Glitch() { if (on && dmgStage < 3 && !dropped) glitchT = 0; }
+
+        /// <summary>大屏直接受击（手拍、扔物、爆炸或脚本测试）</summary>
+        public bool TakeHit(Vector3 worldPos, float power = 1f)
+        {
+            if (dropped || hitCd > 0) return false;
+            hitCd = 0.28f;
+            // 计算受击点在屏幕上的真实 UV，坏块与蜘蛛网裂纹从实际砸中点扩散
+            var lp = transform.InverseTransformPoint(worldPos);
+            hitUV = new Vector2(Mathf.Clamp01(lp.x / Mathf.Max(0.01f, w) + 0.5f), Mathf.Clamp01(lp.y / Mathf.Max(0.01f, h) + 0.5f));
+            // 总部护盾还在时，大屏先由护盾挡住并轻微花屏反馈，不掉耐久
+            if (view && view.game != null && hq != null && view.game.IsHqShielded(hq))
+            {
+                Glitch();
+                view.game.Emit(new Ev { type = "shield_hit", id = hq.id, pos = worldPos, cause = "hq_shield" });
+                return true;
+            }
+            dmgStage++;
+            if (view)
+            {
+                view.Sparks(worldPos, dmgStage >= 3 ? 26 : 14, new Color(0.55f, 0.95f, 1f), 0.42f);
+                view.Sparks(worldPos, 8, new Color(1f, 0.55f, 0.2f), 0.28f);
+                view.AddDust(worldPos, 0.04f);
+            }
+            if (dmgStage == 1)
+            {
+                // 第 1 击：剧烈花屏撕裂 + 偏色 + 初始坏块与裂纹
+                glitchT = 0;
+                MonsterAudio.Play("sfx_twang", worldPos, 0.65f, 1.25f);
+                MonsterAudio.Play("sfx_clang", worldPos, 0.45f, 1.1f);
+            }
+            else if (dmgStage == 2)
+            {
+                // 第 2 击：大面积局部黑屏坏块 + 裂纹蔓延 + 高频闪烁冒火花
+                glitchT = 0;
+                MonsterAudio.Play("sfx_blackout", worldPos, 0.55f, 1.25f);
+                MonsterAudio.Play("sfx_twang", worldPos, 0.6f, 0.9f);
+            }
+            else if (dmgStage == 3)
+            {
+                // 第 3 击：整屏熄灭发黑 + 冒黑烟 + 半边脱扣歪挂在铁框上晃动
+                on = false; hanging = true; hangT = 0;
+                MonsterAudio.Play("sfx_blackout", worldPos, 0.75f, 0.85f);
+                MonsterAudio.Play("sfx_clang", worldPos, 0.65f, 0.75f);
+            }
+            else
+            {
+                // 第 4 击：彻底脱落砸落地面
+                DropWreck();
+            }
+            return true;
+        }
+
+        void DropWreck()
+        {
+            if (dropped) return;
+            dropped = true; hostGone = true; on = false; hanging = false;
+            if (mat) { mat.SetFloat("_Off", 1f); mat.SetFloat("_Glitch", 0f); }
+            MonsterAudio.Play("sfx_blackout", transform.position, 0.65f, 0.85f);
+            if (view)
+            {
+                view.hittables.Remove(this);
+                view.Sparks(transform.position, 28, new Color(0.6f, 0.9f, 1f), 0.5f);
+                var grp = new GameObject("HqScreenFall").transform; grp.position = transform.position;
+                transform.SetParent(grp, true); if (frame) frame.SetParent(grp, true);
+                view.AddWreck(grp, Vector3.down * 0.06f - transform.forward * 0.14f, 2.5f);
+            }
+        }
+
+        bool NearPanel(Vector3 p, float pad)
+        {
+            var lp = transform.InverseTransformPoint(p);
+            return Mathf.Abs(lp.x) <= w * 0.5f + pad && Mathf.Abs(lp.y) <= h * 0.5f + pad && Mathf.Abs(lp.z) <= 0.06f + pad;
+        }
+
+        public int HitHand(HandIn hand, float speed)
+        {
+            if (dropped || speed < 0.45f) return 0;
+            if (!NearPanel(hand.pos, 0.045f)) return 0;
+            return TakeHit(hand.pos, speed) ? 1 : 0;
+        }
+
+        public bool HitFly(Vector3 p, Vector3 v, float r)
+        {
+            if (dropped || !NearPanel(p, r + 0.03f)) return false;
+            return TakeHit(p, v.magnitude);
+        }
+
         void Update()
         {
-            if (!bg) return;
+            if (!mat || dropped) return;
+            EnsureTextures();
             float dt = Time.deltaTime;
-            // 12-17 所在的那层塌了：大屏迸一把火花、黑掉，屏和铁框一起往下掉、碎成瓦砾
-            if (host && !hostGone && !host.gameObject.activeInHierarchy)
+            if (hitCd > 0) hitCd -= dt;
+            // 所在楼层倒塌 → 大屏直接迸火花、熄灭并整块坠毁
+            if (host && !hostGone && !host.gameObject.activeInHierarchy) { DropWreck(); return; }
+
+            // 第 3 阶段：熄灭后半边脱扣歪挂摇晃 + 冒黑烟和残余电火花
+            if (hanging && panelTr)
             {
-                hostGone = true; on = false; big.text = small.text = ""; bg.color = Off;
-                MonsterAudio.Play("sfx_blackout", transform.position, 0.6f, 0.9f);
-                if (view)
-                {
-                    view.Sparks(transform.position, 24, new Color(0.6f, 0.9f, 1f), 0.45f);
-                    var grp = new GameObject("HqScreenFall").transform; grp.position = transform.position;
-                    transform.SetParent(grp, true); if (frame) frame.SetParent(grp, true);
-                    view.AddWreck(grp, Vector3.down * 0.05f - transform.forward * 0.12f, 2.5f);
-                }
-                return;
+                hangT += dt;
+                float swing = Mathf.Lerp(0f, -15.5f, Mathf.Clamp01(hangT / 0.35f)) + Mathf.Sin(hangT * 5.2f) * 2.4f * Mathf.Exp(-hangT * 0.35f);
+                panelTr.localRotation = Quaternion.Euler(4f, 0f, swing);
+                panelTr.localPosition = new Vector3(0.012f, -0.022f, -0.012f);
             }
-            if (!on) { bg.color = Off; return; }
-            var col = Base;
+
+            // 受损期（阶段 2/3）持续间歇迸电火花 + 冒烟
+            if (dmgStage >= 2 && view && !view.paused)
+            {
+                sparkCd -= dt;
+                if (sparkCd <= 0)
+                {
+                    sparkCd = dmgStage == 2 ? Random.Range(0.45f, 1.0f) : Random.Range(0.9f, 1.8f);
+                    var sp = transform.TransformPoint(new Vector3((hitUV.x - 0.5f) * w, (hitUV.y - 0.5f) * h, -0.01f));
+                    view.Sparks(sp, 6, new Color(0.5f, 0.95f, 1f), 0.28f);
+                }
+                smokeCd -= dt;
+                if (smokeCd <= 0)
+                {
+                    smokeCd = dmgStage == 3 ? 0.32f : 0.65f;
+                    var sp = transform.TransformPoint(new Vector3((hitUV.x - 0.5f) * w * 0.7f, (hitUV.y - 0.5f) * h * 0.7f, -0.015f));
+                    view.AddDust(sp, 0.032f);
+                }
+            }
+
+            // 换台/花屏计时
+            float glitchVal = 0f;
             if (glitchT >= 0)
             {
                 glitchT += dt;
-                // 花屏：底色乱跳、字抖开、一半时间黑掉
-                float n = Mathf.PerlinNoise(Time.time * 40, 3.1f);
-                col = n > 0.5f ? Color.Lerp(Base, new Color(0.5f, 0.2f, 0.6f), n) : Off;
-                big.transform.localPosition = new Vector3((n - 0.5f) * w * 0.2f, h * 0.08f, -0.002f);
-                big.alpha = small.alpha = n > 0.35f ? 0.8f : 0;
-                if (glitchT > 0.35f)
+                float dur = dmgStage > 0 ? 0.65f : 0.38f;
+                glitchVal = 1f - Mathf.Clamp01(glitchT / dur) * 0.65f;
+                if (glitchT >= dur * 0.5f && alarm != nextAlarm)
                 {
-                    glitchT = -1; big.transform.localPosition = new Vector3(0, h * 0.08f, -0.002f);
-                    NeonKit.SetText(big, nextBig ?? "", 3002); NeonKit.SetText(small, nextSmall ?? "", 3002);
-                    big.color = nextCol; small.color = Color.Lerp(nextCol, Color.white, 0.4f);
-                    NeonKit.Fit(big, w * 0.86f, h * 0.45f); NeonKit.Fit(small, w * 0.86f, h * 0.2f);
-                    big.alpha = small.alpha = 1;
-                    if (dying) { on = false; big.text = small.text = ""; }
+                    alarm = nextAlarm;
+                    mat.mainTexture = alarm ? (texAlert ?? texCorp) : (texCorp ?? texAlert);
+                }
+                if (glitchT >= dur)
+                {
+                    glitchT = -1;
+                    if (dying) on = false;
                 }
             }
-            else if (alarm)
-            {
-                float k = 0.5f + 0.5f * Mathf.Sin(Time.time * Mathf.PI * 1.6f);   // 红色慢呼吸（0.8Hz，不是频闪）
-                col = Color.Lerp(new Color(0.12f, 0.02f, 0.04f), new Color(0.4f, 0.04f, 0.08f), k);
-            }
-            if (onT >= 0) { onT += dt; col = Color.Lerp(Off, col, Mathf.Clamp01(onT / 0.5f)); if (onT > 0.5f) onT = -1; }
-            bg.color = col;
+            if (onT >= 0) { onT += dt; if (onT > 0.45f) onT = -1; }
+
+            float offVal = !on || dmgStage >= 3 ? 1f : (onT >= 0 ? 1f - Mathf.Clamp01(onT / 0.45f) : 0f);
+            float dmgVal = dmgStage == 1 ? 0.38f : dmgStage >= 2 ? 0.82f : 0f;
+            mat.SetFloat("_Glitch", glitchVal);
+            mat.SetFloat("_Damage", dmgVal);
+            mat.SetFloat("_Off", offVal);
+            mat.SetFloat("_Alarm", alarm && dmgStage < 3 ? 1f : 0f);
+            mat.SetVector("_HitUV", new Vector4(hitUV.x, hitUV.y, 0, 0));
+            mat.SetColor("_Color", Color.white);
         }
-        void OnDestroy() { if (bg) Destroy(bg); }
+
+        void OnDestroy()
+        {
+            if (view) view.hittables.Remove(this);
+            if (mat) Destroy(mat);
+        }
     }
 
     /// <summary>
