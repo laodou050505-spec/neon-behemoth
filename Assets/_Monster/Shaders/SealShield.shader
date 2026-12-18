@@ -50,22 +50,23 @@ Shader "Monster/SealShield"
             float t = _Time.y;
             float3 n = normalize(i.nWS); float3 vd = normalize(GetWorldSpaceViewDir(i.posWS));
             float fres = 1 - saturate(abs(dot(n, vd)));
-            // 柱面坐标：绕 y 的角度 × 半径感 + 高度（物体空间，球半径 0.5）
+            // 柱面坐标：绕 y 的角度 × 半径感 + 高度
             float ang = atan2(i.posOS.z, i.posOS.x) / 6.2831853;
-            float2 hp = float2(ang * _HexScale * 2.2, i.posOS.y * _HexScale * 1.2);
+            float2 hp = float2(ang * _HexScale * 2.4, i.posOS.y * _HexScale * 1.35);
             float2 h = hex(hp);
-            float line_ = 1 - smoothstep(0.02, 0.06, h.x);                    // 格线
-            float blink = step(0.965, frac(h.y + floor(t * 0.7 + h.y * 5) * 0.37)); // 偶尔亮一格
+            float line_ = 1 - smoothstep(0.015, 0.048, h.x);                         // 细锐六边形晶格线
+            float blink = step(0.972, frac(h.y + floor(t * 0.8 + h.y * 5) * 0.37)); // 偶发微闪晶格
             float scan = 0;
             float y01 = i.posOS.y + 0.5;
-            for (int k = 0; k < 2; k++) { float c = frac(t * 0.22 + k * 0.5); scan += smoothstep(0.06, 0, abs(y01 - c)); }
-            float rim = step(0.72, fres) * 0.9 + smoothstep(0.35, 0.72, fres) * 0.35;  // 两阶边缘
-            float pulse = 0.85 + 0.15 * sin(t * 2.1);
-            float ground = smoothstep(0.012, 0, i.posWS.y - _GroundY);         // 贴地光环
-            float a = (0.05 + line_ * 0.32 + blink * 0.25 + scan * 0.22 * (0.4 + line_) + rim + ground * 0.8) * pulse;
-            a = lerp(a, 1, _Hit * 0.6);
-            a *= back > 0.5 ? 0.45 : 1;
-            half3 c = _Color.rgb * (0.8 + line_ * 0.8 + rim * 0.9 + scan * 0.6 + ground) + _Hit;
+            for (int k = 0; k < 2; k++) { float c = frac(t * 0.24 + k * 0.5); scan += smoothstep(0.045, 0, abs(y01 - c)); }
+            // 12-18 去“白鸡蛋壳”：正面中心极高通透（看清楼体与总部大屏），能量网集中在轮廓菲涅尔边缘、扫光带、接地环与受击波纹
+            float edgeK = pow(fres, 2.6);
+            float hexVis = saturate(0.08 + smoothstep(0.32, 0.82, fres) * 0.92 + scan * 0.55 + _Hit * 0.9);
+            float ground = smoothstep(0.016, 0, i.posWS.y - _GroundY);               // 贴地能量环
+            float a = (0.012 + line_ * 0.24 * hexVis + blink * 0.16 * hexVis + scan * 0.18 * (0.25 + line_) + edgeK * 0.88 + ground * 0.85) * (0.88 + 0.12 * sin(t * 2.2));
+            a = lerp(a, 0.92, _Hit * 0.65);
+            a *= back > 0.5 ? 0.24 : 1.0;
+            half3 c = _Color.rgb * (0.72 + line_ * 0.65 * hexVis + edgeK * 1.15 + scan * 0.5 + ground * 0.95) + _Hit * half3(0.85, 0.95, 1.0);
             return half4(c, saturate(a * _Alpha));
         }
         ENDHLSL

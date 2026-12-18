@@ -299,10 +299,15 @@ namespace Monster
                         opts = inner ? new[] { (4, "four", new[] { B, Q, S, Q }), (3, "four", new[] { Q, B, A, B }), (2, "twoU", new[] { Q, B }), (1, "one", new[] { D }) }
                                      : new[] { (4, "four", new[] { B, Q, A, B }), (3, "twoU", new[] { Q, B }), (2, "twoV", new[] { A, Q }), (1, "one", new[] { D }), (1, "one", new[] { O }) };
                         break;
-                    case "harbor":      // 滨海：细高的公寓塔楼、海滨酒店为主，少量写字楼，没有尖塔
-                        opts = inner ? new[] { (4, "one", new[] { C }), (3, "twoU", new[] { C, D }), (2, "twoU", new[] { D, Q }), (1, "one", new[] { G }) }
-                             : mid ? new[] { (3, "twoU", new[] { C, A }), (3, "one", new[] { C }), (2, "twoU", new[] { D, Q }), (2, "four", new[] { A, Q, B, S }) }
-                                   : new[] { (3, "twoU", new[] { A, Q }), (2, "one", new[] { C }), (2, "four", new[] { B, Q, A, S }), (2, "twoU", new[] { W, P }) };
+                    case "harbor":      // 滨海 / 港区：2-1 七号码头偏向工业仓库与港务写字楼，1-2/2-2 偏海滨公寓与酒店
+                        if (VrLevels.On && VrLevels.Cur.id == "2-1")
+                            opts = inner ? new[] { (4, "twoU", new[] { W, O }), (3, "one", new[] { W }), (2, "twoU", new[] { B, P }), (1, "one", new[] { M }) }
+                                 : mid ? new[] { (4, "twoU", new[] { W, B }), (3, "one", new[] { O }), (2, "twoU", new[] { P, W }), (2, "four", new[] { B, Q, W, S }) }
+                                       : new[] { (3, "twoU", new[] { W, P }), (3, "twoU", new[] { O, B }), (2, "four", new[] { B, Q, A, S }) };
+                        else
+                            opts = inner ? new[] { (4, "one", new[] { C }), (3, "twoU", new[] { C, D }), (2, "twoU", new[] { D, Q }), (1, "one", new[] { G }) }
+                                 : mid ? new[] { (3, "twoU", new[] { C, A }), (3, "one", new[] { C }), (2, "twoU", new[] { D, Q }), (2, "four", new[] { A, Q, B, S }) }
+                                       : new[] { (3, "twoU", new[] { A, Q }), (2, "one", new[] { C }), (2, "four", new[] { B, Q, A, S }), (2, "twoU", new[] { W, P }) };
                         break;
                     case "hub":         // 枢纽：整块一栋的宽胖写字楼 / 格栅楼，夹着停车楼；少高塔
                         opts = inner ? new[] { (4, "one", new[] { O }), (3, "one", new[] { M }), (2, "twoU", new[] { O, P }), (1, "one", new[] { G }) }
@@ -492,17 +497,24 @@ namespace Monster
             }
             if (level.chain) for (int k = 1; k < c.towers.Count; k++) c.towers[k].chainPrev = c.towers[k - 1].id;
 
-            // 塔 / 电站街区里剩下的地块：盖小体量的矮楼（不挡塔、不压护盾罩）
+            // 塔 / 电站街区里剩下的地块：12-18 强制错开风格与层高，彻底消除全城正前方“双胞胎复制楼”
             foreach (var (pz, pblk, rest) in partial)
+            {
+                Style prevSt = (Style)(-1); int prevH = -1;
                 foreach (var lot in rest)
                 {
                     var pool = pz.kind == ZoneKind.Cabinet ? new[] { Style.Brick, Style.Mixed } : new[] { Style.Brick, Style.Mixed, Style.Apt, Style.Shop };
-                    var st = pool[rng.Int(0, pool.Length - 1)]; var PS = Styles[st];
-                    int ph = Mathf.Min(rng.Int(PS.hMin, PS.hMax), Mathf.Max(PS.hMin, 4));
-                    float pf = PS.fill * rng.Range(0.88f, 0.96f);
+                    var st = pool[rng.Int(0, pool.Length - 1)];
+                    if (st == prevSt && pool.Length > 1) st = pool[(System.Array.IndexOf(pool, st) + 1 + rng.Int(0, pool.Length - 2)) % pool.Length];
+                    var PS = Styles[st];
+                    int ph = st == Style.Shop ? 1 : Mathf.Clamp(rng.Int(PS.hMin, Mathf.Min(PS.hMax, 5)), PS.hMin, 5);
+                    if (ph == prevH && st != Style.Shop) ph = ph >= 4 ? ph - 1 : ph + 1;
+                    prevSt = st; prevH = ph;
+                    float pf = PS.fill * rng.Range(0.86f, 0.96f);
                     var pb = c.Make(pz, pblk.a + lot.da, pblk.b + lot.db, BuildingKind.House, st, ph, PS.modH, lot.w * pf, lot.d * pf, rng);
                     pb.lotW = lot.w; pb.lotD = lot.d;
                 }
+            }
 
             foreach (var z in zones)
             {

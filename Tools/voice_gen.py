@@ -15,22 +15,22 @@ import sys, os, json, subprocess, pathlib, wave, urllib.request, argparse, ssl
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / 'ArtSource' / 'Voice' / 'raw'; OUT = ROOT / 'Assets/_Monster' / 'Resources' / 'Audio'
-ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=2.0)
+ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=2.4)
 a = ap.parse_args()
-# 角色 → 音色（中 / 英）和语气提示
+# 角色 → 音色（中 / 英，两男两女搭配）和战时紧迫感+自然断句语气提示（12-18 用户拍板版）
 ROLES = {
     'cmd': dict(zh='voc_reys5un5t4ed', en='voc_tqhb3hb57zem',
-                ins_zh='防卫指挥官通过城市广播和扩音器朝巨兽喊话：声音洪亮、严厉、急促，有压迫感，每句斩钉截铁，像真实的应急广播和警方喊话，不温柔，不是聊天的语气',
-                ins_en='A defense commander shouting at a giant creature through a city loudspeaker: loud, stern, urgent and commanding, clipped radio-procedure delivery like a real emergency broadcast, never gentle or conversational'),
-    'corp': dict(zh='voc_b86bfwct4cjn', en='voc_phyzjevb82fy',
-                 ins_zh='大型能源集团的公共广播：女声，语气平静、客气、标准，几乎不带感情，像机场或商场的广播，字字清楚，语速平稳，透着一点冷淡的优越感，一点都不慌',
-                 ins_en='A corporate public-address announcement for a giant energy company: calm, polite, perfectly even and nearly emotionless, like an airport announcement, crisp diction, unhurried, with a faint cold superiority'),
+                ins_zh='防卫指挥官在激烈战斗中通过城市扩音器紧急喊话：成年男声，声音洪亮、严厉、极具压迫感。每句话内部语速明显偏快、斩钉截铁、充满战时紧迫感，但句号和感叹号之间必须自然清晰断句停顿，绝不连成一气也不慢吞吞念稿',
+                ins_en='A defense commander shouting urgent combat orders through a city loudspeaker: loud, stern, authoritative male voice, brisk urgent pace within each sentence with clear natural pauses between sentences, never slow or monotone'),
+    'corp': dict(zh='voc_b86bfwct4cjn', en='voc_b86bfwct4cjn',
+                 ins_zh='大型能源集团危机播报女声：清冷、果断、威严、高压戒严口吻。每句话内部吐字干脆、语速紧凑偏快，带着战时一级警戒的冷峻紧迫感，同时句与句之间保留清晰利落的播报停顿，不拖沓也不含糊',
+                 ins_en='A cool, crisp, authoritative female corporate crisis announcer delivering a high-alert emergency lockdown notice: brisk, tight pace inside each sentence with clean natural pauses between sentences, tense and commanding'),
     'radio': dict(zh='voc_cc9mhfrqw4z2', en='voc_p63pbjfvsuwb',
-                  ins_zh='警方调度员在对讲机里通话：语速快、急促、公事公办，短句一口气说完，带着紧张，像真实的警用无线电，句末的“完毕”干脆利落',
-                  ins_en='A police dispatcher talking over a handheld radio: fast, urgent, businesslike, clipped phrases delivered in one breath, tense, like real police radio traffic, crisp "over" at the end'),
-    'news': dict(zh='voc_rc894j8q2auu', en='voc_pgtafj65dq7b',
-                 ins_zh='电视台新闻主播插播紧急新闻：标准普通话，字正腔圆，语速稍快，专业冷静但透着紧迫，像真实的新闻直播',
-                 ins_en='A TV news anchor reading breaking news: clear standard broadcast English, slightly quick, professional and composed but with an undercurrent of urgency, like a real live news bulletin'),
+                  ins_zh='警方战术无线电调度员在火线对讲机里急呼：成熟男声，高度紧张急促、语速很快、短促有力、像真实突发战况里的前线调度；每条短指令说得快而干脆，句与句之间有明显的战术断句和喘息节奏，末尾“完毕”干脆利落',
+                  ins_en='A tense male police tactical radio dispatcher on a live combat channel: fast, urgent, clipped short orders within each phrase, clear brief tactical pauses between sentences, crisp "over" at the end'),
+    'news': dict(zh='voc_rc894j8q2auu', en='voc_rc894j8q2auu',
+                 ins_zh='电视台突发灾难直播女主播：标准普通话，音色明亮干脆，语速快而流畅、满含突发险情的紧张与专业紧迫感；每句话内部节奏紧凑不拖音，句号和感叹号处保留标准新闻播报的清晰断句',
+                 ins_en='A sharp, articulate female TV breaking-news anchor reporting a live city disaster: brisk fluent broadcast pace with genuine urgency inside each sentence, clear professional pauses between sentences'),
 }
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem') if os.path.exists('/etc/ssl/cert.pem') else ssl.create_default_context()
 def api_key():

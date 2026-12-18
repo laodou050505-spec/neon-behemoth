@@ -282,6 +282,27 @@ namespace Monster.Game
                     mb.Box(W(x + 0.04f, YC + sd * 0.25f, 0.142f), q, new Vector3(0.03f, 0.006f, 0.008f), VrElevated.CSteel);
                 }
             }
+            // 12-18 封闭站前石材广场台座 + 底层候车进站大厅实体（彻底告别大厅底下中空穿马路、私家车停进火车站厅底！）
+            mb.Box(W(0, YC, 0), q, new Vector3(X1 - X0 + 0.14f, 0.012f, Y1 - Y0 + 0.16f), VrElevated.CConc);        // 抬高石材站前广场底板，盖住下方过路标线
+            foreach (float xBay in new[] { -0.34f, 0.34f })
+            {
+                // 左右两座底层进站大厅玻璃立面 + 检票门廊（中间留出宽阔中央主进站广场）
+                mb.Box(W(xBay, Y0 + 0.12f, 0.012f), q, new Vector3(0.46f, 0.108f, 0.22f), VrElevated.CConcD);
+                glassLitMb.Box(W(xBay, Y0 + 0.008f, 0.020f), q, new Vector3(0.40f, 0.082f, 0.010f), VrElevated.CGlass);
+                mb.Box(W(xBay, Y0 - 0.028f, 0.092f), q, new Vector3(0.48f, 0.012f, 0.068f), VrElevated.CSteel);     // 进站雨棚挑檐
+                led.Box(W(xBay, Y0 - 0.062f, 0.094f), q, new Vector3(0.46f, 0.005f, 0.004f), VrElevated.CLamp);
+            }
+            // 中央主入口楼梯台阶 + 玻璃幕墙正厅
+            mb.Box(W(0, Y0 + 0.14f, 0.012f), q, new Vector3(0.24f, 0.108f, 0.20f), VrElevated.CConcD);
+            glassLitMb.Box(W(0, Y0 + 0.036f, 0.020f), q, new Vector3(0.20f, 0.086f, 0.010f), VrElevated.CGlass);
+            for (int st = 0; st < 3; st++) mb.Box(W(0, Y0 - 0.03f - st * 0.018f, 0.012f), q, new Vector3(0.26f + st * 0.04f, 0.016f - st * 0.004f, 0.020f), VrElevated.CConc);
+            // 清走站厅正下方及站前广场上的所有民用车，避免私家车停在火车站厅里
+            var trs = builder.root.GetComponentsInChildren<Traffic>(true);
+            foreach (var tr in trs)
+                for (float xx = X0; xx <= X1; xx += 0.25f)
+                    for (float yy = Y0; yy <= Y1; yy += 0.25f)
+                        for (int k = 0; k < 6 && tr.TryTake(W(xx, yy, 0), 0.22f, out _, out _, out _); k++) { }
+
             var root = new GameObject("VrTerminal");
             void Add(VrElevated.MB m, string n, bool isLed, Material mat = null)
             {

@@ -463,16 +463,18 @@ namespace Monster.Game
             var go = new GameObject("VrHqShield"); go.transform.SetParent(parent, false);
             var s = go.AddComponent<VrHqShield>();
             s.view = view; s.hq = hq; s.screen = screen; s.basePos = basePos; s.sw = sw; s.h = h;
-            // 大型六边形能量罩（复用 SealShield，底部贴地不悬空）
-            s.dome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            DestroyImmediate(s.dome.GetComponent<Collider>());
-            s.dome.name = "HqDome"; s.dome.transform.SetParent(go.transform, false);
-            s.dome.transform.position = basePos + Vector3.up * (h * 0.48f);
-            s.dome.transform.localScale = new Vector3(sw * 1.56f, h * 1.15f, sw * 1.56f);
+            // 12-18 贴合总部大楼轮廓的八棱柱能量力场（彻底告别圆滚滚“白鸡蛋壳”，正面高通透看清总部大屏！）
+            s.dome = new GameObject("HqDome"); s.dome.transform.SetParent(go.transform, false);
+            s.dome.transform.position = basePos;
+            s.dome.transform.rotation = Quaternion.Euler(0, 22.5f, 0);
+            s.dome.transform.localScale = new Vector3(sw * 1.48f, h * 1.04f, sw * 1.48f);
+            s.dome.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(8, 0.96f);
             s.domeMat = new Material(Shader.Find("Monster/SealShield")) { name = "hq_shield" };
-            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.5f);
+            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.35f);
             s.domeMat.SetFloat("_GroundY", basePos.y);
-            var mr = s.dome.GetComponent<MeshRenderer>(); mr.sharedMaterial = s.domeMat;
+            s.domeMat.SetFloat("_HexScale", 11f);
+            s.domeMat.SetFloat("_Alpha", 0.88f);
+            var mr = s.dome.AddComponent<MeshRenderer>(); mr.sharedMaterial = s.domeMat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
 
             if (!glowTex)

@@ -61,39 +61,27 @@ Shader "Monster/VrSky"
             float H1(float x) { return frac(sin(x * 127.1 + 311.7) * 43758.5453); }
             float2 H2(float2 p) { return frac(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453); }
             float Cel(float x) { x = saturate(x); return (floor(x * 3.0) + smoothstep(0.42, 0.58, frac(x * 3.0))) / 3.0; }   // 卡通三阶
-            // 地平线一排积云：az 方位角、h 仰角（弧度）、n 一圈几团大云、base / amp 云顶高度、prob 有云的格子比例
-            // 返回 (遮罩, 离云顶的深度 0~1, 折线, 云顶高度)
+            // 12-18 升级低沉真实感夜空积云（去除重复生硬的卡通圆拱黑线，改用多层噪声自然云轮廓与柔边体积感）
             float4 Bank(float az, float h, float n, float base, float amp, float seed, float prob)
             {
-                float cw = 6.2831853 / n, j = floor(az / cw), top = -1, top2 = -1;
-                [unroll] for (int k = -1; k <= 1; k++)
-                {
-                    float id = fmod(j + k + n * 4.0, n) + seed;
-                    if (H1(id) > prob) continue;
-                    float c = (j + k + 0.5 + (H1(id + 17.3) - 0.5) * 0.5) * cw, r = cw * (0.75 + 0.6 * H1(id + 41.9));
-                    float dx = az - c; if (abs(dx) >= r) continue;
-                    float b = base + amp * H1(id + 7.7) - r * 0.45 + sqrt(r * r - dx * dx);
-                    if (b > top) { top2 = top; top = b; } else top2 = max(top2, b);
-                }
-                if (top <= 0) return 0;
-                // 小团：叠在大团轮廓上，花菜边
-                float cs = cw * 0.31, ns = n * 3.0 + 1.0, js = floor(az / cs), t0 = top;
-                [unroll] for (int k2 = -1; k2 <= 1; k2++)
-                {
-                    float id = fmod(js + k2 + ns * 4.0, ns) + seed * 3.1 + 100.0;
-                    float c = (js + k2 + 0.5 + (H1(id) - 0.5) * 0.6) * cs, r = cs * (0.6 + 0.5 * H1(id + 3.3));
-                    float dx = az - c; if (abs(dx) < r) top = max(top, t0 - r * 0.55 + sqrt(r * r - dx * dx));
-                }
-                float m = smoothstep(top + 0.0016, top - 0.0016, h);
-                float crease = top2 > 0 ? step(abs(h - top2), 0.0022) * step(h, top - 0.006) : 0;
-                return float4(m, saturate((top - h) / max(0.03, top)), crease, top);
+                float u = az * 0.15915494;
+                float n1 = N(float2(u * 2.2 + seed * 0.17, 0.25 + seed * 0.07));
+                float n2 = N(float2(u * 5.4 - seed * 0.31, 0.62 + h * 1.4));
+                float n3 = N(float2(u * 11.5 + seed * 0.11, 0.35 + h * 2.8));
+                float top = base + amp * (n1 * 0.55 + n2 * 0.32 + n3 * 0.13) * saturate(prob * 1.25);
+                if (top <= 0.01) return 0;
+                // 柔和自然云缘羽化，零生硬圆弧黑线
+                float m = smoothstep(top + 0.022, top - 0.024, h);
+                float depth = saturate((top - h) / max(0.05, top));
+                float wisp = n2 * 0.6 + n3 * 0.4;
+                return float4(m, depth, wisp, top);
             }
             half3 BankCol(float4 b, float h, float moonSide)
             {
-                float below = exp(-max(h, 0.0) * 7.0);                    // 城市的光从下面照上来
-                float rim = 1.0 - smoothstep(0.004, 0.03, b.y * max(0.03, b.w));   // 云顶一道边
-                float sh = Cel(0.22 + 0.55 * below + 0.4 * rim * (0.35 + 0.65 * moonSide) - 0.15 * b.y);
-                return lerp(_CloudDark.rgb, _CloudLit.rgb, 0.3 + 0.7 * sh) * (1.0 - 0.3 * b.z) + _Glow.rgb * below * 0.18 * _Haze;
+                float below = exp(-max(h, 0.0) * 6.5);                    // 城市光污染从下方漫射照亮云底
+                float rim = (1.0 - smoothstep(0.01, 0.14, b.y)) * (0.35 + 0.65 * moonSide);
+                float sh = smoothstep(0.12, 0.88, 0.18 + 0.52 * below + 0.34 * rim + 0.18 * b.z - 0.18 * b.y);
+                return lerp(_CloudDark.rgb, _CloudLit.rgb, 0.22 + 0.72 * sh) + _Glow.rgb * below * 0.24 * _Haze;
             }
             float _Flash; float4 _FlashL;   // 12-17 闪电（全局量）：亮度 0～1；xyz = 闪电方向，w = 这一道的随机种子
             float Tri(float x) { return abs(frac(x) - 0.5) * 2.0 - 0.5; }

@@ -295,7 +295,8 @@ namespace Monster
                                 if (!Free(z, c.x, c.y, 0.009f, 0.009f)) continue;
                                 Part(t, CityMeshes.Box(), PM("#2a2436", 0.0014f), z.Point(c.x, c.y), new Vector3(0.016f, 0.004f, 0.016f), "PlazaPlanter");
                                 Part(t, CityMeshes.Box(), PM("#4f9d55"), z.Point(c.x, c.y, 0.004f), new Vector3(0.013f, 0.0008f, 0.013f), "PlazaSoil");
-                                Palm(t, z.Point(c.x, c.y, 0.0045f), rng.Range(0.055f, 0.075f), rng);
+                                if (UsePalm(z)) Palm(t, z.Point(c.x, c.y, 0.0045f), rng.Range(0.055f, 0.075f), rng);
+                                else Tree(t, z.Point(c.x, c.y, 0.0045f), rng);
                             }
                             var tcol = "#" + ColorUtility.ToHtmlStringRGB(y.owner.color);
                             float mx = y.r.center.x;
@@ -477,7 +478,7 @@ namespace Monster
                         if (slot % 2 == 0) { if (Free(z, ab.x, ab.y, 0.003f, 0.003f)) StreetLamp(t, z, ab, outw); }
                         else if (Free(z, ab.x, ab.y, 0.008f, 0.008f))
                         {
-                            if (z.kind == ZoneKind.Floor || rng.Chance(0.45f)) Palm(t, z.Point(ab.x, ab.y), rng.Range(0.07f, 0.095f), rng);
+                            if (UsePalm(z) && (z.harbor || rng.Chance(0.75f))) Palm(t, z.Point(ab.x, ab.y), rng.Range(0.07f, 0.095f), rng);
                             else Tree(t, z.Point(ab.x, ab.y), rng);
                         }
                     }
@@ -510,12 +511,15 @@ namespace Monster
             float h = rng.Range(0.024f, 0.034f), r = rng.Range(0.013f, 0.018f);
             if (!Claim(pos, r * 0.62f)) return;   // 树冠半径约 0.6r（球网格半径 0.5 × 缩放 r，再加上偏出去的副冠）
             var p = new GameObject("Tree").transform; p.SetParent(t, false); p.position = pos;
-            Part(p, CityMeshes.Cylinder(6), PM("#6b4a34", 0.0018f), Vector3.zero, new Vector3(0.0018f, h * 0.55f, 0.0018f), "Trunk");
-            var leaf = PM(new[] { "#3f8f4e", "#4f9d55", "#5aa65a", "#3b7f52" }[rng.Int(0, 3)]);
-            Part(p, CityMeshes.Sphere(), leaf, new Vector3(0, h * 0.4f, 0), new Vector3(r, r * 0.85f, r), "Crown", Quaternion.Euler(0, rng.Range(0, 360), 0));
-            Part(p, CityMeshes.Sphere(), leaf, new Vector3(r * 0.25f, h * 0.4f + r * 0.45f, 0), new Vector3(r * 0.7f, r * 0.6f, r * 0.7f), "Crown2");
+            // 12-18 更真实深沉丰满的阔叶行道树/老榕树（三球错落树冠 + 深绿夜色叶色，告别全城塑料椰子树）
+            Part(p, CityMeshes.Cylinder(6), PM("#563c2a", 0.0018f), Vector3.zero, new Vector3(0.0022f, h * 0.56f, 0.0022f), "Trunk");
+            var leaf = PM(new[] { "#2b5e36", "#356e40", "#3d7a47", "#255231" }[rng.Int(0, 3)]);
+            Part(p, CityMeshes.Sphere(), leaf, new Vector3(0, h * 0.44f, 0), new Vector3(r * 1.15f, r * 0.88f, r * 1.15f), "Crown", Quaternion.Euler(0, rng.Range(0, 360), 0));
+            Part(p, CityMeshes.Sphere(), leaf, new Vector3(r * 0.28f, h * 0.48f + r * 0.38f, r * 0.14f), new Vector3(r * 0.78f, r * 0.65f, r * 0.78f), "Crown2");
+            Part(p, CityMeshes.Sphere(), leaf, new Vector3(-r * 0.26f, h * 0.44f + r * 0.22f, -r * 0.18f), new Vector3(r * 0.72f, r * 0.58f, r * 0.72f), "Crown3");
             Part(p, CityMeshes.Box(), PM("#6a5a48", 0.0012f), new Vector3(0, 0, 0), new Vector3(0.007f, 0.0013f, 0.007f), "Pit");   // 高出地面 0.5mm，不和地面同高（会闪）
         }
+        static bool UsePalm(Zone z) => z != null && (z.harbor || (VrLevels.On && VrLevels.Cur.id is "1-2" or "2-1" or "2-2"));
 
         // 棕榈：微弯的两节树干 + 7 片下垂的叶子（每片一块，前端压低）+ 椰子
         void Palm(Transform t, Vector3 pos, float h, Rng rng)

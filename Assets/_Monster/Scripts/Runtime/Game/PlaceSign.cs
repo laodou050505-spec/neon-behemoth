@@ -661,33 +661,45 @@ namespace Monster.Game
             return true;
         }
 
-        // ════════ 3-2 北山路：正前方那块空出来的街区新盖一座轻轨高架站 —— 站厅在下、侧站台贴着轨道桥、雨棚顶上一块蓝底白字站名灯箱 ════════
+        // ════════ 3-2 北山路（12-18 升级为跨轨双侧高架轻轨站：横跨轻轨正上方的钢结构玻璃天桥 + 两侧站台真正包住轨道 + 醒目亮蓝灯箱与站台暖光）════════
         bool Station(CityBuilder builder, GameView view)
         {
             transform.SetPositionAndRotation(W(0, 0, 0), Q); var t = Group(transform, "RailStation");
-            Material conc = M("#9b9a96"), concD = M("#6d6c69"), roofM = M("#3b3f48"), steel = M("#8b9098"), yellow = M("#e5c33a"), dark = M("#24272d");
-            var win = Pow("#1f1d24", "#ffe1a8", 1.15f); var led = Pow("#10282c", "#4ff3ff", 1.6f); var box = Pow("#0d1422", "#2a5fb8", 1.0f);
-            const float yN = 0.408f, yP = 0.478f, hP = 0.152f;   // 站台：近边（离轨道桥外沿 3mm）/ 远边 / 台面高
-            // 站厅（地面到站台底）：混凝土框 + 一圈亮窗 + 入口
-            Bx(t, new Vector3(0, 0.07f, 0.57f), new Vector3(0.3f, 0.14f, 0.2f), conc);
-            Bx(t, new Vector3(0, 0.085f, 0.4685f), new Vector3(0.27f, 0.05f, 0.003f), win);
-            Bx(t, new Vector3(0, 0.03f, 0.4685f), new Vector3(0.06f, 0.05f, 0.003f), win);
-            Bx(t, new Vector3(0, 0.0575f, 0.467f), new Vector3(0.08f, 0.005f, 0.006f), concD);
-            // 站台板 + 黄色安全线 + 两张长椅
-            Bx(t, new Vector3(0, hP - 0.005f, (yN + yP) * 0.5f), new Vector3(0.34f, 0.01f, yP - yN), conc);
-            Bx(t, new Vector3(0, hP + 0.0006f, yN + 0.006f), new Vector3(0.34f, 0.0012f, 0.004f), yellow);
-            foreach (var x in new[] { -0.09f, 0.09f }) { Bx(t, new Vector3(x, hP + 0.006f, yP - 0.012f), new Vector3(0.04f, 0.003f, 0.008f), steel); Bx(t, new Vector3(x, hP + 0.003f, yP - 0.012f), new Vector3(0.036f, 0.006f, 0.004f), dark); }
-            // 雨棚：四根柱子 + 棚顶 + 前沿一条青色灯带
-            foreach (var x in new[] { -0.15f, -0.05f, 0.05f, 0.15f }) Bx(t, new Vector3(x, hP + 0.04f, yP - 0.006f), new Vector3(0.007f, 0.08f, 0.007f), steel);
-            Bx(t, new Vector3(0, hP + 0.084f, (yN + yP) * 0.5f), new Vector3(0.37f, 0.008f, 0.09f), roofM);
-            Bx(t, new Vector3(0, hP + 0.0815f, yN - 0.0045f), new Vector3(0.37f, 0.003f, 0.002f), led);
-            // 站名灯箱：立在棚顶上（高过车顶，列车开过也挡不住）
-            float hb = hP + 0.088f + 0.035f, zb = yN + 0.02f;
-            foreach (var x in new[] { -0.08f, 0.08f }) Bx(t, new Vector3(x, hP + 0.096f, zb + 0.004f), new Vector3(0.005f, 0.016f, 0.005f), steel);
-            Bx(t, new Vector3(0, hb, zb + 0.004f), new Vector3(0.25f, 0.062f, 0.012f), dark);
-            Bx(t, new Vector3(0, hb + 0.003f, zb - 0.0025f), new Vector3(0.238f, 0.046f, 0.001f), box);
-            Bx(t, new Vector3(0, hb - 0.0245f, zb - 0.0025f), new Vector3(0.238f, 0.006f, 0.001f), led);
-            Names(t, Ink.Face.Corp, new Vector3(0, hb + 0.003f, zb - 0.0035f), 0.028f, 0.009f, 0.004f, new Color(0.3f, 0.33f, 0.42f), Color.white, 0.2f);
+            Material conc = M("#8c8d92"), concD = M("#56585f"), roofM = M("#303642"), steel = M("#7b828e"), glass = M("#263d54"), yellow = M("#e5c33a"), dark = M("#1e222a");
+            var win = Pow("#242028", "#ffe4ad", 1.45f); var led = Pow("#14343c", "#52f5ff", 1.9f); var box = Pow("#102240", "#1f6be0", 1.35f);
+            // 轨道主线在 z = 0.30（半宽 0.105 → 近沿 0.195，远沿 0.405），轨面高 0.142
+            const float yF0 = 0.408f, yF1 = 0.482f, yN0 = 0.130f, yN1 = 0.192f, hP = 0.150f;
+            // 1) 远侧站厅主体（地面至站台底）+ 玻璃出入口幕墙 + 检票大厅暖光
+            Bx(t, new Vector3(0, 0.072f, 0.56f), new Vector3(0.34f, 0.144f, 0.18f), conc);
+            Bx(t, new Vector3(0, 0.088f, 0.468f), new Vector3(0.30f, 0.056f, 0.004f), win);
+            Bx(t, new Vector3(0, 0.030f, 0.468f), new Vector3(0.085f, 0.054f, 0.004f), win);
+            Bx(t, new Vector3(0, 0.060f, 0.465f), new Vector3(0.11f, 0.007f, 0.010f), concD);
+            // 2) 远侧 + 近侧双侧候车站台（真正夹住轻轨双线，列车穿站而过！）
+            Bx(t, new Vector3(0, hP - 0.005f, (yF0 + yF1) * 0.5f), new Vector3(0.38f, 0.010f, yF1 - yF0), conc);
+            Bx(t, new Vector3(0, hP + 0.0008f, yF0 + 0.006f), new Vector3(0.38f, 0.0014f, 0.0045f), yellow);
+            Bx(t, new Vector3(0, hP - 0.005f, (yN0 + yN1) * 0.5f), new Vector3(0.38f, 0.010f, yN1 - yN0), conc);
+            Bx(t, new Vector3(0, hP + 0.0008f, yN1 - 0.006f), new Vector3(0.38f, 0.0014f, 0.0045f), yellow);
+            foreach (float sx in new[] { -0.16f, 0.16f }) Bx(t, new Vector3(sx, hP * 0.5f, yN0 + 0.014f), new Vector3(0.016f, hP, 0.016f), concD);   // 近侧站台立柱（落在人行道边不堵路）
+            // 3) 横跨轻轨正上方的钢结构大屋棚 + 玻璃连廊（净空高于车顶 0.215）
+            float roofY = hP + 0.105f;
+            foreach (float x in new[] { -0.17f, -0.06f, 0.06f, 0.17f })
+            {
+                Bx(t, new Vector3(x, hP + 0.052f, yF1 - 0.006f), new Vector3(0.008f, 0.104f, 0.008f), steel);
+                Bx(t, new Vector3(x, hP + 0.052f, yN0 + 0.006f), new Vector3(0.008f, 0.104f, 0.008f), steel);
+                Bx(t, new Vector3(x, roofY - 0.004f, (yN0 + yF1) * 0.5f), new Vector3(0.010f, 0.010f, yF1 - yN0), steel);   // 跨轨钢桁架横梁
+            }
+            Bx(t, new Vector3(0, roofY + 0.005f, (yN0 + yF1) * 0.5f), new Vector3(0.41f, 0.010f, yF1 - yN0 + 0.02f), roofM);
+            Bx(t, new Vector3(0, roofY + 0.011f, 0.30f), new Vector3(0.36f, 0.005f, 0.14f), glass);   // 屋顶中央玻璃天窗
+            Bx(t, new Vector3(0, roofY - 0.001f, yN0 - 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
+            Bx(t, new Vector3(0, roofY - 0.001f, yF1 + 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
+            // 4) 站台顶部醒目亮蓝站名灯箱（常亮清晰，不被车顶遮挡）
+            float hb = roofY + 0.044f, zb = yN0 + 0.045f;
+            foreach (float x in new[] { -0.09f, 0.09f }) Bx(t, new Vector3(x, roofY + 0.014f, zb + 0.004f), new Vector3(0.006f, 0.018f, 0.006f), steel);
+            Bx(t, new Vector3(0, hb, zb + 0.004f), new Vector3(0.28f, 0.068f, 0.014f), dark);
+            Bx(t, new Vector3(0, hb + 0.003f, zb - 0.003f), new Vector3(0.266f, 0.050f, 0.002f), box);
+            Bx(t, new Vector3(0, hb - 0.027f, zb - 0.003f), new Vector3(0.266f, 0.006f, 0.002f), led);
+            Names(t, Ink.Face.Corp, new Vector3(0, hb + 0.003f, zb - 0.0045f), 0.031f, 0.010f, 0.004f, new Color(0.55f, 0.72f, 0.95f), Color.white, 0.22f);
+            CombineByMaterial(t);
             Breakable(view, builder, C.y, (t, 5, new Color(0.55f, 0.55f, 0.56f), 0.5f));
             return true;
         }

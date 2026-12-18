@@ -129,14 +129,24 @@ Shader "Monster/CityToon"
                     float crack = (1.0 - smoothstep(0.0, 0.09 + _Damage * 0.08, cr1)) * 0.75 + (1.0 - smoothstep(0.0, 0.06, cr2)) * 0.35;
                     col = lerp(col, col * half3(0.22, 0.2, 0.24), saturate(crack * _Damage + _Damage * 0.22));
                 }
+                // 12-18 夜景真实高级感：楼身适度压暗去饱和，让视觉亮度聚焦在街面店招、路灯光斑、车灯流与总部大屏
+                if (_NightGlow > 0.1 && _RandomLit > 0.5)
+                {
+                    half luma = dot(col, half3(0.299, 0.587, 0.114));
+                    col = lerp(col, lerp(half3(luma, luma, luma) * half3(0.86, 0.88, 1.04), col, 0.78) * 0.74, _NightGlow);
+                }
                 // 窗灯 / 霓虹
                 half3 em = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, i.uv).rgb * _EmissionColor.rgb * _NightGlow;
                 if (_RandomLit > 0.5 && i.lit.x < 1.5)
                 {
-                    // 两次哈希：亮不亮（约 _LitFrac）、亮度（0.45~1.1，偶尔很暗像只开了台灯）
+                    // 稀疏窗灯（收束至约 22%~32%）+ 按楼块冷暖分楼色温（冷白办公楼 / 暖琥珀住宅楼 / 少量暗楼）
                     float h1 = frac(sin(i.lit.x * 91.7 + i.lit.y * 47.3) * 43758.5453);
                     float h2 = frac(sin(i.lit.x * 17.3 + i.lit.y * 93.1) * 24634.6345);
-                    em *= step(h1, _LitFrac) * lerp(0.45, 1.1, h2 * h2);
+                    float2 blkCell = floor(i.positionWS.xz * 2.6);
+                    float bHash = frac(sin(dot(blkCell, float2(127.1, 311.7))) * 43758.5453);
+                    float effFrac = min(_LitFrac, lerp(0.18, 0.34, frac(bHash * 7.3)));
+                    half3 tint = bHash < 0.36 ? half3(0.76, 0.90, 1.15) : (bHash < 0.78 ? half3(1.06, 0.92, 0.74) : half3(0.92, 0.96, 1.02));
+                    em *= tint * step(h1, effFrac) * lerp(0.42, 1.05, h2 * h2);
                     // 受损楼层大部分窗灯熄灭（碎玻璃），仅零星残灯闪烁
                     if (_Damage > 0.01)
                     {

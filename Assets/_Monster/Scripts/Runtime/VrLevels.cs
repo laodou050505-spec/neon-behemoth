@@ -166,7 +166,7 @@ namespace Monster
             new Def
             {
                 id = "4-2", name = "华辰广场", skyline = "corporate",
-                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 5), new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(6, 1), new Vector2Int(2, 1) },
                 stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(5, 2), new Vector2Int(3, 2) },
                 rules = 8, time = "night", seal = 125, armor = 3, mechStars = 1, mechs = 2, tip = "两台机甲守着总部：推它撞楼，撞出破绽再打",
@@ -186,8 +186,8 @@ namespace Monster
             new Def
             {
                 id = "5-2", name = "霓湾中心", skyline = "corporate",
-                // 总部楼顶的能量核心：四座塔的光束都汇过去。塔都在两侧偏前，光束不从玩家头顶掠过
-                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 6), new Vector2Int(4, 7) },
+                // 总部楼顶的能量核心：四座塔的光束都汇过去。清空正前方 (4,5) 打造开阔总部中轴广场
+                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(4, 5), new Vector2Int(4, 6), new Vector2Int(4, 7) },
                 towers = new[] { new Vector2Int(1, 6), new Vector2Int(7, 6), new Vector2Int(7, 3), new Vector2Int(1, 3) },
                 stations = new[] { new Vector2Int(2, 5), new Vector2Int(6, 5), new Vector2Int(6, 2), new Vector2Int(2, 2) },
                 rules = 9, time = "night", seal = 140, armor = 4, mechStars = 1, mechs = 2, tip = "最后一战：拆掉四座塔，掐断总部楼顶核心的能源",
