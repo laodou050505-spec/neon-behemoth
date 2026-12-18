@@ -1106,7 +1106,8 @@ namespace Monster
         // 12-18 全可破坏（举一反三）：除树之外，把路灯、红绿灯、公交亭、喷泉、塔吊、长椅、花池、垃圾箱、旗杆、霓虹灯柱全部纳入分块合批 + 可拆系统
         class TreeRec { public Transform cell; public Vector3 pos; public float r; public string kind; public bool taken; public readonly List<(Mesh mesh, Material mat, Matrix4x4 m)> parts = new(); }
         readonly List<TreeRec> treeRecs = new();
-        const float TreeCell = 0.55f;
+        // 12-18 性能锁 90 帧：大区块合批（VR 全城从 ~100 碎格压至 ~16 区块，省去 250+ SetPass，受击拆件时仅重建命中单格）
+        const float TreeCell = 1.50f;
         static readonly HashSet<string> BreakPropNames = new()
         {
             "Tree", "Palm", "Bush", "Lamp", "Signal", "BusShelter", "Fountain", "TowerCrane",

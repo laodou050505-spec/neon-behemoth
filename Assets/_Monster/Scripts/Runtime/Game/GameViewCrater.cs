@@ -204,22 +204,12 @@ namespace Monster.Game
             var m = new Material(Shader.Find("Monster/ComicCard")) { name = "wall_dent", renderQueue = 3012 };
             m.mainTexture = CraterTex(); m.color = new Color(0.95f, 0.94f, 0.96f, 0.96f);
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
-            // 12-18 墙面拳坑 3D 破洞体积感：父节点 localScale=(sz,1,sz)，子节点 Y(沿墙面法线)需按真实毫米厚度压薄，紧贴墙面绝不外凸
+            // 12-18 墙面拳坑 3D 破洞暗核：紧贴裂纹中央的不规则多面体深黑凹洞（无子件旋转，杜绝非均匀缩放父节点引发的斜切外凸）
             var holeGo = new GameObject("WallHoleCore"); holeGo.transform.SetParent(go.transform, false);
-            holeGo.transform.localPosition = new Vector3(0, 0.0008f, 0);
-            holeGo.transform.localScale = new Vector3(0.28f, 0.0022f, 0.26f);
-            holeGo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Box();
-            var hmr = holeGo.AddComponent<MeshRenderer>(); hmr.sharedMaterial = CityMaterials.Solid("#121016"); hmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            var barMat = CityMaterials.Solid("#43312a");
-            for (int bi = 0; bi < 2; bi++)
-            {
-                var bgo = new GameObject("WallBar" + bi); bgo.transform.SetParent(go.transform, false);
-                bgo.transform.localPosition = new Vector3(bi == 0 ? -0.06f : 0.07f, 0.0022f, bi == 0 ? 0.04f : -0.05f);
-                bgo.transform.localRotation = Quaternion.Euler(bi == 0 ? 6f : -7f, bi * 70f + 20f, bi == 0 ? -5f : 6f);
-                bgo.transform.localScale = new Vector3(0.028f, 0.0028f, 0.22f);
-                bgo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Box();
-                var bmr = bgo.AddComponent<MeshRenderer>(); bmr.sharedMaterial = barMat; bmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
+            holeGo.transform.localPosition = new Vector3(0, 0.0005f, 0);
+            holeGo.transform.localScale = new Vector3(0.32f, 0.0015f, 0.28f);
+            holeGo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Blob();
+            var hmr = holeGo.AddComponent<MeshRenderer>(); hmr.sharedMaterial = CityMaterials.Solid("#100e14"); hmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             wallDents.Add((go.transform, m));
             while (wallDents.Count > DentMax) { var old = wallDents[0]; wallDents.RemoveAt(0); if (old.t) Destroy(old.t.gameObject); if (old.m) Destroy(old.m); }
         }
