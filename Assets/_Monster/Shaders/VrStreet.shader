@@ -129,9 +129,13 @@ Shader "Monster/VrStreet"
                         float sgA = across >= 0 ? 1 : -1; float2 vc = camL - l;
                         float2 dv = float2(la * 0.3, abs(across) - 0.085);
                         float2 vd = normalize(float2(k == 0 ? vc.y : vc.x, (k == 0 ? vc.x : vc.y) * sgA) + 1e-5);
-                        float par = dot(dv, vd), perp = dv.x * vd.y - dv.y * vd.x, sl = par > 0 ? 1 + 4 * _Wet : 1;
-                        float streak = exp(-(perp * perp * 3 + par * par / (sl * sl)) / 0.0009) * _Wet;
-                        em += half3(1.0, 0.6, 0.28) * lerp(0.3 * pool + 0.35 * streak, 0.3 + 0.08 * _Wet, smoothstep(0.01, 0.04, fl));
+                        float par = dot(dv, vd), perp = dv.x * vd.y - dv.y * vd.x, sl = par > 0 ? 1 + 4.8 * _Wet : 1;
+                        float streak = exp(-(perp * perp * 2.8 + par * par / (sl * sl)) / 0.00095) * _Wet;
+                        // 12-18 雨夜赛博路面：除暖黄路灯倒影拉丝外，叠加克制的沿街青/粉霓虹湿面反光条（严格控制亮度不过曝）
+                        float nh = H1(floor(along * 4.5) * 19.3 + lineId);
+                        half3 neonRef = nh < 0.45 ? half3(0.24, 0.88, 1.0) : (nh < 0.8 ? half3(1.0, 0.34, 0.68) : half3(1.0, 0.68, 0.26));
+                        float nStreak = exp(-pow(abs(across) - 0.068, 2) / 0.00045) * step(0.52, nh) * _Wet * 0.24 * (0.65 + 0.35 * sin(along * 28.0));
+                        em += half3(1.0, 0.6, 0.28) * lerp(0.3 * pool + 0.44 * streak, 0.3 + 0.1 * _Wet, smoothstep(0.01, 0.04, fl)) + neonRef * nStreak;
                     }
                 }
                 if (_Wet > 0)

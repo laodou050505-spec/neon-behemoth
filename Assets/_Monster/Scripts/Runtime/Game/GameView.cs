@@ -79,10 +79,24 @@ namespace Monster.Game
             if (input != lateHooked) { if (lateHooked) lateHooked.LateHands -= OnLateHands; lateHooked = input; if (input) input.LateHands += OnLateHands; }
             if (game == null || paused) return;
             float realDt = Mathf.Min(Time.deltaTime, 0.05f), dt = realDt;
-            // 12-09 顿帧：重击命中的一瞬间，城里的东西（逻辑 + 楼 + 碎块 + 烟）只走 6% 的速度，60～120 毫秒后恢复；手和手里拿着的东西照常按真实时间跟手
+            // 12-09 顿帧 + 12-18 终结慢镜头（最后一座封印塔/机甲倒地时 0.55s 轻慢镜，手部仍按 realDt 90帧零延迟跟手不晕头显）
             if (hitStop > 0) { hitStop -= realDt; dt = realDt * 0.06f; if (hitStop <= 0) hitStopCd = 0.25f; }
+            else if (slowMoT > 0) { slowMoT -= realDt; dt = realDt * 0.36f; }
             else hitStopCd -= realDt;
             Perf.Begin("输入"); var gi = input && input.Active ? input.Read() : simInput?.Invoke();
+            // 12-18 动态音乐强度（按星级与核弹倒计时平滑推高）+ 巨兽大幅度挥臂破空呼啸风声
+            float nukeBoost = game.nukeT > 0.01f ? 0.35f : 0f;
+            MonsterAudio.Intensity = Mathf.Clamp01((game.stars - 1) * 0.22f + nukeBoost);
+            if (VrLevels.On && gi?.hands != null && Time.time > whooshCd)
+            {
+                foreach (var h in gi.hands)
+                    if (h != null && h.present && h.vel.magnitude > 1.55f)
+                    {
+                        whooshCd = Time.time + 0.42f;
+                        MonsterAudio.Play("sfx_throw", h.palm, 0.36f, Random.Range(0.54f, 0.68f));
+                        break;
+                    }
+            }
             barrierIn = gi;   // 屏障的靠近提示要用头和手的位置
             Perf.Begin("逻辑"); game.Tick(dt, gi);
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
@@ -93,6 +107,7 @@ namespace Monster.Game
             UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
             DrawProjectiles();
+            UpdateSearchlights(dt);
             Perf.Begin("大招"); DrawBreath();
             TickVoice(dt);
             Traffic.Keep = game.tut != null ? 1 : Mathf.Clamp01(1 - 0.2f * game.stars);   // 星级越高普通车越少（开出去的不再回来）
@@ -113,6 +128,7 @@ namespace Monster.Game
         // 一次顿帧结束后 0.25 秒内不再顿（连锁倒楼、连续拍打不会越打越卡）；正在顿的时候来更重的，只会延长到更重的那个。
         float hitStop, hitStopCd;
         public float HitStopLeft => hitStop;
+        float slowMoT, whooshCd;
         public void HitStop(float s)
         {
             if (hitStop > 0) { hitStop = Mathf.Max(hitStop, s); return; }
@@ -165,13 +181,60 @@ namespace Monster.Game
                 case "chip": OnChip(ev); break;
                 case "pull_strain": OnPullStrain(ev); break;
                 case "ricochet": if (ev.pos.HasValue) OnRicochet(ev); break;
-                case "parry": if (ev.pos.HasValue) pow?.Show("smack", ev.pos.Value + Vector3.up * 0.03f); break;
-                case "tower_down": { var tb = B(game, ev.id); if (tb != null) pow?.Show("tower", tb.Base + Vector3.up * 0.14f); break; }
+                case "parry":
+                    if (ev.pos.HasValue)
+                    {
+                        var pp = ev.pos.Value;
+                        pow?.Show("smack", pp + Vector3.up * 0.03f);
+                        // 12-18 徒手拍弹掌心灼烧：橙白高能闪光 + 冲击气浪环 + 一缕青烟 + 巨兽爪纹骤亮
+                        Sparks(pp, 14, new Color(1f, 0.72f, 0.25f), 0.36f);
+                        rings.Add(pp, Quaternion.identity, Vector3.one * 0.055f, new Color(1f, 0.75f, 0.3f, 0.9f), 1);
+                        FxSmoke(pp, Vector3.up * 0.045f, 0.022f, 0.85f, new Color(0.72f, 0.76f, 0.82f));
+                        handView?.Surge("both", 1f);
+                    }
+                    break;
+                case "tower_down":
+                    {
+                        var tb = B(game, ev.id);
+                        if (tb != null)
+                        {
+                            pow?.Show("tower", tb.Base + Vector3.up * 0.14f);
+                            // 12-18 最后一座封印塔摧毁：0.55s 终结慢镜头 + 清场冲击波仪式感
+                            int rem = 0; foreach (var tw in game.city.towers) if (tw.h > 0) rem++;
+                            if (rem == 0)
+                            {
+                                slowMoT = 0.55f;
+                                rings.Add(tb.Base + Vector3.up * 0.04f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.45f, new Color(0.3f, 0.95f, 1f, 0.9f), 1);
+                                Sparks(tb.Base + Vector3.up * 0.12f, 24, new Color(1f, 0.45f, 0.85f), 0.55f);
+                                Shake(0.5f);
+                            }
+                        }
+                        break;
+                    }
+                case "mech_down":
+                    if (ev.pos.HasValue)
+                    {
+                        slowMoT = 0.55f;
+                        rings.Add(ev.pos.Value + Vector3.up * 0.03f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.36f, new Color(1f, 0.4f, 0.75f, 0.9f), 1);
+                        Sparks(ev.pos.Value + Vector3.up * 0.06f, 22, new Color(1f, 0.72f, 0.25f), 0.5f);
+                        Shake(0.45f);
+                    }
+                    break;
                 case "impact":
                     if (ev.pos.HasValue)
                     {
-                        AddDust(ev.pos.Value, 0.03f * Mathf.Max(1, ev.n));
-                        if (ev.kind != "shell") AddCrater(ev.pos.Value, 0.045f * game.S * Mathf.Clamp(ev.n, 1, 3), true);
+                        var ip = ev.pos.Value;
+                        AddDust(ip, 0.03f * Mathf.Max(1, ev.n));
+                        if (ev.kind != "shell") AddCrater(ip, 0.045f * game.S * Mathf.Clamp(ev.n, 1, 3), true);
+                        // 12-18 拔起整栋大楼砸地次生冲击：巨型环形冲击气浪 + 掀翻压扁大范围周边街车 + 附近玻璃碎屑闪光
+                        if (ev.kind == "chunk")
+                        {
+                            float blastR = Mathf.Clamp(0.14f + ev.n * 0.035f, 0.18f, 0.38f) * game.S;
+                            rings.Add(ip + Vector3.up * 0.012f, Quaternion.Euler(90f, 0, 0), Vector3.one * blastR, new Color(0.95f, 0.86f, 0.72f, 0.85f), 1);
+                            FlattenCars(ip, blastR * 0.95f, 6, false);
+                            EmitMaterialDebris(ip + Vector3.up * 0.03f, Style.Glass, Vector3.up, 10);
+                            Shake(Mathf.Clamp(0.24f + ev.n * 0.04f, 0.25f, 0.48f));
+                        }
                     }
                     break;
                 case "shield_hit": case "shield_break":
@@ -231,7 +294,17 @@ namespace Monster.Game
                 case "fizzle": if (ev.pos.HasValue) { AddDust(ev.pos.Value, 0.018f); blobs.Add(ev.pos.Value, 0.02f, new Color(1f, 0.9f, 0.6f, 0.8f), 1); } break;
                 case "leave": onLeave?.Invoke(ev.id); break;
                 case "mech_warn" when ev.pos.HasValue: pow?.ShowText(Loc.T("机甲空降！"), game.headPos + cam0.forward * 0.6f + cam0.up * 0.07f, new Color(1f, 0.3f, 0.4f), 1.6f, 18, 2.6f, true); MonsterAudio.Play("sfx_star_up", null, 0.8f, 0.7f); break;
-                case "mech_fall": case "mech_land": case "mech_charge": case "mech_fizzle": case "mech_block": case "mech_stagger": case "mech_hurt": case "mech_break": case "mech_slam": onEnemyEvent?.Invoke(ev); break;
+                case "mech_fall": case "mech_land": case "mech_charge": case "mech_fizzle": case "mech_block": case "mech_stagger": case "mech_break": case "mech_slam": onEnemyEvent?.Invoke(ev); break;
+                case "mech_hurt":
+                    onEnemyEvent?.Invoke(ev);
+                    if (ev.pos.HasValue)
+                    {
+                        Sparks(ev.pos.Value, 18, new Color(0.45f, 0.95f, 1f), 0.42f);
+                        Sparks(ev.pos.Value, 10, new Color(1f, 0.72f, 0.25f), 0.34f);
+                        rings.Add(ev.pos.Value, Quaternion.identity, Vector3.one * 0.09f, new Color(0.35f, 0.92f, 1f, 0.9f), 1);
+                        Shake(0.28f);
+                    }
+                    break;
                 case "tower_piece":
                     // 最后一座塔还攥在手里：提醒把它扔掉（塔的残骸不落地，封印不算解除）
                     pow?.ShowText(Loc.T("把塔扔出去！"), game.headPos + cam0.forward * 0.55f + Vector3.down * 0.08f, new Color(0.45f, 1f, 0.95f), 2.6f, 14, 2.6f, true); break;
@@ -360,14 +433,16 @@ namespace Monster.Game
             if (ev.cause == "uproot")
             {
                 // 11-11：被拔起来的楼不能走“原地拍扁 → 碎掉”
-                // 12-18 拔起大楼后原地保留厚重的最底层钢筋混凝土地基残基，并迸出钢筋扯断火星与浓尘
+                // 12-18 拔起大楼后原地保留厚重的最底层钢筋混凝土地基残基，并迸出钢筋扯断火星、冲击波环与浓尘
                 var grp = new GameObject("Uprooted").transform; grp.SetParent(fxRoot, false);
                 grp.SetPositionAndRotation(v.transform.position, v.transform.rotation);
                 foreach (var t in go) t.SetParent(grp, true);
                 uprooted[b.id] = grp;
                 AddStump(b);
                 AddDust(b.Base + Vector3.up * 0.006f, 0.04f + b.Foot * 0.35f);
-                Sparks(b.Base + Vector3.up * 0.014f, 12, new Color(1f, 0.82f, 0.42f), 0.32f);
+                Sparks(b.Base + Vector3.up * 0.014f, 14, new Color(1f, 0.82f, 0.42f), 0.36f);
+                rings.Add(b.Base + Vector3.up * 0.01f, Quaternion.Euler(90f, 0, 0), Vector3.one * Mathf.Clamp(b.Foot * 1.4f, 0.05f, 0.14f), new Color(0.95f, 0.85f, 0.65f, 0.85f), 1);
+                handView?.Surge("both", 1f);
                 MonsterAudio.Play("sfx_clang", b.Base, 0.55f, 0.65f);
                 return;
             }
@@ -389,6 +464,8 @@ namespace Monster.Game
                 if (go.Count >= 1) Topple(b, v, go, to + keep, ev.dir.Value, ev.cause == "breath" ? 3.4f : 0.6f);   // 被大招轰倒的：一上来就带着很大的角速度（是被轰倒的，不是慢慢歪倒）
             }
             else Crumble(b, go, ev.dir);
+            leaningBldgs.Remove(b.id);
+            if (ev.to > 0) AddCutCap(b, ev.to);
             if (ev.to == 0)
             {
                 // 12-18 楼塌改为厚重 3D 锯齿残桩 + 碎石焦土底垫（不再往楼基贴重复假黑蜘蛛弹坑贴纸），同步触发周边汽车防盗警报与小火
@@ -1651,8 +1728,82 @@ namespace Monster.Game
         }
 
         // ═══════════ 炮弹 / 导弹 / 炸弹 / 子弹 ═══════════
+        // ═══════════ 12-18 战时高空应急探照灯（3 星及以上激活 2 道轻量体积光柱缓慢扫过战区，零重渲染开销）═══════════
+        Transform[] warLights; Material warLightMat;
+        void UpdateSearchlights(float dt)
+        {
+            if (!VrLevels.On || game == null || game.result != null) return;
+            bool need = game.stars >= 3;
+            if (!need)
+            {
+                if (warLights != null) foreach (var wl in warLights) if (wl && wl.gameObject.activeSelf) wl.gameObject.SetActive(false);
+                return;
+            }
+            if (warLights == null)
+            {
+                var sh = Shader.Find("Monster/VrBeam");
+                if (!sh) return;
+                warLightMat = new Material(sh) { name = "war_searchlight" };
+                warLightMat.SetColor("_Color", new Color(0.40f, 0.64f, 0.96f, 1f));
+                warLightMat.SetFloat("_K", 0.26f);
+                // 必须用带完整 uv.y 与侧面法线的圆柱/圆台网格（FxBatch.Cone 无 uv.y 会被 VrBeam 裁掉）
+                var mesh = CityMeshes.Cylinder(16, 0.08f);
+                warLights = new Transform[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    var go = new GameObject("WarSearchlight_" + i); go.transform.SetParent(fxRoot, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = warLightMat;
+                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+                    warLights[i] = go.transform;
+                }
+            }
+            float t = Time.time, spd = 0.35f + (game.stars - 3) * 0.16f;
+            float baseY = game.city.zones.Count > 0 ? game.city.zones[0].origin.y : 0.75f;
+            for (int i = 0; i < 2; i++)
+            {
+                var wl = warLights[i]; if (!wl) continue;
+                if (!wl.gameObject.activeSelf) wl.gameObject.SetActive(true);
+                float side = i == 0 ? -1f : 1f;
+                var origin = new Vector3(side * 2.8f, baseY + 0.55f, 3.4f);
+                var tgt = new Vector3(Mathf.Sin(t * spd + i * 2.1f) * 1.4f, baseY + 2.6f + Mathf.Cos(t * spd * 0.7f + i) * 0.6f, 1.8f + Mathf.Cos(t * spd * 0.8f + i) * 0.8f);
+                var d = tgt - origin; float len = Mathf.Max(1.2f, d.magnitude * 1.55f);
+                // Cylinder 底面 y=0 宽、顶面 y=1 窄：让窄端对齐楼顶灯源 origin，细柔光柱斜扫高空夜色
+                wl.position = origin + d.normalized * len;
+                wl.rotation = Quaternion.FromToRotation(Vector3.down, d.normalized);
+                wl.localScale = new Vector3(0.28f, len, 0.28f);
+            }
+        }
+
         void DrawProjectiles()
         {
+            // 12-18 敌军攻击过程预警：导弹车/坦克锁定蓄能红光与极细激光瞄准线 + 机甲蓄力核心过热发光
+            if (game != null && game.enemies != null)
+            {
+                float now = Time.time;
+                foreach (var e in game.enemies)
+                {
+                    if (e.dead || e.state != EState.Move) continue;
+                    if (e.lockT > 0f)
+                    {
+                        var muz = e.muzzle ?? (e.pos + Vector3.up * 0.03f);
+                        float pulse = 0.75f + 0.25f * Mathf.Sin(now * 26f);
+                        blobs.Add(muz, 0.022f * pulse, new Color(1f, 0.22f, 0.15f, 0.9f), 1);
+                        var toH = game.headPos - muz; float dist = toH.magnitude;
+                        if (dist > 0.12f)
+                        {
+                            var q = Quaternion.LookRotation(toH / dist);
+                            boxes.Add(muz + toH * 0.5f, q, new Vector3(0.0022f, 0.0022f, dist), new Color(1f, 0.22f, 0.16f, 0.36f * pulse), 1);
+                        }
+                    }
+                    else if (e.type == "mech" && e.charging)
+                    {
+                        var core = e.pos + Vector3.up * (0.06f * Enemies.Scale);
+                        float p2 = (0.65f + 0.35f * e.charge) * (0.82f + 0.18f * Mathf.Sin(now * 32f));
+                        blobs.Add(core, (0.032f + 0.022f * e.charge) * p2, new Color(1f, 0.24f, 0.62f, 0.9f), 1);
+                    }
+                }
+            }
             foreach (var p in game.projectiles)
             {
                 var r = p.vel.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(p.vel) : Quaternion.identity;
@@ -1696,6 +1847,12 @@ namespace Monster.Game
                             boxes.Add(p.pos - fw * 0.016f, r, new Vector3(0.0018f, 0.018f, 0.008f), new Color(0.12f, 0.1f, 0.16f));
                             float fl = 0.022f + Mathf.Sin(Time.time * 40 + p.age * 7) * 0.005f;
                             cones.Add(p.pos - fw * (0.02f + fl * 0.5f), r * Quaternion.Euler(-90, 0, 0), new Vector3(0.009f, fl, 0.009f), new Color(1f, 0.85f, 0.2f), 1);
+                            // 12-18 来袭导弹醒目橙红警示光环与白橙螺旋尾烟，让玩家在头显中清楚把握反拍时机
+                            if (p.heldBy == null && Vector3.Dot(p.vel, game.headPos - p.pos) > 0)
+                            {
+                                float ringS = 0.024f + 0.008f * Mathf.Sin(Time.time * 24f + p.age * 10f);
+                                rings.Add(p.pos, r * Quaternion.Euler(90f, 0, 0), Vector3.one * ringS, new Color(1f, 0.36f, 0.14f, 0.88f), 1);
+                            }
                             if (Time.frameCount % 2 == 0)
                                 puffs.Add(new Puff { pos = p.pos - fw * 0.03f, vel = Random.insideUnitSphere * 0.01f, size = 0.007f, grow = 2.2f, life = 0.55f, col = new Color(0.98f, 0.97f, 0.95f) });
                             break;
@@ -2346,10 +2503,13 @@ namespace Monster.Game
             var p = ev.pos.Value; var back = ev.dir.HasValue ? -ev.dir.Value : Vector3.up;
             var tint = BuildingTint(b);
             int k = b.StoreyAt(Mathf.Max(0, p.y - b.Base.y));
-            // 12-18 逐级损伤：在受击墙面砸出凹坑裂痕 + 碎玻璃灭灯 + 按材质飞溅碎片
+            // 12-18 逐级损伤：在受击墙面砸出凹坑裂痕 + 碎玻璃灭灯 + 按材质飞溅碎片 + 拳面冲击气浪环（无手柄触觉视觉代偿）
             MarkLayerDamage(b, k, 0.48f);
             AddWallDent(b, k, p, ev.dir ?? Vector3.forward, b.modH * 0.72f);
             EmitMaterialDebris(p, b.style, back, Mathf.Clamp(4 + Mathf.RoundToInt(ev.n), 5, 10));
+            var ringRot = Quaternion.LookRotation(back.sqrMagnitude > 1e-4f ? back.normalized : Vector3.up);
+            rings.Add(p + back.normalized * 0.008f, ringRot, Vector3.one * Mathf.Clamp(b.modH * 1.45f, 0.035f, 0.09f), new Color(0.95f, 0.88f, 0.76f, 0.78f), 1);
+            handView?.Surge("both", 0.65f);
             int n = Mathf.Clamp(4 + Mathf.RoundToInt(ev.n) * 2, 5, 14);
             for (int i = 0; i < n; i++)
             {
@@ -2363,7 +2523,24 @@ namespace Monster.Game
             }
             AddDust(p, 0.03f);
             pow?.Show("crash", p + Vector3.up * 0.03f);
+            // 12-18 VR 大建筑临断预警（大厦将倾态）：累积裂痕临近断折时，楼体永久微倾 2.6°–3.8° 并持续掉落零星混凝土碎屑与嘎吱声
+            if (VrLevels.On && b.h >= 4 && b.dmg >= 2.6f)
+            {
+                var bv = builder.View(b.id);
+                if (bv && !leaningBldgs.ContainsKey(b.id))
+                {
+                    builder.Detach(bv);
+                    var tiltDir = ev.dir.HasValue && ev.dir.Value.sqrMagnitude > 1e-4f ? new Vector3(ev.dir.Value.x, 0, ev.dir.Value.z).normalized : Vector3.forward;
+                    var ax = Vector3.Cross(Vector3.up, tiltDir);
+                    float ang = Mathf.Clamp(2.6f + (b.h >= 8 ? 1.1f : 0.4f), 2.5f, 4.0f);
+                    bv.transform.rotation = Quaternion.AngleAxis(ang, ax) * bv.transform.rotation;
+                    leaningBldgs[b.id] = (b, Time.time + 0.35f);
+                    MonsterAudio.Play("sfx_creak", p, 0.65f, 0.62f);
+                }
+            }
         }
+        readonly Dictionary<int, (Building b, float nextDrop)> leaningBldgs = new();
+        float rageSparkCd;
 
         // 12-18 VR 模式连根拔楼结构感：拉扯蓄力期间楼身高频震颤 + 底座崩碎块/扬尘/火花/钢筋嘎吱断裂声
         readonly Dictionary<int, (BuildingView v, Vector3 p0, Quaternion r0, float until, float k)> pullShakes = new();
@@ -2380,6 +2557,15 @@ namespace Monster.Game
             AddDust(bp + new Vector3(Random.Range(-rad, rad), 0, Random.Range(-rad, rad)), 0.024f + k * 0.02f);
             Sparks(bp + new Vector3(Random.Range(-rad, rad), 0.01f, Random.Range(-rad, rad)), 4 + Mathf.RoundToInt(k * 6), new Color(1f, 0.82f, 0.45f), 0.22f);
             MonsterAudio.Play("sfx_creak", bp, 0.42f + k * 0.35f, 0.72f + k * 0.35f);
+            // 12-18 拔楼蓄力时巨兽双爪脉动发亮、指缝迸过载电弧与扬尘
+            if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0;
+            if (handView)
+            {
+                handView.Surge("both", 0.35f + k * 0.65f);
+                for (int s = 0; s < 2; s++)
+                    if (handView.TryPalmWorld(s == 1, out var hp))
+                        Sparks(hp, 2 + Mathf.RoundToInt(k * 3), new Color(0.55f, 0.92f, 1f), 0.16f);
+            }
             var tint = BuildingTint(b);
             for (int i = 0; i < 4; i++)
             {
@@ -2420,6 +2606,41 @@ namespace Monster.Game
                     }
                 }
                 foreach (var id in rm) pullShakes.Remove(id);
+            }
+            // 12-18 临断微倾大楼持续掉落零星混凝土碎屑与嘎吱预警（大厦将倾张力）
+            if (leaningBldgs.Count > 0)
+            {
+                float now = Time.time;
+                var rmL = new List<int>();
+                var keys = new List<int>(leaningBldgs.Keys);
+                foreach (var id in keys)
+                {
+                    var st = leaningBldgs[id];
+                    if (st.b == null || st.b.h <= 0) { rmL.Add(id); continue; }
+                    if (now >= st.nextDrop)
+                    {
+                        var sp = st.b.Base + Vector3.up * (st.b.TopH(st.b.h) * Random.Range(0.45f, 0.92f)) + Random.insideUnitSphere * (st.b.Foot * 0.38f);
+                        rubs.Add(new Rub
+                        {
+                            p = sp, s = Vector3.one * (st.b.modH * Random.Range(0.14f, 0.28f)), r = Random.rotation,
+                            v = Random.insideUnitSphere * 0.025f, spin = Random.insideUnitSphere * 7f,
+                            z = st.b.zone, c = RubColor(BuildingTint(st.b)), floor = st.b.zone.origin.y, check = 0.25f
+                        });
+                        if (Random.value < 0.28f) MonsterAudio.Play("sfx_creak", sp, 0.28f, Random.Range(0.58f, 0.72f));
+                        leaningBldgs[id] = (st.b, now + Random.Range(0.55f, 1.05f));
+                    }
+                }
+                foreach (var id in rmL) leaningBldgs.Remove(id);
+            }
+            // 12-18 满怒实体化反馈：双掌自然间歇迸出紫粉等离子电弧火星，不用塑料 UI 弹窗提醒
+            if (game != null && game.rage >= Cfg.RageMax * 0.99f && Time.time >= rageSparkCd)
+            {
+                rageSparkCd = Time.time + 0.22f;
+                if (!handView) foreach (var hv0 in FindObjectsByType<HandView>(FindObjectsSortMode.None)) if (!hv0.ghost) handView = hv0;
+                if (handView)
+                    for (int s = 0; s < 2; s++)
+                        if (handView.TryPalmWorld(s == 1, out var hp))
+                            Sparks(hp, 2, new Color(1f, 0.35f, 0.95f), 0.14f);
             }
             UpdateProps(dt);
             foreach (var h in game.held.Values)

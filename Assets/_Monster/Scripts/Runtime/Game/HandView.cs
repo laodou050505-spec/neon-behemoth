@@ -30,8 +30,23 @@ namespace Monster.Game
         Material mat; MaterialPropertyBlock mpb;
         float lastHp = -1, hurt;
         readonly float[] flash = new float[2];
+        readonly float[] strain = new float[2];
         /// <summary>12-09 认出手势：这只手（both = 两只）的霓虹纹亮一下</summary>
         public void Flash(string side) { if (side != "right") flash[0] = 1; if (side != "left") flash[1] = 1; }
+        /// <summary>12-18 视听代偿触觉：拔楼蓄力/连拆升温/徒手拍弹灼烧时，推动双爪能量纹路剧烈脉动</summary>
+        public void Surge(string side, float power)
+        {
+            power = Mathf.Clamp01(power);
+            if (side != "right") { strain[0] = Mathf.Max(strain[0], power); flash[0] = Mathf.Max(flash[0], power * 0.85f); }
+            if (side != "left") { strain[1] = Mathf.Max(strain[1], power); flash[1] = Mathf.Max(flash[1], power * 0.85f); }
+        }
+        /// <summary>返回指定手掌中心的世界坐标（供粒子/等离子电弧附着）</summary>
+        public bool TryPalmWorld(bool right, out Vector3 p)
+        {
+            var r = rigs[right ? 1 : 0];
+            if (r != null && r.go && r.go.activeInHierarchy && r.bone[12]) { p = r.bone[12].position; return true; }
+            p = default; return false;
+        }
         bool ready;
         readonly Quaternion[] frame = new Quaternion[26]; readonly bool[] has = new bool[26];
         readonly Vector3[] Q = new Vector3[26]; const float FingerStretch = 1.12f;
@@ -133,7 +148,11 @@ namespace Monster.Game
             float hp = game != null ? game.hp / Cfg.HpMax : debugHp;
             if (game != null && lastHp >= 0 && hp < lastHp - 0.001f) hurt = 1;
             lastHp = hp; hurt = Mathf.Max(0, hurt - Time.deltaTime * 4);
-            for (int k = 0; k < 2; k++) flash[k] = Mathf.Max(0, flash[k] - Time.deltaTime * 4);
+            for (int k = 0; k < 2; k++)
+            {
+                flash[k] = Mathf.Max(0, flash[k] - Time.deltaTime * 4f);
+                strain[k] = Mathf.Max(0, strain[k] - Time.deltaTime * 2.2f);
+            }
             Vector3[] jl = debugL, jr = debugR;
             if (input && input.Active) { jl = input.left.present ? input.jointsL : null; jr = input.right.present ? input.jointsR : null; }
             Pose(rigs[0], jl, rage, hp);
@@ -161,8 +180,13 @@ namespace Monster.Game
                 b.SetPositionAndRotation(Q[k], frame[k] * r.off[k]);
             }
             r.smr.GetPropertyBlock(mpb);
+            int idx = r.right ? 1 : 0;
+            // 满怒时双掌随节拍自然脉动发光；连拆高热或拔楼蓄力时爪纹升温，实物化反馈不弹塑料 UI
+            float heatBoost = game != null ? Mathf.Clamp01((game.stars - 1) * 0.08f) : 0f;
+            float fullPulse = rage >= 0.99f ? (0.45f + 0.55f * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f))) : 0f;
+            float f = Mathf.Clamp01(flash[idx] * flash[idx] + strain[idx] * 0.65f + fullPulse * 0.55f + heatBoost * 0.25f);
             mpb.SetFloat("_Rage", rage); mpb.SetFloat("_Hp", hp); mpb.SetFloat("_Hurt", hurt);
-            float f = flash[r.right ? 1 : 0]; mpb.SetFloat("_Flash", f * f);
+            mpb.SetFloat("_Flash", f);
             if (ghost) mpb.SetFloat("_Alpha", ghostAlpha);
             r.smr.SetPropertyBlock(mpb);
         }

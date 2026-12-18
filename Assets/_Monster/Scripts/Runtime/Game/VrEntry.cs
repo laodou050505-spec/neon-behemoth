@@ -18,29 +18,13 @@ namespace Monster.Game
         public static bool IntroVoicePlayed;
         const int UILayer = 5;
         Material lidMat; Transform lidQ; float lid; VrHeli heli;
-        Transform loadTipRoot; TextMeshPro loadMainTx, loadSubTx; float loadAlpha;
+        Transform loadTipRoot; TextMeshPro loadMainTx; float loadAlpha;
 
-        // ───────── 12-18 黑屏切关/加载沉浸式剧情提示（按每关真实地点动态显示，随闭眼黑屏渐显、睁眼自然淡出）─────────
-        static (string main, string sub) LoadingCopy()
+        // ───────── 12-18 黑屏切关加载提示：严格读取当前关卡正式名称（与选关/灯箱关名一字不差，中英自动本地化）─────────
+        static string LoadingCopy()
         {
-            string id = VrLevels.On ? VrLevels.Cur.id : "";
-            bool en = Loc.En;
-            return id switch
-            {
-                "1-1" => en ? ("APPROACHING · NIWAN AVE", "Energy seal detected ahead. Entering containment zone...") : ("正在前往 · 霓湾大道封印区", "侦测到前方能量封印波动，即将苏醒"),
-                "1-2" => en ? ("ADVANCING · OLD QUARTER", "Defense forces closing perimeter. Entering zone...") : ("正在挺进 · 霓湾旧街", "防卫警力正在合围，即将切入战区"),
-                "1-3" => en ? ("APPROACHING · NEON NIGHT MARKET", "District power surge detected. Approaching seal...") : ("正在逼近 · 霓虹夜市", "街区电网负荷激增，正在靠近封印点"),
-                "2-1" => en ? ("LANDING · PIER 7 HARBOR", "Harbor under emergency lockdown. Entering port...") : ("正在登陆 · 七号码头", "港区紧急封锁中，正在前往海岸封印区"),
-                "2-2" => en ? ("CROSSING · XINGANG BRIDGE", "Sea crossing sealed off. Approaching bridge...") : ("正在跨越 · 新港大桥", "跨海通道已全面戒严，正在逼近桥塔"),
-                "3-1" => en ? ("ENTERING · FIVE-WAY JUNCTION", "Expressway traffic evacuating. Approaching hub...") : ("正在突入 · 五岔路口", "高架车流紧急疏散中，正在前往枢纽封印区"),
-                "3-2" => en ? ("ARRIVING · BEISHAN RAIL", "Light rail halted. Entering transit corridor...") : ("正在抵达 · 北山路轻轨段", "轨道交通已紧急停运，正在接近目标区域"),
-                "3-3" => en ? ("APPROACHING · NIWAN EAST STATION", "High-energy seal active at rail hub...") : ("正在逼近 · 霓湾东站", "枢纽封印塔高能运转中，即将抵达站前"),
-                "4-1" => en ? ("BREACHING · BAY AVENUE", "Corporate outer defense line engaged...") : ("正在突入 · 海湾大道", "霓虹动力外围防线已启动，正在前往战区"),
-                "4-2" => en ? ("CONFRONTING · NEON POWER HQ", "Maximum defense shield online. Entering core...") : ("正在直面 · 霓虹动力总部", "最高级护盾警戒中，正在接近总部广场"),
-                "5-1" => en ? ("ENTERING · NEON DOME SEAL ZONE", "Citywide energy dome closing overhead...") : ("正在前往 · 霓虹天穹封印区", "全城穹顶能量合拢中，正在切入核心外围"),
-                "5-2" => en ? ("BREACHING · DOME CORE", "Final containment breach imminent...") : ("正在深入 · 穹顶核心封印区", "最终防线能量满载，决战即将打响"),
-                _     => en ? ("ENTERING SEAL ZONE", "Loading city environment...") : ("正在前往封印区", "正在切入城市环境，请稍候")
-            };
+            string lvName = VrLevels.On && !string.IsNullOrEmpty(VrLevels.Cur.name) ? VrLevels.Cur.name : "封印区";
+            return Loc.En ? $"Heading to {Loc.T(lvName)}" : $"正在前往 {lvName}";
         }
 
         void EnsureLoadTip()
@@ -51,41 +35,33 @@ namespace Monster.Game
             var root = new GameObject("VrLoadTip") { layer = UILayer };
             loadTipRoot = root.transform;
             loadTipRoot.SetParent(cam.transform, false);
-            loadTipRoot.localPosition = new Vector3(0, -0.015f, 0.86f);
+            loadTipRoot.localPosition = new Vector3(0, 0f, 0.86f);
             loadTipRoot.localRotation = Quaternion.identity;
 
-            TextMeshPro Make(string nm, float y, float sz, Color col)
+            var g = new GameObject("LoadMain") { layer = UILayer };
+            g.transform.SetParent(loadTipRoot, false);
+            g.transform.localPosition = Vector3.zero;
+            var t = g.AddComponent<TextMeshPro>();
+            t.font = font; t.fontSize = 0.36f; t.alignment = TextAlignmentOptions.Center;
+            t.color = new Color(0.94f, 0.97f, 1f, 0f); t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.rectTransform.sizeDelta = new Vector2(1.05f, 0.14f);
+            var mr = g.GetComponent<MeshRenderer>();
+            if (mr && mr.sharedMaterial)
             {
-                var g = new GameObject(nm) { layer = UILayer };
-                g.transform.SetParent(loadTipRoot, false);
-                g.transform.localPosition = new Vector3(0, y, 0);
-                var t = g.AddComponent<TextMeshPro>();
-                t.font = font; t.fontSize = sz; t.alignment = TextAlignmentOptions.Center;
-                t.color = col; t.textWrappingMode = TextWrappingModes.NoWrap;
-                t.rectTransform.sizeDelta = new Vector2(0.95f, 0.14f);
-                var mr = g.GetComponent<MeshRenderer>();
-                if (mr && mr.sharedMaterial)
-                {
-                    var ov = Shader.Find("TextMeshPro/Distance Field Overlay");
-                    var m = new Material(mr.sharedMaterial) { renderQueue = 4010 };
-                    if (ov) m.shader = ov;
-                    mr.sharedMaterial = m;
-                }
-                return t;
+                var ov = Shader.Find("TextMeshPro/Distance Field Overlay");
+                var m = new Material(mr.sharedMaterial) { renderQueue = 4010 };
+                if (ov) m.shader = ov;
+                mr.sharedMaterial = m;
             }
-            // 头显 0.86m 处 fontSize=0.36（主行约 2.4° 视角）/ 0.21（副行约 1.4° 视角），Overlay 渲染永不被 3D 物体遮挡
-            loadMainTx = Make("LoadMain", 0.030f, 0.36f, new Color(0.92f, 0.96f, 1f, 0f));
-            loadSubTx = Make("LoadSub", -0.024f, 0.21f, new Color(0.62f, 0.78f, 0.90f, 0f));
+            loadMainTx = t;
             root.SetActive(false);
         }
 
         void RefreshLoadCopy()
         {
             EnsureLoadTip();
-            if (!loadMainTx || !loadSubTx) return;
-            var (m, s) = LoadingCopy();
-            loadMainTx.text = m;
-            loadSubTx.text = s;
+            if (!loadMainTx) return;
+            loadMainTx.text = LoadingCopy();
         }
 
         // ───────── 眼皮（复用受伤遮罩 HurtVignette 的 _Lid：其余参数为 0 时只画眼皮）─────────
@@ -114,14 +90,12 @@ namespace Monster.Game
             {
                 bool show = loadAlpha > 0.01f;
                 if (loadTipRoot.gameObject.activeSelf != show) loadTipRoot.gameObject.SetActive(show);
-                if (show && loadMainTx && loadSubTx)
+                if (show && loadMainTx)
                 {
-                    float pulse = 0.86f + 0.14f * Mathf.Sin(Time.unscaledTime * 2.6f);
-                    int dots = ((int)(Time.unscaledTime * 2.2f)) % 4;
-                    var (_, subBase) = LoadingCopy();
-                    loadMainTx.color = new Color(0.92f, 0.96f, 1f, loadAlpha * pulse);
-                    loadSubTx.color = new Color(0.62f, 0.78f, 0.90f, loadAlpha * 0.88f);
-                    loadSubTx.text = subBase + new string('·', dots);
+                    float pulse = 0.84f + 0.16f * Mathf.Sin(Time.unscaledTime * 2.4f);
+                    int dots = ((int)(Time.unscaledTime * 2.0f)) % 4;
+                    loadMainTx.color = new Color(0.94f, 0.97f, 1f, loadAlpha * pulse);
+                    loadMainTx.text = LoadingCopy() + (dots > 0 ? new string('.', dots) : "");
                 }
             }
         }

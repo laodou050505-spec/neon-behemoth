@@ -752,7 +752,16 @@ namespace Monster.Game
             var pos = h.hasPos ? h.pos : h.kind == "enemy" ? h.enemy.pos : headPos;
             var v = vel;
             bool thrown = vel.magnitude > Cfg.ThrowMin;
-            if (thrown && aimPoint.HasValue) v = Ballistic(pos, aimPoint.Value, vel.magnitude);
+            if (thrown)
+            {
+                if (aimPoint.HasValue) v = Ballistic(pos, aimPoint.Value, vel.magnitude);
+                else if (FindThrowAssist(pos, vel, out var autoTgt))
+                {
+                    // 12-18 温和隐形暗助瞄：12° 锥角内朝电站/封印塔/机甲/敌群做 55% 弹道微调，不抢控不画准星
+                    var bv = Ballistic(pos, autoTgt, vel.magnitude);
+                    v = Vector3.Lerp(vel, bv, 0.55f);
+                }
+            }
             if (h.kind == "missile") { projectiles.Remove(h.proj); flying.Add(new Flying { kind = "shell", pos = pos, vel = v * 1.2f, thrown = true }); Emit(new Ev { type = "throw", id = -1 }); return; }
             if (h.kind == "enemy" && h.enemy.type == "mech")
             {
@@ -765,6 +774,36 @@ namespace Monster.Game
             if (h.kind == "enemy") { h.enemy.state = EState.Dead; h.enemy.dead = true; Emit(new Ev { type = thrown ? "throw" : "drop", id = h.enemy.id }); }
             if (h.kind == "prop") Emit(new Ev { type = thrown ? "throw" : "drop", id = -1 });
             flying.Add(new Flying { kind = h.kind == "chunk" ? "chunk" : "vehicle", etype = h.etype, chunk = h.chunk, prop = h.prop, pos = pos, vel = v, spin = new Vector3(rng.Range(-6, 6), rng.Range(-6, 6), rng.Range(-6, 6)), refId = h.kind == "enemy" ? h.enemy.id : -1, thrown = thrown });
+        }
+
+        /// <summary>12-18 投掷温和暗助瞄：在抛出方向 12° 锥角内优先捕捉电站 / 封印塔 / 机甲 / 敌军</summary>
+        bool FindThrowAssist(Vector3 pos, Vector3 vel, out Vector3 target)
+        {
+            Vector3 bestP = default;
+            var dir = vel.normalized;
+            float bestScore = -1f;
+            void Try(Vector3 p, float weight)
+            {
+                var d = p - pos; float dist = d.magnitude;
+                if (dist < 0.32f || dist > 4.8f) return;
+                float cos = Vector3.Dot(d / dist, dir);
+                if (cos < 0.978f) return; // 约 12° 锥角
+                float sc = cos * weight - dist * 0.015f;
+                if (sc > bestScore) { bestScore = sc; bestP = p; }
+            }
+            foreach (var b in city.buildings)
+            {
+                if (b.h <= 0) continue;
+                if (b.kind == BuildingKind.Station) Try(b.Base + Vector3.up * (b.TopH(b.h) * 0.55f), 1.35f);
+                else if (b.kind == BuildingKind.Tower && !HasShield(b)) Try(b.Base + Vector3.up * (b.TopH(b.h) * 0.5f), 1.25f);
+            }
+            foreach (var e in enemies)
+            {
+                if (e.dead || e.state != EState.Move) continue;
+                Try(e.pos + Vector3.up * 0.03f, e.type == "mech" ? 1.40f : 1.05f);
+            }
+            target = bestP;
+            return bestScore > 0f;
         }
 
         void TickFlying(float dt)

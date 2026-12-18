@@ -87,12 +87,16 @@ Shader "Monster/CityWater"
                 {
                     // 夜晚的样子按 _Night 平滑混进去（结局天亮时从 1 慢慢降到 0，不跳变）
                     half3 nt = c * lerp(0.22, 0.09, _Sea) + lerp(half3(0.0, 0.01, 0.05), half3(0.004, 0.008, 0.026), _Sea);   // 夜里水面压暗偏蓝（VR 的海周围是黑夜不是真实房间，再暗一半）
-                    float col = floor(x * 22);
+                    float col = floor(x * 26);
                     float r = h1(float2(col, 1));
-                    float wob = (vnoise(float2(x * 40, y * 30 - t * 2)) - 0.5) * 0.4;
-                    float stripe = step(0.78, r) * smoothstep(0.22, 0.0, abs(frac(x * 22 + wob) - 0.5)) * smoothstep(lerp(0.75, 0.3, _Sea), 0.05, yb);   // VR 海：倒影只在岸边 0.7 米内（城里的灯照不了更远）
-                    half3 nc = r < 0.7 ? half3(1, 0.75, 0.4) : (r < 0.85 ? half3(1, 0.35, 0.75) : half3(0.3, 0.95, 1));
-                    nt += nc * stripe * lerp(0.45, 0.3, _Sea) * (0.6 + 0.4 * step(0.5, frac(y * _Wid * 90 + wob * 3))) * _Stripes * BlackoutK(i.posWS);
+                    float wob = (vnoise(float2(x * 44, y * 34 - t * 2.2)) - 0.5) * 0.42;
+                    // 12-18 港湾夜景霓虹倒影精修：双层冷暖碎波倒影条（暖金/霓虹粉/电青），岸边清晰远处自然融雾不过曝
+                    float stripe = step(0.70, r) * smoothstep(0.24, 0.0, abs(frac(x * 26 + wob) - 0.5)) * smoothstep(lerp(0.82, 0.42, _Sea), 0.04, yb);
+                    half3 nc = r < 0.79 ? half3(1, 0.72, 0.36) : (r < 0.90 ? half3(1, 0.32, 0.72) : half3(0.26, 0.94, 1));
+                    float shimmer = 0.55 + 0.45 * smoothstep(0.35, 0.65, frac(y * _Wid * 85 + wob * 3.4 - t * 0.6));
+                    nt += nc * stripe * lerp(0.58, 0.44, _Sea) * shimmer * _Stripes * BlackoutK(i.posWS);
+                    // 细微冷青海面月波高光点
+                    nt += half3(0.35, 0.72, 0.92) * saturate(w) * 0.14 * smoothstep(0.95, 0.15, yb);
                     c = lerp(c, nt, saturate(_Night));
                 }
                 // 渐隐：两端 10cm、对岸 8cm

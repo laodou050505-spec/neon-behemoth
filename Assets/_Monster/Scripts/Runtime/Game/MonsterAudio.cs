@@ -98,6 +98,9 @@ namespace Monster.Game
         AudioSource voice; float duck = 1;
         /// <summary>濒死：背景音乐压低一半（HurtOverlay 每帧设）</summary>
         public static bool Strain;
+        /// <summary>12-18 战况热度（0..1，随星级 1→5 与核弹倒计时推高，驱动背景乐能量与紧迫感平滑递增）</summary>
+        public static float Intensity;
+        float smoothInt;
         public static bool Voice(string key, bool force = false)
         {
             var me = I; var clip = me.Clip("vo_" + (Loc.En ? "en_" : "zh_") + key); if (!clip) return false;
@@ -125,7 +128,12 @@ namespace Monster.Game
         {
             fade = Mathf.Min(1, fade + Time.unscaledDeltaTime / 1.5f);
             duck = Mathf.MoveTowards(duck, voice && voice.isPlaying ? 0.4f : Strain ? 0.5f : 1, Time.unscaledDeltaTime * 2);
-            musicA.volume = fade * MusicVol * duck; musicB.volume = (1 - fade) * MusicVol * duck;
+            smoothInt = Mathf.MoveTowards(smoothInt, Mathf.Clamp01(Intensity), Time.unscaledDeltaTime * 0.45f);
+            float dynGain = Mathf.Lerp(0.84f, 1.14f, smoothInt);
+            float dynPitch = Mathf.Lerp(1.0f, 1.045f, smoothInt);
+            musicA.volume = Mathf.Clamp01(fade * MusicVol * duck * dynGain);
+            musicB.volume = Mathf.Clamp01((1 - fade) * MusicVol * duck * dynGain);
+            musicA.pitch = dynPitch; musicB.pitch = dynPitch;
             if (fade >= 1 && musicB.isPlaying) musicB.Stop();
         }
         void OnApplicationPause(bool p) { AudioListener.pause = p; }

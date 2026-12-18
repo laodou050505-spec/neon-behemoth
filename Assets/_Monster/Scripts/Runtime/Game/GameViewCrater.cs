@@ -294,16 +294,59 @@ namespace Monster.Game
         // ═══════════ 4. 倒塌残桩与弯曲钢筋（12-18 升级：高低参差锯齿断墙 + 碎砖斜坡裙边 + 两段 L 形折弯暗锈钢筋，全走共享 FxBatch）═══════════
         class StumpRec
         {
+            public int bId = -1;
+            public bool isCutCap;
             public readonly List<(Matrix4x4 m, Color c)> blocks = new();
             public readonly List<Matrix4x4> rebars = new();
         }
         readonly List<StumpRec> stumps = new();
         FxBatch stumpBatch, rebarBatch;
-        const int StumpMax = 75;
+        const int StumpMax = 85;
+
+        /// <summary>12-18 大楼被拦腰截断后，在剩余半截楼顶面生成焦灰混凝土断茬与外露短钢筋（告别削平的切豆腐平面）</summary>
+        public void AddCutCap(Building b, int toStoreys)
+        {
+            if (b == null || b.kind == BuildingKind.Tower) return;
+            stumps.RemoveAll(s => s.bId == b.id && s.isCutCap);
+            if (toStoreys <= 0) return;
+            BuildingFoot(b, out var bc, out float hw, out float hd);
+            float topY = b.Base.y + b.TopH(toStoreys);
+            var rot = Quaternion.LookRotation(b.zone.v, Vector3.up);
+            var baseCol = Color.Lerp(BuildingTint(b), new Color(0.32f, 0.30f, 0.32f), 0.72f);
+            var darkCol = new Color(0.18f, 0.17f, 0.20f, 1f);
+            var rec = new StumpRec { bId = b.id, isCutCap = true };
+            var rng = new System.Random(b.id * 131 + toStoreys * 17);
+            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
+            // 焦灰断层顶板（严丝合缝略内收 4%，不悬空）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, topY + 0.002f, bc.z), rot, new Vector3(hw * 1.92f, 0.005f, hd * 1.92f)), darkCol));
+            // 4 块参差断裂残角水泥块
+            for (int i = 0; i < 4; i++)
+            {
+                float sx = (i % 2 == 0 ? -1f : 1f) * hw * Rn(0.45f, 0.65f);
+                float sz = (i < 2 ? -1f : 1f) * hd * Rn(0.45f, 0.65f);
+                float bh = Mathf.Clamp(b.modH * Rn(0.16f, 0.34f), 0.006f, 0.024f);
+                var pos = new Vector3(bc.x, topY + bh * 0.42f, bc.z) + b.zone.u * sx + b.zone.v * sz;
+                var q = rot * Quaternion.Euler(Rn(-12f, 12f), Rn(-10f, 10f), Rn(-12f, 12f));
+                rec.blocks.Add((Matrix4x4.TRS(pos, q, new Vector3(hw * Rn(0.45f, 0.72f), bh, hd * Rn(0.45f, 0.72f))), baseCol));
+            }
+            // 6 根斜探出的折弯暗锈钢筋
+            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.05f, 0.0022f, 0.0052f);
+            for (int i = 0; i < 6; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 6f) + Rn(-0.3f, 0.3f);
+                var pos = new Vector3(bc.x, topY + 0.003f, bc.z) + b.zone.u * (Mathf.Cos(ang) * hw * 0.65f) + b.zone.v * (Mathf.Sin(ang) * hd * 0.65f);
+                float len = Mathf.Clamp(b.modH * Rn(0.28f, 0.56f), 0.012f, 0.042f);
+                var rq = Quaternion.Euler(Rn(-26f, 26f), Rn(0f, 360f), Rn(-26f, 26f));
+                rec.rebars.Add(Matrix4x4.TRS(pos + rq * (Vector3.up * len * 0.5f), rq, new Vector3(tk, len, tk)));
+            }
+            stumps.Add(rec);
+            if (stumps.Count > StumpMax) stumps.RemoveAt(0);
+        }
         public void AddStump(Building b)
         {
             // 12-18 无论大楼被拔起、压瘪还是倒塌，均保留厚重的最底层钢筋混凝土地基残基（仅跳过悬浮封印塔）
             if (b == null || b.kind == BuildingKind.Tower) return;
+            stumps.RemoveAll(s => s.bId == b.id);
             BuildingFoot(b, out var bc, out float hw, out float hd);
             float gy = b.zone.origin.y;
             float sh = VrLevels.On ? Mathf.Clamp(b.modH * 0.62f, 0.022f, 0.068f) : Mathf.Clamp(b.modH * 0.48f, 0.016f, 0.052f);
@@ -311,7 +354,7 @@ namespace Monster.Game
             var baseCol = Color.Lerp(BuildingTint(b), new Color(0.38f, 0.36f, 0.37f), 0.68f);
             var darkCol = Color.Lerp(baseCol, new Color(0.18f, 0.17f, 0.19f), 0.42f);
             var lightCol = Color.Lerp(baseCol, new Color(0.62f, 0.59f, 0.56f), 0.35f);
-            var rec = new StumpRec();
+            var rec = new StumpRec { bId = b.id, isCutCap = false };
             var rng = new System.Random(b.id * 97 + 13);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
 
@@ -512,9 +555,13 @@ namespace Monster.Game
         readonly Vector4[] outageVec = new Vector4[8];
         public void AddOutage(Vector3 p, float radius, float duration = 999f)
         {
+            // 12-18 电站被毁波纹扩散停电：变压器爆出蓝白电弧光 + 全区断电低沉轰鸣 + 停电环由近及远扩散
+            Sparks(p + Vector3.up * 0.04f, 22, new Color(0.55f, 0.92f, 1f), 0.45f);
+            rings.Add(p + Vector3.up * 0.015f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.08f, new Color(0.45f, 0.88f, 1f, 0.95f), 1);
+            MonsterAudio.Play("sfx_blackout", p, 0.9f, 0.78f);
             // 合并相近的停电区，最多保留 8 个
             foreach (var o in outages)
-                if ((o.p - p).sqrMagnitude < radius * radius * 0.5f) { o.r = Mathf.Max(o.r, radius); o.life = Mathf.Max(o.life, duration); return; }
+                if ((o.p - p).sqrMagnitude < radius * radius * 0.5f) { o.r = Mathf.Max(o.r, radius); o.life = Mathf.Max(o.life, duration); o.curR = Mathf.Min(o.curR, 0.05f); return; }
             if (outages.Count >= 8) outages.RemoveAt(0);
             outages.Add(new OutageZone { p = p, r = radius, curR = 0.02f, life = duration });
         }
@@ -613,11 +660,23 @@ namespace Monster.Game
                 stumpBatch.Draw();
                 rebarBatch.Draw();
             }
-            // 4. 局部停电区扩散与传递着色器
+            // 4. 局部停电区波纹扩散（由近及远约 1.1s 扫过街区，前沿伴随蓝白变压器电弧闪光与扩散波环）
             for (int i = outages.Count - 1; i >= 0; i--)
             {
                 var o = outages[i]; o.age += dt;
-                o.curR = Mathf.MoveTowards(o.curR, o.r, o.r * 2.6f * dt);
+                float prevR = o.curR;
+                o.curR = Mathf.MoveTowards(o.curR, o.r, o.r * 0.88f * dt);
+                if (o.curR < o.r * 0.98f && o.curR > prevR)
+                {
+                    float fade = 1f - o.curR / Mathf.Max(0.01f, o.r);
+                    rings.Add(o.p + Vector3.up * 0.014f, Quaternion.Euler(90f, 0, 0), Vector3.one * o.curR, new Color(0.4f, 0.85f, 1f, 0.65f * fade), 1);
+                    if (Random.value < dt * 16f)
+                    {
+                        float ang = Random.value * Mathf.PI * 2f;
+                        var sp = o.p + new Vector3(Mathf.Cos(ang) * o.curR, 0.025f, Mathf.Sin(ang) * o.curR);
+                        Sparks(sp, 4, new Color(0.62f, 0.94f, 1f), 0.24f);
+                    }
+                }
                 if (o.age > o.life) outages.RemoveAt(i);
             }
             int on = Mathf.Min(8, outages.Count);
