@@ -357,7 +357,9 @@ namespace Monster.Game
                         if (c.hidden || !c.t || (c.panic == 0 && c.hazard <= 0 && !c.smoking)) continue;
                         float Lw = c.len * tr.scale;
                         bool brake = !c.abandoned && (c.panic == Traffic.PBrake || c.panic == Traffic.PWreck && c.panicT < 1.5f || c.panic == Traffic.PTail && c.panicT > 0 && c.v < 0.3f * tr.vmax);
-                        if (c.hazard > 0 && blink) CarLamps(c.t, Lw, HazardC, true, true);
+                        if (c.alarmT > 0) c.alarmT = Mathf.Max(0, c.alarmT - dt);
+                        bool fastBlink = ((int)(Time.time * 9f) & 1) == 0;
+                        if (c.hazard > 0 && (c.alarmT > 0 ? fastBlink : blink)) CarLamps(c.t, Lw, HazardC, true, true);
                         if (brake) CarLamps(c.t, Lw, BrakeC, false, true);
                         if (c.panic == Traffic.PRush && !c.abandoned && flash) CarLamps(c.t, Lw, HeadC, true, false);
                         bool doSmoke = c.smoking || (c.panic == Traffic.PWreck && c.mate != null && c.panicT < c.panicDur - 1f);

@@ -389,7 +389,12 @@ namespace Monster.Game
                 AddStump(b);
                 AddCrater(b.Base + b.zone.v * b.bodyOff, Mathf.Max(b.fw, b.fd) * 0.65f, b.kind == BuildingKind.House);
                 BreakStreetProps(b.Base, Mathf.Max(b.fw, b.fd) * 0.9f, ev.dir ?? Vector3.forward);
-                if (b.kind == BuildingKind.Station) AddOutage(b.Base, 0.65f * (VrLevels.On ? 1.6f : 1f), 999f);   // 12-18 电站被毁：周边整片街区瞬间停电
+                if (b.kind == BuildingKind.Station)
+                {
+                    AddOutage(b.Base, 0.65f * (VrLevels.On ? 1.6f : 1f), 999f);   // 12-18 电站被毁：周边整片街区瞬间停电
+                    AddSmallFire(b.Base + Vector3.up * 0.008f, 10f);
+                    MonsterAudio.Play("sfx_blackout", b.Base, 0.72f, 0.9f);
+                }
             }
             else if (ev.to > 0)
             {

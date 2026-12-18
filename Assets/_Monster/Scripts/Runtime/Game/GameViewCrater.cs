@@ -129,6 +129,15 @@ namespace Monster.Game
                 });
                 MonsterAudio.Play("sfx_clang", pos, 0.32f, 1.35f);
             }
+            // 12-18 附近楼塌/砸地/重物落点触发周边停稳弃车震动防盗警报（急促双闪 + 报警短鸣，VR + MR 通用）
+            float alarmR = VrLevels.On ? 0.65f : 0.35f;
+            if (Traffic.TriggerCarAlarms(pos, alarmR, out var carPos) > 0 && Time.time > carAlarmAudioCd)
+            {
+                carAlarmAudioCd = Time.time + 2.2f;
+                MonsterAudio.Play("sfx_horn", carPos, 0.24f, 2.15f);
+            }
+            // 18% 概率在重砸弹坑边缘冒起一处小火 + 持续黑烟（雨天关火苗更小、带雨雾压制）
+            if (extras && Random.value < 0.18f) AddSmallFire(pos + new Vector3(Random.Range(-1f, 1f), 0, Random.Range(-1f, 1f)).normalized * rad * 0.5f, Random.Range(6f, 10f));
             // 24% 概率触发街边消防栓喷水柱
             if (hydrants.Count < 4 && Random.value < 0.24f)
             {
@@ -282,7 +291,11 @@ namespace Monster.Game
                     MonsterAudio.Play("sfx_clang", c, 0.45f, 1.5f);
                     MonsterAudio.Play("sfx_neon", c, 0.35f, 0.55f);
                     AddWreck(prop, fly * Random.Range(0.14f, 0.26f) + Vector3.up * Random.Range(0.1f, 0.22f), 1.4f);
-                    if (kind == "Lamp" || kind == "Signal") AddOutage(c, 0.18f * (VrLevels.On ? 1.4f : 1f), 3.5f);
+                    if (kind == "Lamp" || kind == "Signal")
+                    {
+                        AddOutage(c, 0.24f * (VrLevels.On ? 1.5f : 1f), 4.5f);
+                        if (Random.value < 0.35f) AddSmallFire(new Vector3(c.x, gy + 0.004f, c.z), Random.Range(5f, 8.5f));
+                    }
                 }
                 else if (kind == "BusShelter")
                 {
@@ -371,9 +384,44 @@ namespace Monster.Game
         }
         public static void ClearGlobalOutages() { Shader.SetGlobalInt("_OutageN", 0); }
 
+        // ═══════════ 9. 断电/撞车/砸地小火与持续冒烟（雨天关火苗缩小为 45% 并以白雾烟为主；复用 cones/puffs 零增 DrawCall）═══════════
+        class SmallFire { public Vector3 p; public float age, life, smokeCd; }
+        readonly List<SmallFire> smallFires = new();
+        float carAlarmAudioCd;
+        public void AddSmallFire(Vector3 p, float life = 8f)
+        {
+            if (smallFires.Count >= 12) smallFires.RemoveAt(0);
+            smallFires.Add(new SmallFire { p = p, life = life });
+        }
+
         // ═══════════ 每帧更新与绘制（由 GameView.Update 调用）═══════════
         void UpdateCratersAndStumps(float dt)
         {
+            // 0. 地面小火与持续缕烟（走现有 cones / puffs 实例化合批，零额外 DrawCall）
+            bool rain = game != null && game.rain;
+            float tNow = Time.time;
+            for (int i = smallFires.Count - 1; i >= 0; i--)
+            {
+                var f = smallFires[i]; f.age += dt;
+                if (f.age > f.life) { smallFires.RemoveAt(i); continue; }
+                float fade = f.age > f.life - 1.2f ? (f.life - f.age) / 1.2f : 1f;
+                float sc = (VrLevels.On ? 0.022f : 0.013f) * (rain ? 0.48f : 1f) * fade;
+                float jump = 0.8f + 0.35f * Mathf.Sin(tNow * 13f + i * 2.3f);
+                cones.Add(f.p, Quaternion.identity, new Vector3(sc * 0.72f, sc * 1.45f * jump, sc * 0.72f), new Color(1f, 0.42f, 0.1f, 0.92f), 1);
+                cones.Add(f.p + Vector3.up * sc * 0.18f, Quaternion.identity, new Vector3(sc * 0.42f, sc * 0.95f * jump, sc * 0.42f), new Color(1f, 0.85f, 0.32f, 0.95f), 1);
+                f.smokeCd -= dt;
+                if (f.smokeCd <= 0 && puffs.Count < 160)
+                {
+                    f.smokeCd = rain ? 0.16f : 0.22f;
+                    puffs.Add(new Puff
+                    {
+                        pos = f.p + Vector3.up * (sc * 1.1f),
+                        vel = new Vector3(Random.Range(-0.015f, 0.015f) + 0.018f, Random.Range(0.055f, 0.095f), Random.Range(-0.015f, 0.015f)),
+                        size = sc * (rain ? 1.15f : 0.9f), grow = 1.9f, life = 1.15f,
+                        col = rain ? new Color(0.55f, 0.58f, 0.64f) : new Color(0.18f, 0.16f, 0.2f)
+                    });
+                }
+            }
             // 1. 弹坑淡出回收
             for (int i = craters.Count - 1; i >= 0; i--)
             {

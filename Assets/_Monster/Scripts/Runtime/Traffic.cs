@@ -33,6 +33,7 @@ namespace Monster
             public float handAt = -1;                                                         // 12-13 VR：开出城时在哪交给远景（车道坐标；转弯的车在进弯处就交接，-1 = 路口中心）
             public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate; public Vector3 turnP0, turnD0;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
             public bool abandoned, smoking;                                                    // 12-18 战时弃车：歪停在原地、常驻双闪、部分车头冒烟
+            public float alarmT;                                                               // 12-18 震动触发防盗警报急促双闪剩余秒数
         }
         public class Lane
         {
@@ -351,6 +352,31 @@ namespace Monster
 
         float haltT; const float HaltSpread = 4.6f;   // 12-18 开场 4～6 秒交通大乱后全停成弃车
         public float HaltElapsed => haltT;
+        static float lastAlarmSoundAt = -99f;
+        /// <summary>12-18 附近楼塌/重砸/重物落地：触发 r 范围内停稳弃车的防盗警报（急促双闪 + 短鸣报警声，带冷却不吵耳）</summary>
+        public static int TriggerCarAlarms(Vector3 p, float r, out Vector3 samplePos)
+        {
+            samplePos = p;
+            int n = 0; float r2 = r * r;
+            foreach (var t in Live)
+            {
+                if (!t) continue;
+                foreach (var L in t.lanes)
+                    foreach (var c in L.cars)
+                    {
+                        if (c.hidden || !c.t || c.t.localScale.x < 0.5f) continue;
+                        var d = c.t.position - p; d.y = 0;
+                        if (d.sqrMagnitude > r2) continue;
+                        c.hazard = Mathf.Max(c.hazard, 5.5f);
+                        c.alarmT = Mathf.Max(c.alarmT, 4.5f);
+                        if (n == 0) samplePos = c.t.position;
+                        n++;
+                    }
+            }
+            if (n > 0 && Time.time - lastAlarmSoundAt > 1.8f) lastAlarmSoundAt = Time.time;
+            return n;
+        }
+
         void Abandon(Car c)
         {
             if (c.abandoned) return;
