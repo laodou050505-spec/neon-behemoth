@@ -230,6 +230,8 @@ namespace Monster.Game
             ["核打击"] = "Nuked", ["集团按下了按钮。白光吞没了霓湾，也吞没了你。"] = "The Corp pushed the button. White light swallowed Neon Bay, and you with it.",
             ["破绽！"] = "OPENING!", ["击毁！"] = "DESTROYED!", ["机甲空降！"] = "MECH INCOMING!",
             ["护盾挡住了！先断电"] = "SHIELDED! Cut the power first",
+            ["总部护盾！先拆掉防御塔"] = "HQ SHIELD! Destroy all defense towers first",
+            ["总部护盾已破！"] = "HQ SHIELD DOWN!",
             ["濒死！找回血球"] = "NEAR DEATH! Grab a health orb",
             ["挣脱！"] = "BROKE FREE!",
             ["封印解除！"] = "SEAL BROKEN!", ["封印解除"] = "SEAL BROKEN", ["把塔扔出去！"] = "Throw the tower away!",

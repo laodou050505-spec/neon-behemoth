@@ -261,17 +261,29 @@ namespace Monster.Game
 
         public bool IsShielded(Building t)
         {
-            if (t.kind != BuildingKind.Tower || t.shieldBroken || t.h <= 0) return false;
+            if (t == null || t.h <= 0) return false;
+            if (t.hqShield) return IsHqShielded(t);
+            if (t.kind != BuildingKind.Tower || t.shieldBroken) return false;
             if (t.chainPrev >= 0 && city.byId.TryGetValue(t.chainPrev, out var pv) && pv.h > 0) return true;   // 12-15 电网：前一座塔还立着
             foreach (var id in t.powerIds) if (city.byId.TryGetValue(id, out var ps) && ps.online) return true;
             return t.backupId >= 0 && city.byId.TryGetValue(t.backupId, out var bk) && bk.online;
         }
 
+        /// <summary>12-18 总部大楼护盾：场上还有任意防御塔立着时，总部受能量罩保护，须先拆全部防御塔</summary>
+        public bool IsHqShielded(Building b)
+        {
+            if (b == null || !b.hqShield || b.h <= 0) return false;
+            foreach (var t in city.towers) if (t.h > 0) return true;
+            return false;
+        }
+
+        public bool HasShield(Building b) => b != null && ((b.kind == BuildingKind.Tower && IsShielded(b)) || IsHqShielded(b));
+
         /// <summary>从第 k 层往上整段倒下（dir 为平面内方向；null = 原地砸碎）</summary>
         public bool ToppleAt(Building b, int k, Vector3? dir, string cause = "smash", int depth = 0)
         {
             if (b == null || b.h <= 0) return false;
-            if (b.kind == BuildingKind.Tower && IsShielded(b)) { Emit(new Ev { type = "shield_hit", id = b.id, cause = cause }); return false; }
+            if (HasShield(b)) { Emit(new Ev { type = "shield_hit", id = b.id, pos = TopOf(b), cause = b.hqShield ? "hq_shield" : cause }); return false; }
             // 电站护甲（见 Level.armor）：还有不止 1 格时，这一下只打掉护甲，电站不倒
             if (b.kind == BuildingKind.Station && b.armor > 1)
             {
@@ -355,6 +367,7 @@ namespace Monster.Game
         public bool SmashBuilding(Building b, Vector3 p, Vector3 vel)
         {
             if (b == null || b.h <= 0 || b.hitCd > 0) return false;
+            if (HasShield(b)) { b.hitCd = 0.25f; Emit(new Ev { type = "shield_hit", id = b.id, pos = p, cause = b.hqShield ? "hq_shield" : "smash" }); return false; }
             b.hitCd = 0.14f;
             float c = p.y - b.Base.y;
             int k = b.StoreyAt(Mathf.Max(0, c));
@@ -379,7 +392,7 @@ namespace Monster.Game
         /// 累计到楼高的 45% 才从撞击处往上整截倒（像结构被打断）；矮楼（≤3 层）照常被砸塌</summary>
         void ImpactBuilding(Building b, Flying f)
         {
-            if (b.kind == BuildingKind.Tower && IsShielded(b)) { Emit(new Ev { type = "shield_hit", id = b.id, pos = f.pos }); return; }
+            if (HasShield(b)) { Emit(new Ev { type = "shield_hit", id = b.id, pos = f.pos, cause = b.hqShield ? "hq_shield" : "thrown" }); return; }
             float mass = f.kind == "chunk" && f.chunk != null ? Mathf.Max(1, f.chunk.mods) * 0.8f : f.kind == "shell" ? 0.6f : 1f;
             float v = f.vel.magnitude, energy = mass * v * v;
             int dmg = Mathf.Clamp(Mathf.RoundToInt(energy * 0.45f), 1, 14);
@@ -400,7 +413,7 @@ namespace Monster.Game
 
         public void Ignite(Building b)
         {
-            if (b == null || b.h <= 0 || b.fire > 0 || (b.kind == BuildingKind.Tower && IsShielded(b))) return;
+            if (b == null || b.h <= 0 || b.fire > 0 || HasShield(b)) return;
             if (b.kind == BuildingKind.Station) return;   // 电站不着火（不然电站一炸点着邻楼，重启后又被邻楼的火烧掉，玩家看不懂它是怎么没的）
             b.fire = 0.001f; b.burn = 0;
             Emit(new Ev { type = "ignite", id = b.id });
@@ -646,7 +659,7 @@ namespace Monster.Game
         public bool Uproot(string holder, Building b)
         {
             if (held.ContainsKey(holder)) return false;
-            if (b.h <= 0 || (b.kind == BuildingKind.Tower && IsShielded(b))) { if (b.kind == BuildingKind.Tower) Emit(new Ev { type = "shield_hit", id = b.id }); return false; }
+            if (b.h <= 0 || HasShield(b)) { if (HasShield(b)) Emit(new Ev { type = "shield_hit", id = b.id, cause = b.hqShield ? "hq_shield" : "uproot" }); return false; }
             var chunk = new Slab { mods = b.h, modH = b.h > 0 ? b.TopH(b.h) / b.h : b.modH, foot = b.Foot, fw = b.fw, fd = b.fd, style = b.style, seed = b.seed, from = b.id };
             ToppleAt(b, 0, null, "uproot");
             held[holder] = new Held { kind = "chunk", chunk = chunk };
@@ -907,6 +920,7 @@ namespace Monster.Game
             breathCd[key] = Cfg.BreathTick;
             var flat = Vector3.ProjectOnPlane(gz.direction, Vector3.up);
             Vector3? dir = flat.sqrMagnitude > 1e-4f ? flat.normalized : (Vector3?)null;
+            if (IsHqShielded(b)) { Emit(new Ev { type = "shield_hit", id = b.id, pos = hit.Value.point, cause = "hq_shield" }); return; }
             if (b.kind == BuildingKind.Tower)
             {
                 if (IsShielded(b)) { Emit(new Ev { type = "shield_hit", id = b.id, pos = hit.Value.point, cause = "breath" }); return; }
@@ -1187,7 +1201,7 @@ namespace Monster.Game
             return (ac - ab * k).magnitude;
         }
         // 11-17：电站的护盾罩碎了以后（护甲只剩最后一格）也能像别的楼一样拿起来；罩着护盾的拿不动
-        bool CanLift(Building b) => b.h > 0 && !(b.kind == BuildingKind.Station && b.armor > 1) && !(b.kind == BuildingKind.Tower && IsShielded(b));
+        bool CanLift(Building b) => b.h > 0 && !(b.kind == BuildingKind.Station && b.armor > 1) && !HasShield(b);
         void TickWrap(float dt, List<HandIn> live)
         {
             // 单手环握
@@ -1291,13 +1305,13 @@ namespace Monster.Game
                 if (b.h <= 0 || b.hitCd > 0) continue;
                 int hit = -1;
                 for (int i = 0; i < count && hit < 0; i++) if (InsideBuilding(b, Pt(i), 0.006f)) hit = i;
-                if (b.kind == BuildingKind.Tower && IsShielded(b))
+                if (HasShield(b))
                 {
                     if (hit >= 0 && b.bounceCd < time && speed > 0.3f)
                     {
                         b.bounceCd = time + 0.6f;
                         Hurt(Cfg.ShieldBounceDmg, Pt(hit), "shield");
-                        Emit(new Ev { type = "shield_hit", id = b.id, pos = Pt(hit) });
+                        Emit(new Ev { type = "shield_hit", id = b.id, pos = Pt(hit), cause = b.hqShield ? "hq_shield" : "shield" });
                     }
                     continue;
                 }
@@ -1395,7 +1409,7 @@ namespace Monster.Game
             if (p.kind == "bullet") { Emit(new Ev { type = "ricochet", pos = at, dir = dir }); return true; }
             Emit(new Ev { type = "blast", pos = at, r = 0.035f, cause = "shot" });
             if (hb == null) return true;
-            if (hb.kind == BuildingKind.Tower && IsShielded(hb)) { Emit(new Ev { type = "shield_hit", id = hb.id, pos = at, cause = "shot" }); return true; }
+            if (HasShield(hb)) { Emit(new Ev { type = "shield_hit", id = hb.id, pos = at, cause = hb.hqShield ? "hq_shield" : "shot" }); return true; }
             if (hb.kind != BuildingKind.House) return true;
             int dmg = p.kind == "fist" ? 3 : 1;
             int k = hb.StoreyAt(Mathf.Max(0, at.y - hb.Base.y));

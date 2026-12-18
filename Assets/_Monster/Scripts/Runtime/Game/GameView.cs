@@ -175,6 +175,21 @@ namespace Monster.Game
                 case "shield_hit": case "shield_break":
                     {
                         var sh = Shield(ev.id); if (sh) sh.sharedMaterial.SetFloat("_Hit", 1);
+                        // 12-18 总部护盾被击中：震闪迸火花，弹不刷屏提示“先拆掉防御塔”
+                        if (ev.cause == "hq_shield" || (VrHq.Hq != null && ev.id == VrHq.Hq.id))
+                        {
+                            var hp = ev.pos ?? (VrHq.Hq != null ? MonsterGame.TopOf(VrHq.Hq) : Vector3.zero);
+                            VrHq.Shield?.PulseHit(hp);
+                            Sparks(hp, 12, new Color(0.45f, 0.95f, 1f), 0.38f);
+                            rings.Add(hp, Quaternion.identity, Vector3.one * 0.05f, new Color(0.25f, 0.9f, 1f, 0.85f), 1);
+                            if (Time.time > beamBlockTold)
+                            {
+                                beamBlockTold = Time.time + 2.5f;
+                                MonsterAudio.Play("sfx_shield", hp, 0.85f, 0.85f);
+                                pow?.ShowText(Loc.T("总部护盾！先拆掉防御塔"), hp + Vector3.up * 0.12f, new Color(0.45f, 0.95f, 1f), 1.3f, 13, 1.8f, true);
+                            }
+                            break;
+                        }
                         // 光束被护盾挡住：命中点溅一圈火花、一个环；每 2.5 秒提醒一次“先断电”（不然玩家以为大招坏了）
                         if (ev.cause == "breath" && ev.pos.HasValue)
                         {
@@ -988,6 +1003,32 @@ namespace Monster.Game
         // ═══════════ 楼：着火、烧黑、护盾 ═══════════
         readonly List<(int, bool)> lineIds = new(); readonly List<object> keyBuf = new();
         bool InPlay(object key, bool prop) { foreach (var h in game.held.Values) if ((prop ? h.prop : (object)h.chunk) == key) return true; foreach (var f in game.flying) if ((prop ? f.prop : (object)f.chunk) == key) return true; return false; }
+        /// <summary>12-18 总部护盾碎裂解体：青粉六边碎晶四散 + 冲击波光环 + 震屏 + 广播提示</summary>
+        public void BurstHqShield(Vector3 center, float sw, float h)
+        {
+            shake = Mathf.Max(shake, 0.65f);
+            MonsterAudio.Play("sfx_shield", center, 1f, 0.55f);
+            MonsterAudio.Play("sfx_blast", center, 0.7f, 1.15f);
+            AddBlast(center + Vector3.up * h * 0.45f, sw * 1.4f);
+            rings.Add(center + Vector3.up * h * 0.35f, Quaternion.identity, Vector3.one * sw * 1.3f, new Color(0.35f, 0.95f, 1f, 0.92f), 1);
+            rings.Add(center + Vector3.up * h * 0.65f, Quaternion.identity, Vector3.one * sw * 1.1f, new Color(1f, 0.4f, 0.85f, 0.88f), 1);
+            Sparks(center + Vector3.up * h * 0.5f, 32, new Color(0.45f, 0.95f, 1f), 0.75f);
+            for (int i = 0; i < 36; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 36f) + Random.Range(-0.15f, 0.15f);
+                float yy = Random.Range(0.08f, h * 0.95f);
+                var d = new Vector3(Mathf.Cos(ang), Random.Range(0.15f, 0.65f), Mathf.Sin(ang)).normalized;
+                shards.Add(new Shard
+                {
+                    p = center + new Vector3(Mathf.Cos(ang) * sw * 0.62f, yy, Mathf.Sin(ang) * sw * 0.62f),
+                    v = d * Random.Range(0.35f, 0.95f), r = Random.rotation, spin = Random.insideUnitSphere * 14f,
+                    s = new Vector3(0.024f, 0.004f, 0.018f), life = Random.Range(0.65f, 1.2f),
+                    c = i % 3 == 0 ? Color.white : i % 3 == 1 ? new Color(0.35f, 0.95f, 1f) : new Color(1f, 0.42f, 0.85f)
+                });
+            }
+            pow?.ShowText(Loc.T("总部护盾已破！"), center + Vector3.up * (h + 0.12f), new Color(1f, 0.48f, 0.85f), 1.45f, 14, 2.0f, true);
+        }
+
         void UpdateBuildings(float dt)
         {
             float t = Time.time;

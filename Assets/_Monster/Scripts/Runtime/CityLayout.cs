@@ -149,6 +149,7 @@ namespace Monster
         public List<int> powerIds = new();  // 塔连着的电站
         public int chainPrev = -1;          // 12-15 电网：链上的前一座塔（它没倒，这座的护盾就一直在）
         public int backupId = -1;
+        public bool hqShield;               // 12-18 总部大楼专属护盾：场上还有防御塔立着时无法破坏
         // ── 玩法状态（MonsterGame 读写）──
         public float fire, burn, hitCd, scanUntil = -1, repair, countdown, bounceCd;   // 着火时长 / 烧到塌一层的计时 / 受击冷却 / 被盯住显示到何时 / 维修进度 / 备用电站倒计时 / 护盾弹手冷却
         public bool shieldBroken, shielded, online = true;

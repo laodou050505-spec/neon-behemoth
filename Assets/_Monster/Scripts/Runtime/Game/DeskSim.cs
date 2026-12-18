@@ -63,7 +63,7 @@ namespace Monster.Game
             var hit = h.Value;
             if (hit.e != null) { game.HitEnemy(hit.e, Enemies.Types[hit.e.type].fly ? mouseRay.direction * 2 : Vector3.down * 2, Enemies.Types[hit.e.type].fly ? "swat" : "smash"); return; }
             if (hit.b == null) return;
-            if (hit.b.kind == BuildingKind.Tower && game.IsShielded(hit.b)) { game.Hurt(Cfg.ShieldBounceDmg, hit.point, "shield"); game.Emit(new Ev { type = "shield_hit", id = hit.b.id, pos = hit.point }); return; }
+            if (game.HasShield(hit.b)) { game.Hurt(Cfg.ShieldBounceDmg, hit.point, "shield"); game.Emit(new Ev { type = "shield_hit", id = hit.b.id, pos = hit.point, cause = hit.b.hqShield ? "hq_shield" : "shield" }); return; }
             var flat = Vector3.ProjectOnPlane(mouseRay.direction, Vector3.up).normalized;
             game.SmashBuilding(hit.b, hit.point, shift ? flat * 1.5f + Vector3.down * 0.2f : Vector3.down * 2);
         }

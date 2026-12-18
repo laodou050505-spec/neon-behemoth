@@ -56,9 +56,10 @@ namespace Monster.Game
         /// <summary>12-17 全可破坏：总部登记成城里的一栋真楼（逻辑层 Building + 表现层 BuildingView）——
         /// 手拍 / 扔东西 / 大招 / 连锁都按城里楼的规则一层层拆、整截倒、塌成瓦砾；大屏和铁框挂在它所在的那层上，跟着那层一起掉</summary>
         public static Building Hq;
+        public static VrHqShield Shield;
         static void Register(CityBuilder builder, GameView g, Zone z, Transform tower, Transform frame, Transform screen, float screenH)
         {
-            Hq = null;
+            Hq = null; Shield = null;
             var city = g.game.city;
             var storeys = new List<Transform>(); foreach (Transform t in tower) if (t.name.StartsWith("Storey_") || t.name == "Crown") storeys.Add(t);
             if (storeys.Count == 0) return;
@@ -72,7 +73,7 @@ namespace Monster.Game
             {
                 id = id, zone = z, a = Vector3.Dot(d, z.u), b = Vector3.Dot(d, z.v), kind = BuildingKind.House, style = Style,
                 h = storeys.Count, maxH = storeys.Count, modH = tops[^1] / storeys.Count, fw = Sw, fd = Sw, seed = 9017, tops = tops,
-                bodyW = Sw, bodyD = Sw, lotW = 0.4f, lotD = 0.4f,
+                bodyW = Sw, bodyD = Sw, lotW = 0.4f, lotD = 0.4f, hqShield = true,
             };
             city.buildings.Add(bd); city.byId[bd.id] = bd;
             var v = tower.gameObject.AddComponent<BuildingView>(); v.id = bd.id; v.storeys = storeys.ToArray(); v.modH = bd.modH;
@@ -83,6 +84,9 @@ namespace Monster.Game
             var hs = screen ? screen.GetComponent<HqScreen>() : null;
             if (hs) { hs.host = storeys[k]; hs.frame = frame; hs.view = g; }
             Hq = bd;
+            // 12-18 总部大型能量护盾 + 所有防御塔能量连线（全部塔倒下前保护总部，单塔倒断线削弱，末塔倒 0.65s 预警碎裂）
+            if (city.towers.Count > 0)
+                Shield = VrHqShield.Make(tower.parent, g, bd, hs, tower.position, Sw, tops[^1]);
         }
     }
 
@@ -273,5 +277,172 @@ namespace Monster.Game
             if (step == 1 && t > 5.2f * k) { step = 2; scr?.Show("警告", "卫队出动", new Color(1f, 0.3f, 0.3f), true); if (!quick) { MonsterAudio.Play("sfx_incoming", Camera.main ? Camera.main.transform.position : Vector3.zero, 0.45f, 0.8f); MonsterAudio.Voice("vr10_mech", true); } }
         }
         public void End() { }
+    }
+
+    /// <summary>
+    /// 12-18 总部大型六边形能量护盾 + 防御塔供能连线：
+    ///   · 场上仍有任意防御塔立着时，护盾完整保护总部，每座活着的防御塔顶都拉一道弧光能量线连向总部护盾顶环；
+    ///   · 每拆一座塔：对应连线从中间崩断迸火花并向两端收回（0.55s），护盾剧烈闪烁并随剩余塔数变弱，总部大屏花屏一次；
+    ///   · 最后一座塔倒下：护盾进入 0.65s 过载预警（急闪 + 电流火花）→ 轰然碎裂成青粉碎晶 + 冲击波环 + 震屏，开放总部可拆！
+    /// </summary>
+    public class VrHqShield : MonoBehaviour
+    {
+        class Tether { public Building tw; public LineRenderer l; public Material m; public float brk = -1; public bool dead; }
+        readonly List<Tether> tethers = new();
+        GameView view; Building hq; HqScreen screen;
+        GameObject dome; Material domeMat, lineBaseMat; static Texture2D glowTex;
+        Vector3 basePos; float sw, h, hitFlash, warnT = -1, sparkCd;
+        int totalTowers, lastAlive = -1; bool shattered;
+        const int Seg = 24;
+
+        public static VrHqShield Make(Transform parent, GameView view, Building hq, HqScreen screen, Vector3 basePos, float sw, float h)
+        {
+            var go = new GameObject("VrHqShield"); go.transform.SetParent(parent, false);
+            var s = go.AddComponent<VrHqShield>();
+            s.view = view; s.hq = hq; s.screen = screen; s.basePos = basePos; s.sw = sw; s.h = h;
+            // 大型六边形能量罩（复用 SealShield，底部贴地不悬空）
+            s.dome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            DestroyImmediate(s.dome.GetComponent<Collider>());
+            s.dome.name = "HqDome"; s.dome.transform.SetParent(go.transform, false);
+            s.dome.transform.position = basePos + Vector3.up * (h * 0.48f);
+            s.dome.transform.localScale = new Vector3(sw * 1.56f, h * 1.15f, sw * 1.56f);
+            s.domeMat = new Material(Shader.Find("Monster/SealShield")) { name = "hq_shield" };
+            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.5f);
+            s.domeMat.SetFloat("_GroundY", basePos.y);
+            var mr = s.dome.GetComponent<MeshRenderer>(); mr.sharedMaterial = s.domeMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+
+            if (!glowTex)
+            {
+                glowTex = new Texture2D(4, 32, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "hq_tether_glow" };
+                for (int y = 0; y < 32; y++) { float d = Mathf.Abs(y - 15.5f) / 15.5f; float a = Mathf.Pow(1f - d, 1.6f); for (int x = 0; x < 4; x++) glowTex.SetPixel(x, y, new Color(1, 1, 1, a)); }
+                glowTex.Apply();
+            }
+            s.lineBaseMat = new Material(Shader.Find("Monster/CityGlowAdd")) { name = "hq_tether" };
+            s.lineBaseMat.SetTexture("_BaseMap", glowTex); s.lineBaseMat.SetVector("_Blackout", Vector4.zero);
+            var ts = view.game.city.towers;
+            s.totalTowers = Mathf.Max(1, ts.Count); s.lastAlive = ts.Count;
+            for (int i = 0; i < ts.Count; i++)
+            {
+                var lgo = new GameObject("HqTether_" + i); lgo.transform.SetParent(go.transform, false);
+                var lm = new Material(s.lineBaseMat) { name = "hq_tether_" + i };
+                var lr = lgo.AddComponent<LineRenderer>();
+                lr.sharedMaterial = lm; lr.positionCount = Seg; lr.useWorldSpace = true; lr.textureMode = LineTextureMode.Stretch;
+                lr.alignment = LineAlignment.View; lr.widthMultiplier = 0.016f; lr.numCornerVertices = 0;
+                lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; lr.receiveShadows = false;
+                s.tethers.Add(new Tether { tw = ts[i], l = lr, m = lm });
+            }
+            return s;
+        }
+
+        public void PulseHit(Vector3 pos)
+        {
+            hitFlash = 1f;
+            if (domeMat) domeMat.SetFloat("_Hit", 1f);
+            if (screen) screen.Glitch();
+        }
+
+        Vector3 TetherPt(Building tw, float u, float t)
+        {
+            Vector3 a = MonsterGame.TopOf(tw) + Vector3.up * 0.02f;
+            Vector3 b = basePos + Vector3.up * (h * 0.86f);
+            float dist = Vector3.Distance(a, b);
+            Vector3 mid = (a + b) * 0.5f + Vector3.up * (0.08f + dist * 0.14f);
+            Vector3 p = (1 - u) * (1 - u) * a + 2 * u * (1 - u) * mid + u * u * b;
+            float env = Mathf.Sin(u * Mathf.PI), amp = 0.012f * env;
+            var side = Vector3.Cross(b - a, Vector3.up).normalized;
+            p += side * (Mathf.PerlinNoise(u * 5f + t * 6f, tw.id * 0.37f) - 0.5f) * 2f * amp;
+            p += Vector3.up * (Mathf.PerlinNoise(u * 5f - t * 5f, tw.id * 0.71f) - 0.5f) * 2f * amp;
+            return p;
+        }
+
+        void Update()
+        {
+            if (view == null || view.game == null || hq == null) return;
+            float dt = view.paused ? 0 : Time.deltaTime, t = Time.time;
+            int alive = 0;
+            foreach (var k in tethers)
+            {
+                if (k.tw.h > 0) alive++;
+                if (k.dead) continue;
+                if (k.brk < 0 && k.tw.h <= 0)
+                {
+                    k.brk = 0;
+                    var mid = TetherPt(k.tw, 0.5f, t);
+                    view.Sparks(mid, 16, new Color(0.45f, 0.95f, 1f), 0.42f);
+                    view.Sparks(basePos + Vector3.up * (h * 0.84f), 12, new Color(1f, 0.42f, 0.85f), 0.35f);
+                    MonsterAudio.Play("sfx_twang", mid, 0.65f, 1.15f);
+                    hitFlash = 1f;
+                    if (screen) screen.Glitch();
+                }
+                float s = k.brk < 0 ? 0 : Mathf.Clamp01((k.brk += dt) / 0.55f);
+                if (s >= 1f) { k.dead = true; k.l.enabled = false; continue; }
+                k.l.enabled = true;
+                for (int i = 0; i < Seg; i++)
+                {
+                    float u = i / (float)(Seg - 1);
+                    float uu = s > 0 ? (u < 0.5f ? u * (1f - s) : 1f - (1f - u) * (1f - s)) : u;
+                    k.l.SetPosition(i, TetherPt(k.tw, uu, t));
+                }
+                float flow = 0.72f + 0.28f * Mathf.Sin(t * 5.5f + k.tw.id);
+                var col = Color.Lerp(new Color(0.25f, 0.92f, 1f), new Color(1f, 0.38f, 0.85f), 0.45f + 0.45f * Mathf.Sin(t * 1.6f + k.tw.id));
+                k.m.SetColor("_Color", col * (1.45f * flow * (1f - s)));
+                k.l.widthMultiplier = 0.016f * (1f - 0.5f * s);
+            }
+
+            if (alive < lastAlive) lastAlive = alive;
+            if (shattered) return;
+
+            if (alive == 0)
+            {
+                if (warnT < 0)
+                {
+                    warnT = 0;
+                    MonsterAudio.Play("sfx_shield", basePos + Vector3.up * h * 0.5f, 0.9f, 1.35f);
+                    if (screen) screen.Glitch();
+                }
+                warnT += dt;
+                // 0.65 秒过载预警：急促闪烁 + 高频火花迸发
+                float flick = Mathf.Sin(warnT * 55f) > 0 ? 1.85f : 0.35f;
+                if (domeMat)
+                {
+                    domeMat.SetFloat("_Hit", 0.5f + 0.5f * Mathf.Sin(warnT * 42f));
+                    domeMat.SetColor("_Color", Color.Lerp(new Color(0.35f, 0.95f, 1f), new Color(1f, 0.35f, 0.78f), warnT / 0.65f) * flick);
+                }
+                sparkCd -= dt;
+                if (sparkCd <= 0)
+                {
+                    sparkCd = 0.09f;
+                    var sp = basePos + new Vector3(Random.Range(-sw * 0.55f, sw * 0.55f), Random.Range(0.15f, h * 0.95f), Random.Range(-sw * 0.55f, sw * 0.55f));
+                    view.Sparks(sp, 8, new Color(0.55f, 0.95f, 1f), 0.35f);
+                }
+                if (warnT >= 0.65f)
+                {
+                    shattered = true;
+                    if (dome) dome.SetActive(false);
+                    view.BurstHqShield(basePos, sw, h);
+                    if (screen) screen.Show("警告", "护盾失守", new Color(1f, 0.25f, 0.25f), true);
+                }
+                return;
+            }
+
+            // 常态护盾随剩余防御塔数量平滑变弱，直观反馈“还差几座塔”
+            if (hitFlash > 0) hitFlash = Mathf.Max(0, hitFlash - dt * 2.6f);
+            float ratio = Mathf.Clamp01((float)alive / totalTowers);
+            float strength = Mathf.Lerp(0.75f, 1.55f, ratio) + hitFlash * 0.8f;
+            var baseCol = Color.Lerp(new Color(1f, 0.42f, 0.85f), new Color(0.28f, 0.92f, 1f), ratio);
+            if (domeMat)
+            {
+                domeMat.SetColor("_Color", baseCol * strength);
+                domeMat.SetFloat("_Hit", hitFlash);
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (domeMat) Destroy(domeMat);
+            if (lineBaseMat) Destroy(lineBaseMat);
+            foreach (var k in tethers) if (k.m) Destroy(k.m);
+        }
     }
 }
