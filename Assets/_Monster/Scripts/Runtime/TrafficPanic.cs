@@ -25,7 +25,7 @@ namespace Monster
         /// <summary>车道坐标 s → 世界坐标</summary>
         public Vector3 World(Lane L, float s) => pivot + (L.p0 + L.dir * s - pivot) * scale;
 
-        public static void ClearPanic(Car c) { c.panic = 0; c.panicT = 0; c.mate = null; c.skew = c.skewTo = 0; c.hazard = 0; c.abandoned = false; c.smoking = false; }
+        public static void ClearPanic(Car c) { c.panic = 0; c.panicT = 0; c.mate = null; c.skew = c.skewTo = 0; c.hazard = 0; c.abandoned = false; c.smoking = false; c.tiltZ = 0; c.policeBar = false; }
 
         /// <summary>每帧：推进失控计时、到点换状态；返回巡航速度倍数</summary>
         float PanicWant(Car c, float dt)

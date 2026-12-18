@@ -32,8 +32,8 @@ namespace Monster
             public Turn tr;                                                                   // 12-13 VR：从城外拐进来 —— 沿真实弯道开进来（见 Turn）
             public float handAt = -1;                                                         // 12-13 VR：开出城时在哪交给远景（车道坐标；转弯的车在进弯处就交接，-1 = 路口中心）
             public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate; public Vector3 turnP0, turnD0;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
-            public bool abandoned, smoking;                                                    // 12-18 战时弃车：歪停在原地、常驻双闪、部分车头冒烟
-            public float alarmT;                                                               // 12-18 震动触发防盗警报急促双闪剩余秒数
+            public bool abandoned, smoking, policeBar;                                         // 12-18 战时弃车：歪停在原地、常驻双闪、部分车头冒烟、少量封控警车红蓝爆闪
+            public float alarmT, tiltZ;                                                        // 12-18 震动防盗警报剩余秒数、事故车轻微侧倾角
         }
         public class Lane
         {
@@ -377,18 +377,29 @@ namespace Monster
             return n;
         }
 
+        int policeBarCount;
         void Abandon(Car c)
         {
             if (c.abandoned) return;
             c.abandoned = true; c.stopAt = -1;
-            // 歪停：约半数弃车自然偏歪 4～15°（按车长限制，不穿进邻车 / 建筑）
-            if (Mathf.Abs(c.skewTo) < 0.5f && R(0, 1) < 0.52f)
+            // 12-18 战时弃车去“等红灯感”：约 65% 车辆带真实慌乱逃难斜角（8°–26°，按车长安全限幅绝不穿楼）
+            if (Mathf.Abs(c.skewTo) < 0.5f && R(0, 1) < 0.65f)
             {
-                float lim = Mathf.Asin(Mathf.Clamp01(0.011f / Mathf.Max(0.012f, c.len))) * Mathf.Rad2Deg;
-                c.skewTo = (R(0, 1) < 0.5f ? -1 : 1) * Mathf.Min(15f, lim) * R(0.45f, 1f);
+                float lim = Mathf.Asin(Mathf.Clamp01(0.017f / Mathf.Max(0.012f, c.len))) * Mathf.Rad2Deg;
+                c.skewTo = (R(0, 1) < 0.5f ? -1 : 1) * Mathf.Min(26f, lim) * R(0.45f, 1f);
             }
-            if (c.hazard <= 0 && R(0, 1) < 0.34f) c.hazard = 9999f;   // 约三成弃车常驻双闪
-            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.08f)) c.smoking = true;
+            if (c.hazard <= 0 && R(0, 1) < 0.40f) c.hazard = 9999f;   // 约四成弃车常驻双闪
+            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.14f))
+            {
+                c.smoking = true;
+                // 冒烟事故车带 3.5°–7.5° 受损轻微侧倾，打破呆板水平停放感
+                c.tiltZ = (R(0, 1) < 0.5f ? -1 : 1) * R(3.5f, 7.5f);
+            }
+            // 约 6% 轿车设为路口应急封控警车（每关最多 5 辆，车顶红蓝警灯爆闪 + 车旁橙色路障锥）
+            if (!c.policeBar && c.len < 0.056f && policeBarCount < 5 && R(0, 1) < 0.08f)
+            {
+                c.policeBar = true; c.hazard = 9999f; policeBarCount++;
+            }
         }
         public void Step(float dt)
         {
@@ -404,7 +415,7 @@ namespace Monster
                     return;
                 }
             }
-            else haltT = 0;
+            else { haltT = 0; policeBarCount = 0; }
             if (sigUs != null) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); }
             // 12-13 路口占用：哪个方向的车身正压在哪个路口里（1 = 沿 u，2 = 沿 v）—— 横向的车绿灯也要等路口里的车开走
             occ.Clear();
@@ -589,6 +600,7 @@ namespace Monster
             }
             if (c.panic == PTurn) TurnPose(L, c, out pos, out rot);   // 12-17 开场掉头
             if (c.skew != 0) rot *= Quaternion.Euler(0, c.skew, 0);   // 12-14 撞歪了
+            if (c.tiltZ != 0) rot *= Quaternion.Euler(0, 0, c.tiltZ); // 12-18 事故受损车轻微侧倾
             if (c.panic == PWreck && c.panicT < 0.7f) rot *= Quaternion.Euler(Mathf.Sin(c.panicT * 30f) * 4f * (1 - c.panicT / 0.7f), 0, 0);   // 撞上那一下车身点头
             c.t.SetPositionAndRotation(pos, rot);
             c.t.localScale = Vector3.one * k;

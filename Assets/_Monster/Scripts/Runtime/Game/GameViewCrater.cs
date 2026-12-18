@@ -7,10 +7,10 @@ namespace Monster.Game
 {
     public partial class GameView
     {
-        // ═══════════ 1. 地面弹坑对象池（最多 48 个，超限时淡出最早的）═══════════
-        class CraterRec { public Transform t; public Material m; public float alpha = 1, fade; }
+        // ═══════════ 1. 地面弹坑对象池（最多 48 个，外圈带 3D 向上翘起碎沥青翻边块环，全走共享 FxBatch）═══════════
+        class CraterRec { public Transform t; public Material m; public float alpha = 1, fade; public readonly List<(Matrix4x4 m, Color c)> rims = new(); }
         readonly List<CraterRec> craters = new();
-        const int CraterMax = 48;
+        const int CraterMax = 40;
         static Texture2D craterTex, dentTex;
         static Mesh flatQuad;
 
@@ -99,7 +99,23 @@ namespace Monster.Game
             var m = new Material(Shader.Find("Monster/ComicCard")) { name = "crater", renderQueue = 3010 };
             m.mainTexture = CraterTex(); m.color = Color.white;
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
-            craters.Add(new CraterRec { t = go.transform, m = m });
+            var crec = new CraterRec { t = go.transform, m = m };
+            // 12-18 弹坑外圈 9 块向上翘起 22°–42° 的 3D 碎沥青/混凝土翻边块环（近看有真实立体坑沿体积感）
+            for (int ri = 0; ri < 9; ri++)
+            {
+                float a = ri * Mathf.PI * 2f / 9f + Random.Range(-0.22f, 0.22f);
+                var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+                float dist = rad * Random.Range(0.42f, 0.56f);
+                float bw = rad * Random.Range(0.22f, 0.34f);
+                float bh = rad * Random.Range(0.065f, 0.125f);
+                float bd = rad * Random.Range(0.16f, 0.26f);
+                var rp = new Vector3(p.x + dir.x * dist, gy + bh * 0.32f, p.z + dir.z * dist);
+                // 朝外倾斜翘起，露出内侧浅灰混凝土断面、外侧深黑沥青壳
+                var rq = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(Random.Range(-42f, -20f), Random.Range(-15f, 15f), Random.Range(-10f, 10f));
+                var rc = (ri & 1) == 0 ? new Color(0.22f, 0.21f, 0.24f, 1f) : new Color(0.46f, 0.44f, 0.43f, 1f);
+                crec.rims.Add((Matrix4x4.TRS(rp, rq, new Vector3(bw, bh, bd)), rc));
+            }
+            craters.Add(crec);
             // 超上限：标记最早的淡出
             int active = 0; foreach (var c in craters) if (c.fade <= 0) active++;
             if (active > CraterMax) foreach (var c in craters) if (c.fade <= 0) { c.fade = 0.01f; break; }
@@ -188,38 +204,87 @@ namespace Monster.Game
             var m = new Material(Shader.Find("Monster/ComicCard")) { name = "wall_dent", renderQueue = 3012 };
             m.mainTexture = CraterTex(); m.color = new Color(0.95f, 0.94f, 0.96f, 0.96f);
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = m; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+            // 12-18 墙面拳坑 3D 破洞体积感：父节点 localScale=(sz,1,sz)，子节点 Y(沿墙面法线)需按真实毫米厚度压薄，紧贴墙面绝不外凸
+            var holeGo = new GameObject("WallHoleCore"); holeGo.transform.SetParent(go.transform, false);
+            holeGo.transform.localPosition = new Vector3(0, 0.0008f, 0);
+            holeGo.transform.localScale = new Vector3(0.28f, 0.0022f, 0.26f);
+            holeGo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Box();
+            var hmr = holeGo.AddComponent<MeshRenderer>(); hmr.sharedMaterial = CityMaterials.Solid("#121016"); hmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var barMat = CityMaterials.Solid("#43312a");
+            for (int bi = 0; bi < 2; bi++)
+            {
+                var bgo = new GameObject("WallBar" + bi); bgo.transform.SetParent(go.transform, false);
+                bgo.transform.localPosition = new Vector3(bi == 0 ? -0.06f : 0.07f, 0.0022f, bi == 0 ? 0.04f : -0.05f);
+                bgo.transform.localRotation = Quaternion.Euler(bi == 0 ? 6f : -7f, bi * 70f + 20f, bi == 0 ? -5f : 6f);
+                bgo.transform.localScale = new Vector3(0.028f, 0.0028f, 0.22f);
+                bgo.AddComponent<MeshFilter>().sharedMesh = FxBatch.Box();
+                var bmr = bgo.AddComponent<MeshRenderer>(); bmr.sharedMaterial = barMat; bmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             wallDents.Add((go.transform, m));
             while (wallDents.Count > DentMax) { var old = wallDents[0]; wallDents.RemoveAt(0); if (old.t) Destroy(old.t.gameObject); if (old.m) Destroy(old.m); }
         }
 
-        // ═══════════ 4. 倒塌残桩与弯曲钢筋（共享 FxBatch，1～2 次 DrawCall 画完全城残桩）═══════════
-        class StumpRec { public Matrix4x4 baseM; public Color baseC; public readonly List<Matrix4x4> rebars = new(); }
+        // ═══════════ 4. 倒塌残桩与弯曲钢筋（12-18 升级：高低参差锯齿断墙 + 碎砖斜坡裙边 + 两段 L 形折弯暗锈钢筋，全走共享 FxBatch）═══════════
+        class StumpRec
+        {
+            public readonly List<(Matrix4x4 m, Color c)> blocks = new();
+            public readonly List<Matrix4x4> rebars = new();
+        }
         readonly List<StumpRec> stumps = new();
         FxBatch stumpBatch, rebarBatch;
-        const int StumpMax = 160;
+        const int StumpMax = 75;
         public void AddStump(Building b)
         {
             if (b == null || b.kind != BuildingKind.House) return;
             BuildingFoot(b, out var bc, out float hw, out float hd);
             float gy = b.zone.origin.y;
-            float sh = Mathf.Clamp(b.modH * 0.42f, 0.014f, 0.045f);
+            float sh = Mathf.Clamp(b.modH * 0.48f, 0.016f, 0.052f);
             var rot = Quaternion.LookRotation(b.zone.v, Vector3.up);
-            var rec = new StumpRec
-            {
-                baseM = Matrix4x4.TRS(new Vector3(bc.x, gy + sh * 0.48f, bc.z), rot, new Vector3(hw * 1.94f, sh, hd * 1.94f)),
-                baseC = Color.Lerp(BuildingTint(b), new Color(0.36f, 0.34f, 0.36f), 0.70f),
-            };
-            // 8 根参差外弯的暴露钢筋，倒塌后依然清晰辨识建筑遗骸
+            var baseCol = Color.Lerp(BuildingTint(b), new Color(0.38f, 0.36f, 0.37f), 0.68f);
+            var darkCol = Color.Lerp(baseCol, new Color(0.18f, 0.17f, 0.19f), 0.42f);
+            var lightCol = Color.Lerp(baseCol, new Color(0.62f, 0.59f, 0.56f), 0.35f);
+            var rec = new StumpRec();
             var rng = new System.Random(b.id * 97 + 13);
+            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
+
+            // 1) 4–5 块高低参差、带断裂倾角的混凝土碎墙残块（彻底告别光滑规整长方体）
+            Vector2[] slots = { new(-0.46f, -0.44f), new(0.45f, -0.42f), new(-0.44f, 0.45f), new(0.46f, 0.44f), new(0f, 0f) };
+            for (int i = 0; i < slots.Length; i++)
+            {
+                float hK = i == 4 ? Rn(0.38f, 0.62f) : Rn(0.55f, 1.32f);
+                float bh = sh * hK;
+                float bw = hw * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
+                float bd = hd * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
+                var pos = new Vector3(bc.x, gy + bh * 0.44f, bc.z) + b.zone.u * (slots[i].x * hw) + b.zone.v * (slots[i].y * hd);
+                var q = rot * Quaternion.Euler(Rn(-11f, 11f), Rn(-9f, 9f), Rn(-11f, 11f));
+                var col = i % 3 == 0 ? baseCol : (i % 3 == 1 ? darkCol : lightCol);
+                rec.blocks.Add((Matrix4x4.TRS(pos, q, new Vector3(bw, bh, bd)), col));
+            }
+            // 2) 四周 4 块贴地外倾碎砖斜坡裙边（消除楼基生硬直角边缘）
+            for (int si = 0; si < 4; si++)
+            {
+                var dir = si switch { 0 => b.zone.u, 1 => -b.zone.u, 2 => b.zone.v, _ => -b.zone.v };
+                float ext = si < 2 ? hw : hd;
+                float span = (si < 2 ? hd : hw) * Rn(1.3f, 1.65f);
+                float rh = sh * Rn(0.28f, 0.44f);
+                var sp = new Vector3(bc.x, gy + rh * 0.34f, bc.z) + dir * (ext * 0.92f);
+                var sq = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(26f, Rn(-8f, 8f), 0);
+                rec.blocks.Add((Matrix4x4.TRS(sp, sq, new Vector3(span, rh, ext * 0.42f)), darkCol));
+            }
+            // 3) 8 根两段折弯成 L 形的暗锈钢筋（立段 + 顶部折弯 40°–78° 的弯钩横段）
+            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.052f, 0.0022f, 0.0052f);
             for (int i = 0; i < 8; i++)
             {
-                float u = ((float)rng.NextDouble() - 0.5f) * hw * 1.5f;
-                float v = ((float)rng.NextDouble() - 0.5f) * hd * 1.5f;
-                float len = sh * (1.1f + (float)rng.NextDouble() * 1.3f);
-                float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.055f, 0.0022f, 0.0055f);
-                var rp = new Vector3(bc.x, gy + sh * 0.85f, bc.z) + b.zone.u * u + b.zone.v * v;
-                var rq = Quaternion.Euler(Random.Range(-34f, 34f), Random.Range(0f, 360f), Random.Range(-34f, 34f));
-                rec.rebars.Add(Matrix4x4.TRS(rp + rq * (Vector3.up * len * 0.45f), rq, new Vector3(tk, len, tk)));
+                float u = Rn(-0.76f, 0.76f) * hw, v = Rn(-0.76f, 0.76f) * hd;
+                float len1 = sh * Rn(0.85f, 1.55f);
+                var rp = new Vector3(bc.x, gy + sh * 0.62f, bc.z) + b.zone.u * u + b.zone.v * v;
+                var rq1 = Quaternion.Euler(Rn(-22f, 22f), Rn(0f, 360f), Rn(-22f, 22f));
+                var tip = rp + rq1 * (Vector3.up * len1);
+                rec.rebars.Add(Matrix4x4.TRS(rp + rq1 * (Vector3.up * len1 * 0.5f), rq1, new Vector3(tk, len1, tk)));
+                // 第二段：在钢筋顶端折弯出 L 形弯钩
+                float len2 = len1 * Rn(0.38f, 0.62f);
+                var rq2 = rq1 * Quaternion.Euler(Rn(42f, 78f), Rn(0f, 360f), 0);
+                rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.92f, len2, tk * 0.92f)));
             }
             stumps.Add(rec);
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
@@ -452,15 +517,18 @@ namespace Monster.Game
                     });
                 }
             }
-            // 3. 倒塌残桩与暴露钢筋（合并批量绘制）
-            if (stumps.Count > 0)
+            // 3. 倒塌残桩（断墙残块+碎砖裙边）+ 地面弹坑 3D 翻边块环 + L 形暗锈钢筋（共享 FxBatch 合并批量绘制）
+            if (stumps.Count > 0 || craters.Count > 0)
             {
                 stumpBatch ??= new FxBatch(FxBatch.Box(), RubMat());
                 rebarBatch ??= new FxBatch(FxBatch.Box(), RubMat());
-                var rebarCol = new Color(0.24f, 0.22f, 0.23f, 1f);
+                var rebarCol = new Color(0.30f, 0.22f, 0.19f, 1f);
+                foreach (var c in craters)
+                    if (c.alpha > 0.25f)
+                        foreach (var rm in c.rims) stumpBatch.AddM(rm.m, rm.c);
                 foreach (var s in stumps)
                 {
-                    stumpBatch.AddM(s.baseM, s.baseC);
+                    foreach (var blk in s.blocks) stumpBatch.AddM(blk.m, blk.c);
                     foreach (var rm in s.rebars) rebarBatch.AddM(rm, rebarCol);
                 }
                 stumpBatch.Draw();

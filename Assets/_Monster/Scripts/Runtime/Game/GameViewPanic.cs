@@ -44,11 +44,13 @@ namespace Monster.Game
             if (haltSeen < 0)
             {
                 haltSeen = game.time;
-                // 开场乱完即停窗口（约 4～6 秒）：立刻集中爆发几起追尾、打横与慌乱冲刺，让停下后的街道有真实战时混乱痕迹
+                // 开场乱完即停窗口（约 4～6 秒）：立刻集中爆发多起追尾、打横与慌乱冲刺，让停下后的街道呈现真实战时事故集群
                 var c00 = cam0.position; c00.y = CityY();
                 RearEnd(c00, 0.2f, 2.0f, InView);
                 RearEnd(c00, 0.2f, 2.4f, null);
+                RearEnd(c00, 0.25f, 2.6f, null);
                 TryDitch(c00, 0.25f, 1.8f, InView);
+                TryDitch(c00, 0.3f, 2.2f, null);
                 Rush(c00, 1.8f, null);
                 panicNext = game.time + Random.Range(0.8f, 1.4f);
             }
@@ -354,7 +356,7 @@ namespace Monster.Game
                 foreach (var L in tr.lanes)
                     foreach (var c in L.cars)
                     {
-                        if (c.hidden || !c.t || (c.panic == 0 && c.hazard <= 0 && !c.smoking)) continue;
+                        if (c.hidden || !c.t || (c.panic == 0 && c.hazard <= 0 && !c.smoking && !c.policeBar)) continue;
                         float Lw = c.len * tr.scale;
                         bool brake = !c.abandoned && (c.panic == Traffic.PBrake || c.panic == Traffic.PWreck && c.panicT < 1.5f || c.panic == Traffic.PTail && c.panicT > 0 && c.v < 0.3f * tr.vmax);
                         if (c.alarmT > 0) c.alarmT = Mathf.Max(0, c.alarmT - dt);
@@ -362,11 +364,41 @@ namespace Monster.Game
                         if (c.hazard > 0 && (c.alarmT > 0 ? fastBlink : blink)) CarLamps(c.t, Lw, HazardC, true, true);
                         if (brake) CarLamps(c.t, Lw, BrakeC, false, true);
                         if (c.panic == Traffic.PRush && !c.abandoned && flash) CarLamps(c.t, Lw, HeadC, true, false);
+                        // 12-18 路口应急封控警车：车顶红蓝爆闪警灯 + 车前两侧橙色路障锥（全走共享 FxBatch，零新增材质/DrawCall）
+                        if (c.policeBar)
+                        {
+                            bool redPhase = ((int)(t * 7.5f) & 1) == 0;
+                            var roof = c.t.position + Vector3.up * (Lw * 0.36f);
+                            var side = c.t.right * (Lw * 0.14f);
+                            Color rc = new Color(1f, 0.12f, 0.14f), bc = new Color(0.14f, 0.55f, 1f);
+                            var lp = roof + (redPhase ? -side : side);
+                            var lc = redPhase ? rc : bc;
+                            var halo = lc; halo.a = 0.34f;
+                            blobs.Add(lp, Lw * 0.10f, lc, 1);
+                            blobs.Add(lp, Lw * 0.28f, halo, 1);
+                            // 车前两只橙色应急路障锥（贴路面立稳）
+                            float gy = c.t.position.y;
+                            var fwd = c.t.forward; fwd.y = 0; if (fwd.sqrMagnitude > 1e-4f) fwd.Normalize();
+                            var rt = Vector3.Cross(Vector3.up, fwd);
+                            float cs = Lw * 0.14f;
+                            foreach (float sx in new[] { -0.32f, 0.32f })
+                            {
+                                var cp = c.t.position + fwd * (Lw * 0.66f) + rt * (Lw * sx); cp.y = gy;
+                                cones.Add(cp, Quaternion.identity, new Vector3(cs * 0.72f, cs * 1.35f, cs * 0.72f), new Color(1f, 0.42f, 0.06f), 0.15f);
+                            }
+                        }
                         bool doSmoke = c.smoking || (c.panic == Traffic.PWreck && c.mate != null && c.panicT < c.panicDur - 1f);
-                        if (steam && doSmoke && smokeN < 8 && puffs.Count < 140)   // 追尾 / 损坏弃车持续冒白汽（限上限保性能）
+                        if (steam && doSmoke && smokeN < 10 && puffs.Count < 150)   // 追尾 / 侧倾事故车冒深灰事故烟，普通白汽错落
                         {
                             smokeN++;
-                            puffs.Add(new Puff { pos = c.t.position + c.t.forward * Lw * 0.42f + Vector3.up * Lw * 0.28f, vel = (Vector3.up * 0.45f + Random.insideUnitSphere * 0.14f) * Lw, size = Lw * 0.11f, grow = 1.8f, life = 1.3f, col = new Color(0.84f, 0.85f, 0.88f) });
+                            bool darkSmoke = c.tiltZ != 0 || c.panic == Traffic.PWreck;
+                            puffs.Add(new Puff
+                            {
+                                pos = c.t.position + c.t.forward * Lw * 0.42f + Vector3.up * Lw * 0.28f,
+                                vel = (Vector3.up * 0.48f + Random.insideUnitSphere * 0.16f) * Lw,
+                                size = Lw * (darkSmoke ? 0.135f : 0.11f), grow = 1.85f, life = 1.35f,
+                                col = darkSmoke ? new Color(0.24f, 0.23f, 0.27f) : new Color(0.84f, 0.85f, 0.88f)
+                            });
                         }
                     }
             }
