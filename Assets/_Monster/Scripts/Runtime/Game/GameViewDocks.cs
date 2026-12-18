@@ -252,7 +252,17 @@ namespace Monster.Game
                 dir = dir, s0 = t.localScale, dent = dent, axis = axis, roll = rollSg * (side ? Random.Range(55f, 115f) : Random.Range(24f, 48f)) });
             // 被撞飞的民用车压暗损伤（不再簇新完好）并沿途迸火星、冒白烟、响警报
             var mr = t.GetComponent<MeshRenderer>();
-            if (mr) { mpb.Clear(); mpb.SetColor("_BaseColor", new Color(0.58f, 0.56f, 0.60f, 1f)); mpb.SetFloat("_NightGlow", 0f); mr.SetPropertyBlock(mpb); }
+            if (mr)
+            {
+                mpb.Clear();
+                if (mr.sharedMaterial && mr.sharedMaterial.HasProperty("_BaseColor"))
+                {
+                    var oc = mr.sharedMaterial.GetColor("_BaseColor");
+                    mpb.SetColor("_BaseColor", new Color(oc.r * 0.62f, oc.g * 0.60f, oc.b * 0.62f, oc.a));
+                }
+                mpb.SetFloat("_NightGlow", 0f);
+                mr.SetPropertyBlock(mpb);
+            }
             if (knocks[^1].onLane) Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = e.z * ls.z, foot = new Vector2(e.z * ls.z, W * 0.5f) });
             var hp = a - dir * (side ? W : L) * 0.5f + Vector3.up * L * 0.18f;
             Sparks(hp, 14, new Color(1f, 0.85f, 0.45f), 0.28f);

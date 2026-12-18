@@ -27,11 +27,15 @@ namespace Monster.Game
             public int hp = 2; public float cd, shakeT = -1, fallT = -1, height, foot, sinkBy; public bool detached, down, gone;
             public readonly List<Traffic.Obstacle> obs = new();
         }
-        class Moored { public Transform t; public MeshRenderer r; public Vector3 p0; public Quaternion r0; public int hp = 2; public float rockT = -1, sinkT = -1, smokeCd; public bool detached; }
+        class Moored { public Transform t; public MeshRenderer r; public Vector3 p0; public Quaternion r0; public int hp = 3; public float rockT = -1, sinkT = -1, smokeCd, dmgTilt; public bool detached; }
         class SinkBoat { public Transform t; public Vector3 p0; public Quaternion r0; public float age, h, smokeCd; }
+        class WreckBox { public Transform t; public Vector3 vel, spin, s0; public float floor, smokeT; public bool landed; }
         readonly List<Box> boxes = new(); readonly List<Beacon> beacons = new();
         readonly List<Crane> cranes = new(); readonly List<Moored> moored = new(); readonly List<Traffic> boats = new();
-        readonly List<SinkBoat> sinkingBoats = new();
+        readonly List<SinkBoat> sinkingBoats = new(); readonly List<WreckBox> wreckBoxes = new();
+        readonly Dictionary<Traffic.Car, int> boatDmg = new();
+        MaterialPropertyBlock wreckMpb;
+        const int WreckBoxMax = 18;
         GameView view; MonsterGame game; CityBuilder builder; Vector3 seaDir = Vector3.left; float waterY, cityK = 1;
         const int CraneHp = 2;
         static readonly Color HintC = new(0.55f, 1f, 0.95f), BeaconOn = new(2.4f, 0.25f, 0.2f), BeaconOff = new(0.12f, 0.03f, 0.03f);
@@ -297,8 +301,28 @@ namespace Monster.Game
             var r = b.t.GetComponent<MeshRenderer>();
             if (builder != null) builder.DetachPart(r);
             b.t.SetPositionAndRotation(b.p0, b.r0);
+            b.t.SetParent(transform, true);
+            // 12-18 集装箱受击不再凭空消失：翻滚砸落并保留为歪斜焦黑的废弃集装箱废墟（控上限 18 只稳性能）
+            if (r)
+            {
+                wreckMpb ??= new MaterialPropertyBlock();
+                r.GetPropertyBlock(wreckMpb);
+                if (r.sharedMaterial && r.sharedMaterial.HasProperty("_BaseColor"))
+                {
+                    var oc = r.sharedMaterial.GetColor("_BaseColor");
+                    wreckMpb.SetColor("_BaseColor", new Color(oc.r * 0.45f, oc.g * 0.43f, oc.b * 0.44f, oc.a));
+                }
+                r.SetPropertyBlock(wreckMpb);
+            }
             var f = Flat(v); if (f.magnitude > 0.35f) f = f.normalized * 0.35f;
-            if (view) { view.AddWreck(b.t, f * 0.6f + Vector3.up * 0.1f, 1.1f); view.Sparks(at, 6, new Color(1f, 0.8f, 0.45f), 0.2f); }
+            float gy = view && view.game != null && view.game.city.zones.Count > 0 ? view.game.city.zones[0].origin.y : waterY;
+            wreckBoxes.Add(new WreckBox
+            {
+                t = b.t, vel = f * 0.55f + Vector3.up * 0.14f, spin = Random.insideUnitSphere * 6.5f,
+                s0 = b.t.localScale, floor = gy + b.size.y * 0.36f, smokeT = 2.8f
+            });
+            while (wreckBoxes.Count > WreckBoxMax) { if (wreckBoxes[0].t) Destroy(wreckBoxes[0].t.gameObject); wreckBoxes.RemoveAt(0); }
+            if (view) { view.Sparks(at, 7, new Color(1f, 0.8f, 0.45f), 0.22f); view.AddDust(at, 0.028f); }
             MonsterAudio.Play("sfx_clang", at, 0.55f, Random.Range(0.55f, 0.7f));
         }
 
@@ -336,25 +360,29 @@ namespace Monster.Game
                     if (n >= max) return n;
                     if (c.hidden || !c.t || c.t.localScale.x < 0.9f || c.kickT >= 0) continue;
                     var mf = c.t.GetComponent<MeshFilter>(); if (!mf || !InMesh(c.t, mf.sharedMesh, p, pad)) continue;
-                    if (sinkable && tr.TryTakeWhere(x => x == c, out var mesh, out var mat, out var mtx))
+                    // 12-18 巨型海面邮轮/货轮不许一击压扁或秒沉：先承受重击晃动冒黑烟，累计 2 次重击才进水倾斜缓缓沉没
+                    int hits = boatDmg.GetValueOrDefault(c) + 1;
+                    boatDmg[c] = hits;
+                    if (sinkable && hits >= 2 && tr.TryTakeWhere(x => x == c, out var mesh, out var mat, out var mtx))
                     {
-                        // 12-18 海面货轮/游艇可直接击沉破坏：独立出船体，炸水花冒黑烟，侧倾缓缓沉没海底
+                        boatDmg.Remove(c);
                         var sg = new GameObject("SinkingBoat").transform; sg.SetParent(transform, true);
                         sg.SetPositionAndRotation(mtx.GetColumn(3), mtx.rotation); sg.localScale = mtx.lossyScale;
                         sg.gameObject.AddComponent<MeshFilter>().sharedMesh = mesh;
                         var mr = sg.gameObject.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                         sinkingBoats.Add(new SinkBoat { t = sg, p0 = sg.position, r0 = sg.rotation, h = Mathf.Max(0.03f, mr.bounds.size.y) });
-                        if (view) { view.Splash(new Vector3(p.x, waterY, p.z), 0.06f * tr.scale); view.Sparks(p, 10, new Color(1f, 0.72f, 0.32f), 0.28f); view.Shake(0.28f); }
-                        MonsterAudio.Play("sfx_splash", p, 0.75f, 0.85f);
-                        MonsterAudio.Play("sfx_clang", p, 0.55f, 0.6f);
+                        if (view) { view.Splash(new Vector3(p.x, waterY, p.z), 0.08f * tr.scale); view.Sparks(p, 12, new Color(1f, 0.72f, 0.32f), 0.30f); view.Shake(0.32f); }
+                        MonsterAudio.Play("sfx_splash", p, 0.8f, 0.8f);
+                        MonsterAudio.Play("sfx_clang", p, 0.6f, 0.55f);
                         n++;
                         continue;
                     }
                     var side = Vector3.Cross(Vector3.up, c.t.forward).normalized;
                     var f = Flat(v); float sg2 = f.sqrMagnitude > 1e-4f ? Mathf.Sign(Vector3.Dot(f, side)) : Mathf.Sign(Vector3.Dot(seaDir, side));
                     Traffic.Kick(c, side * sg2 * 0.022f * tr.scale, 3.6f);
-                    if (view) view.Splash(new Vector3(p.x, waterY, p.z), 0.035f * tr.scale);
-                    MonsterAudio.Play("sfx_splash_s", p, 0.6f, Random.Range(0.9f, 1.1f));
+                    if (view) { view.Splash(new Vector3(p.x, waterY, p.z), 0.045f * tr.scale); view.Sparks(p, 8, new Color(1f, 0.75f, 0.35f), 0.25f); view.AddDust(p + Vector3.up * 0.015f, 0.025f); }
+                    MonsterAudio.Play("sfx_splash_s", p, 0.65f, Random.Range(0.85f, 1.05f));
+                    MonsterAudio.Play("sfx_clang", p, 0.45f, 0.55f);
                     n++;
                 }
             }
@@ -366,9 +394,11 @@ namespace Monster.Game
             if (!mo.detached && builder != null) { builder.DetachPart(mo.r); mo.detached = true; }
             mo.hp -= dmg;
             mo.rockT = 0;
+            // 巨型靠港货轮每次受击渐进产生破损倾角并冒黑烟，第 3 击起火缓缓沉没，绝不一下压扁
+            mo.dmgTilt = Mathf.Clamp((3 - mo.hp) * 5.5f, 0f, 14f);
             if (view)
             {
-                view.Splash(new Vector3(at.x, waterY, at.z), (mo.hp <= 0 ? 0.11f : 0.055f) * cityK);
+                view.Splash(new Vector3(at.x, waterY, at.z), (mo.hp <= 0 ? 0.12f : 0.06f) * cityK);
                 view.Sparks(at, mo.hp <= 0 ? 18 : 10, new Color(1f, 0.75f, 0.35f), 0.35f);
                 view.AddDust(at + Vector3.up * 0.02f, 0.04f);
                 view.Shake(mo.hp <= 0 ? 0.55f : 0.25f);
@@ -444,9 +474,40 @@ namespace Monster.Game
                 }
                 else if (mo.rockT >= 0)
                 {
-                    mo.rockT += dt; float ang = Mathf.Sin(mo.rockT * 5) * 6 * Mathf.Exp(-mo.rockT * 0.9f);
-                    mo.t.SetPositionAndRotation(mo.p0, Quaternion.AngleAxis(ang, mo.r0 * Vector3.forward) * mo.r0);
-                    if (mo.rockT > 5) { mo.rockT = -1; mo.t.SetPositionAndRotation(mo.p0, mo.r0); }
+                    mo.rockT += dt; float ang = mo.dmgTilt + Mathf.Sin(mo.rockT * 5) * 6 * Mathf.Exp(-mo.rockT * 0.9f);
+                    mo.t.SetPositionAndRotation(mo.p0 + Vector3.down * (mo.dmgTilt * 0.0005f), Quaternion.AngleAxis(ang, mo.r0 * Vector3.forward) * mo.r0);
+                    mo.smokeCd -= dt;
+                    if (mo.dmgTilt > 0.5f && mo.smokeCd <= 0 && view) { mo.smokeCd = 0.45f; view.FxSmoke(mo.p0 + Vector3.up * 0.03f, Vector3.up * 0.035f, 0.028f, 1.4f, new Color(0.24f, 0.23f, 0.26f)); }
+                    if (mo.rockT > 5) { mo.rockT = -1; mo.t.SetPositionAndRotation(mo.p0 + Vector3.down * (mo.dmgTilt * 0.0005f), Quaternion.AngleAxis(mo.dmgTilt, mo.r0 * Vector3.forward) * mo.r0); }
+                }
+            }
+            // 更新被打飞落地留存的废弃集装箱残骸
+            for (int i = wreckBoxes.Count - 1; i >= 0; i--)
+            {
+                var wb = wreckBoxes[i];
+                if (!wb.t) { wreckBoxes.RemoveAt(i); continue; }
+                if (!wb.landed)
+                {
+                    wb.vel.y -= 1.6f * dt;
+                    wb.t.position += wb.vel * dt;
+                    wb.t.Rotate(wb.spin * dt * Mathf.Rad2Deg, Space.World);
+                    if (wb.t.position.y <= wb.floor)
+                    {
+                        wb.landed = true;
+                        var p = wb.t.position; p.y = wb.floor; wb.t.position = p;
+                        // 落地凹陷微瘪一点点，保留废弃歪斜铁箱废墟感（绝不消失）
+                        wb.t.localScale = new Vector3(wb.s0.x * 1.03f, wb.s0.y * 0.72f, wb.s0.z * 1.02f);
+                        var eul = wb.t.eulerAngles;
+                        wb.t.rotation = Quaternion.Euler(Random.Range(-14f, 14f), eul.y, Random.Range(-16f, 16f));
+                        if (view) { view.AddDust(p, 0.032f); view.Sparks(p, 5, new Color(1f, 0.8f, 0.4f), 0.16f); }
+                        MonsterAudio.Play("sfx_clang", p, 0.42f, 0.55f);
+                    }
+                }
+                else if (wb.smokeT > 0)
+                {
+                    wb.smokeT -= dt;
+                    if (view && Random.value < dt * 1.8f)
+                        view.FxSmoke(wb.t.position + Vector3.up * 0.01f, Vector3.up * 0.03f, 0.016f, 1.0f, new Color(0.28f, 0.27f, 0.30f));
                 }
             }
             for (int i = sinkingBoats.Count - 1; i >= 0; i--)

@@ -801,13 +801,21 @@ namespace Monster
                     var nL = rotL * Vector3.forward;
                     float faceW = (Mathf.Abs(nL.z) > 0.5f ? hx : hz) * 2f;
                     float faceD = Mathf.Abs(nL.z) > 0.5f ? hz : hx;
-                    float lw = Mathf.Clamp(faceW * 0.68f, 0.036f, 0.145f), lh = lw / 3.2f;
+                    int cell = ((b.seed % 8) + 8) % 8;
+                    // 12-18 8 套居中企业 Logo 各自的紧包 UV 水平区间与真实宽高比（多长的字配多宽的面板，左右留白完全对称）
+                    float[] u0s = { 0.09131f, 0.58643f, 0.06104f, 0.54883f, 0.06592f, 0.57666f, 0.08447f, 0.56494f };
+                    float[] u1s = { 0.40869f, 0.91357f, 0.43896f, 0.95117f, 0.43408f, 0.92334f, 0.41553f, 0.93506f };
+                    float[] asps = { 2.257f, 2.326f, 2.688f, 2.861f, 2.618f, 2.465f, 2.354f, 2.632f };
+                    float asp = asps[cell];
+                    // 高度按楼宽定基准，宽度严格随字长比例自适应（短字牌紧凑、长字牌加宽，且不超出楼宽 78%）
+                    float lh = Mathf.Clamp(faceW * 0.205f, 0.011f, 0.040f);
+                    float lw = lh * asp;
+                    if (lw > faceW * 0.78f) { lw = faceW * 0.78f; lh = lw / asp; }
                     var topHost = storeys[storeys.Count - 2];
                     float localY = (storeys[storeys.Count - 1].localPosition.y - topHost.localPosition.y) * 0.55f;
-                    int cell = ((b.seed % 8) + 8) % 8;
-                    int lc = cell % 2, lr = cell / 2;
-                    float u0 = (lc * 512f + 3f) / 1024f, u1 = ((lc + 1) * 512f - 3f) / 1024f;
-                    float v1 = 1f - (lr * 160f + 3f) / 640f, v0 = 1f - ((lr + 1) * 160f - 3f) / 640f;
+                    int lr = cell / 2;
+                    float u0 = u0s[cell], u1 = u1s[cell];
+                    float v1 = 1f - (lr * 160f + 8f) / 640f, v0 = 1f - ((lr + 1) * 160f - 8f) / 640f;
                     var lm = new Mesh { name = "corp_logo_" + cell };
                     float hw = lw * 0.5f, hh = lh * 0.5f;
                     // 与 CityMeshes.SignQuad 相同绕序：从 +Z 面向看顺时针，+X 在屏幕左（放 u0），不背面剔除且不镜像

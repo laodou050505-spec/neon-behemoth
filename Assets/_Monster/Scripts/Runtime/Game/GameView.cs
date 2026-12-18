@@ -359,13 +359,16 @@ namespace Monster.Game
             if (sh) { float H = MonsterGame.HeightOf(b); sh.transform.localPosition = new Vector3(0, H * 0.5f, 0); sh.transform.localScale = new Vector3(sh.transform.localScale.x, Mathf.Max(0.001f, H * 1.25f), sh.transform.localScale.z); }
             if (ev.cause == "uproot")
             {
-                // 11-11：被拔起来的楼不能走“原地拍扁 → 碎掉”（11-10 重写倒塌后，拔起来的楼也被拍扁了，手里是个空壳 —— 用户：整栋楼拿不起来）。
-                // 各层原样挂到一个组下面，OnUproot 把它交给手
+                // 11-11：被拔起来的楼不能走“原地拍扁 → 碎掉”
+                // 12-18 拔起大楼后原地保留厚重的最底层钢筋混凝土地基残基，并迸出钢筋扯断火星与浓尘
                 var grp = new GameObject("Uprooted").transform; grp.SetParent(fxRoot, false);
                 grp.SetPositionAndRotation(v.transform.position, v.transform.rotation);
                 foreach (var t in go) t.SetParent(grp, true);
                 uprooted[b.id] = grp;
-                AddDust(b.Base + Vector3.up * 0.004f, 0.03f + b.Foot * 0.3f);   // 楼脚扬一圈尘
+                AddStump(b);
+                AddDust(b.Base + Vector3.up * 0.006f, 0.04f + b.Foot * 0.35f);
+                Sparks(b.Base + Vector3.up * 0.014f, 12, new Color(1f, 0.82f, 0.42f), 0.32f);
+                MonsterAudio.Play("sfx_clang", b.Base, 0.55f, 0.65f);
                 return;
             }
             var top = b.Base + Vector3.up * (b.TopH(to) + b.modH * 0.5f);
@@ -1114,7 +1117,8 @@ namespace Monster.Game
             {
                 if (r.sharedMaterial == null || r.sharedMaterial.shader != CityMaterials.Toon) continue;
                 r.GetPropertyBlock(mpb);
-                mpb.SetColor("_BaseColor", Color.Lerp(Color.white, new Color(0.25f, 0.2f, 0.19f), k * 0.8f));
+                var orig = r.sharedMaterial.HasProperty("_BaseColor") ? r.sharedMaterial.GetColor("_BaseColor") : Color.white;
+                mpb.SetColor("_BaseColor", Color.Lerp(orig, new Color(orig.r * 0.28f, orig.g * 0.24f, orig.b * 0.23f, orig.a), k * 0.85f));
                 mpb.SetFloat("_NightGlow", 0);
                 mpb.SetColor("_EmissionColor", Color.Lerp(new Color(1.6f, 1.25f, 0.7f), Color.black, k));
                 r.SetPropertyBlock(mpb);
@@ -2045,7 +2049,7 @@ namespace Monster.Game
             var half = new Vector2(e.z * ls.z * 1.08f, e.x * ls.x * 1.16f) + Vector2.one * 0.0005f;
             foreach (var tr in Traffics)
             {
-                if (!tr) continue; float sc = tr.scale;
+                if (!tr || tr.name == "Boats") continue; float sc = tr.scale;
                 foreach (var L in tr.lanes) foreach (var c in L.cars)
                 {
                     if (c.hidden || !c.t || c.t.localScale.x < 0.5f) continue;
@@ -2057,26 +2061,18 @@ namespace Monster.Game
         }
         void ApplyFlatLook(Transform t, Mesh mesh)
         {
-            // 12-18 俯视一眼看出车被压扁：车身显著压暗焦黑 + 关掉自发光灯 + 底部漏油碎玻璃暗渍 + 火花浓烟
+            // 12-18 压扁汽车保留清晰完整的原车形状（彻底去掉会遮糊车形的黑球与畸变拉扯），仅整体压暗变焦黑并熄灭车灯
             var mr = t.GetComponent<MeshRenderer>();
             if (mr)
             {
                 mpb.Clear();
-                mpb.SetColor("_BaseColor", new Color(0.26f, 0.24f, 0.28f, 1f));
+                Color orig = (mr.sharedMaterial && mr.sharedMaterial.HasProperty("_BaseColor")) ? mr.sharedMaterial.GetColor("_BaseColor") : Color.white;
+                mpb.SetColor("_BaseColor", new Color(orig.r * 0.22f, orig.g * 0.21f, orig.b * 0.23f, orig.a));
                 mpb.SetFloat("_NightGlow", 0f);
                 mr.SetPropertyBlock(mpb);
             }
-            if (mesh)
-            {
-                var oil = new GameObject("FlatOil"); oil.transform.SetParent(t, false);
-                var sz = mesh.bounds.size;
-                oil.transform.localPosition = new Vector3(0, mesh.bounds.min.y + 0.001f, 0);
-                oil.transform.localScale = new Vector3(sz.x * 1.38f, 0.0015f, sz.z * 1.28f);
-                oil.AddComponent<MeshFilter>().sharedMesh = FxBatch.Blob();
-                var omr = oil.AddComponent<MeshRenderer>(); omr.sharedMaterial = CityMaterials.Solid("#141218"); omr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            Sparks(t.position + Vector3.up * 0.008f, 8, new Color(1f, 0.78f, 0.35f), 0.22f);
-            AddDust(t.position + Vector3.up * 0.004f, 0.022f);
+            Sparks(t.position + Vector3.up * 0.008f, 6, new Color(1f, 0.78f, 0.35f), 0.18f);
+            AddDust(t.position + Vector3.up * 0.004f, 0.018f);
         }
         void FlattenTaken(Transform t, Mesh mesh, Quaternion baseRot)
         {
@@ -2094,11 +2090,15 @@ namespace Monster.Game
         {
             int n = 0;
             foreach (var tr in Traffics)
-                while (n < max && tr && tr.TryTake(p, r, out var mesh, out var mat, out var m))
+            {
+                // 12-18 严禁把海面巨型邮轮/货轮/船只当成小汽车直接压扁！
+                if (!tr || tr.name == "Boats") continue;
+                while (n < max && tr.TryTake(p, r, out var mesh, out var mat, out var m))
                 {
                     var t = CarObject("FlatCar", mesh, mat, m); FlattenTaken(t, mesh, t.rotation);
                     n++;
                 }
+            }
             // 12-11：停着的车（停车场 / 院子）也会被压扁：原地压扁、留着，压扁后照样能抓（StaticCars）
             while (n < max && staticCars != null && staticCars.TakeForFlatten(p, r) is Transform st)
             {
@@ -2133,7 +2133,7 @@ namespace Monster.Game
             var A = Enemies.FootOf(e) + new Vector2(0.001f, 0.0005f) * Enemies.Scale; var p = e.pos;
             foreach (var tr in Traffics)
             {
-                if (!tr) continue; float sc = tr.scale;
+                if (!tr || tr.name == "Boats") continue; float sc = tr.scale;
                 bool Hit(Traffic.Car c) { float hl = c.len * sc * 0.5f; var d = c.t.position - p; d.y = 0; return d.sqrMagnitude < (A.x + hl) * (A.x + hl) && Enemies.Overlap(p, f, A, c.t.position, c.t.forward, new Vector2(hl, hl * 0.45f)); }
                 if (!tr.TryTakeWhere(Hit, out var mesh, out var mat, out var m)) continue;
                 var t = CarObject(heavy ? "FlatCar" : "RammedCar", mesh, mat, m);
@@ -2284,8 +2284,9 @@ namespace Monster.Game
                     if (Random.value < dt * 1.1f) Sparks(f.t.position + Vector3.up * 0.006f, 2, new Color(1f, 0.85f, 0.4f), 0.12f);
                 }
                 if (f.age >= 0.1f) continue;
-                f.age += dt; float k = Mathf.Clamp01(f.age / 0.1f); k *= k; float sy = Mathf.Lerp(1, 0.20f, k);
-                float g = f.tight ? 0 : k; f.t.localScale = new Vector3(f.s0.x * (1 + 0.26f * g), f.s0.y * sy, f.s0.z * (1 + 0.14f * g));
+                f.age += dt; float k = Mathf.Clamp01(f.age / 0.1f); k *= k; float sy = Mathf.Lerp(1, 0.24f, k);
+                // 保持清晰汽车轮廓，仅极轻微外扩 4%，绝不压成看不出形状的一坨
+                float g = f.tight ? 0 : k; f.t.localScale = new Vector3(f.s0.x * (1 + 0.04f * g), f.s0.y * sy, f.s0.z * (1 + 0.03f * g));
                 f.t.position = f.p0 + Vector3.up * (f.minY * f.s0.y * (1 - sy));
             }
         }
@@ -2411,9 +2412,11 @@ namespace Monster.Game
                     }
                     else
                     {
-                        float amp = 0.004f + st.k * 0.009f;
-                        var j = new Vector3(Mathf.Sin(now * 68f + kv.Key) * amp, st.k * 0.018f, Mathf.Cos(now * 74f + kv.Key) * amp);
-                        st.v.transform.SetPositionAndRotation(st.p0 + j, st.r0 * Quaternion.Euler(Mathf.Sin(now * 45f) * 2.5f * st.k, 0, Mathf.Cos(now * 51f) * 2.5f * st.k));
+                        // VR 拔楼沉重过程：振幅渐强、伴随缓慢拔离地基向上扯动与受力微倾
+                        float amp = 0.004f + st.k * 0.011f;
+                        float lift = st.k * st.k * 0.034f;
+                        var j = new Vector3(Mathf.Sin(now * 62f + kv.Key) * amp, lift, Mathf.Cos(now * 68f + kv.Key) * amp);
+                        st.v.transform.SetPositionAndRotation(st.p0 + j, st.r0 * Quaternion.Euler(Mathf.Sin(now * 38f) * 3.2f * st.k, 0, Mathf.Cos(now * 44f) * 3.2f * st.k));
                     }
                 }
                 foreach (var id in rm) pullShakes.Remove(id);

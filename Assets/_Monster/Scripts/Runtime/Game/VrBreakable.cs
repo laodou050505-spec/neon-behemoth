@@ -91,16 +91,25 @@ namespace Monster.Game
                 queue.Add((pc, dmg, q, d, depth));
             }
         }
-        /// <summary>编辑器鼠标点击/桌面测试：射线直接命中任意分段大部件并逐级打裂至摧毁</summary>
+        /// <summary>编辑器鼠标点击/桌面测试：射线精确命中真实子渲染器表面并逐级打裂至摧毁（绝不命中空气包围盒）</summary>
         public bool HitRay(Ray ray, float maxDist, Vector3 dir)
         {
             Piece best = null; float bestT = maxDist; Vector3 bestAt = default;
             foreach (var pc in pieces)
             {
                 if (pc.state != 0 || pc.cd > Time.time) continue;
-                var bx = pc.box; bx.Expand(0.03f);
-                if (bx.IntersectRay(ray, out float t) && t > 0f && t < bestT)
-                { bestT = t; best = pc; bestAt = ray.GetPoint(t); }
+                var bx = pc.box; bx.Expand(0.015f);
+                if (!bx.IntersectRay(ray, out float tBox) || tBox >= bestT) continue;
+                // 进一步对真实子渲染器求交，确保受击点与裂痕严丝合缝贴在实际构件表面上
+                bool hitSub = false;
+                foreach (var r in pc.rs)
+                {
+                    if (!r || !r.enabled) continue;
+                    if (r.bounds.IntersectRay(ray, out float tr) && tr > 0f && tr < bestT)
+                    { bestT = tr; best = pc; bestAt = ray.GetPoint(tr); hitSub = true; }
+                }
+                if (!hitSub && tBox > 0f && tBox < bestT)
+                { bestT = tBox; best = pc; bestAt = ray.GetPoint(tBox); }
             }
             if (best == null) return false;
             Damage(best, 1, bestAt, dir, 0);
@@ -143,36 +152,69 @@ namespace Monster.Game
 
         void ShowCrack(Piece pc, Vector3 at)
         {
+            // 12-18 彻底杜绝“受击变白模”：绝不把统一的灰白 _BaseColor 覆写到带色/带贴图的材质上！
+            // 仅逐渲染器读取原材质颜色后做轻度压暗焦化，完整保留砖红/金框/贴图/指针等原本外观
             float dmgK = 1f - Mathf.Clamp01((float)pc.hp / Mathf.Max(1, pc.hpMax));
             dmgMpb ??= new MaterialPropertyBlock();
-            float shade = Mathf.Lerp(1f, 0.55f, dmgK);
-            dmgMpb.SetColor("_BaseColor", new Color(shade, shade * 0.96f, shade * 0.94f, 1f));
-            foreach (var r in pc.rs) if (r && r.enabled) r.SetPropertyBlock(dmgMpb);
-            // 在受击点生成 3D 崩裂锯齿缝与翘起碎块（随部件一起销毁）
-            var host = pc.rs.Count > 0 && pc.rs[0] ? pc.rs[0].transform : transform;
+            float shade = Mathf.Lerp(1f, 0.72f, dmgK);
+            Renderer nearR = null; float nearD = float.MaxValue;
+            foreach (var r in pc.rs)
+            {
+                if (!r || !r.enabled) continue;
+                var mat = r.sharedMaterial;
+                if (mat != null)
+                {
+                    r.GetPropertyBlock(dmgMpb);
+                    if (mat.HasProperty("_BaseColor"))
+                    {
+                        var orig = mat.GetColor("_BaseColor");
+                        dmgMpb.SetColor("_BaseColor", new Color(orig.r * shade, orig.g * shade * 0.97f, orig.b * shade * 0.95f, orig.a));
+                    }
+                    if (mat.HasProperty("_Damage")) dmgMpb.SetFloat("_Damage", Mathf.Clamp01(dmgK * 0.85f));
+                    r.SetPropertyBlock(dmgMpb);
+                }
+                if (r.name.StartsWith("Crack") || r.name.StartsWith("Chip")) continue;
+                var cp = r.bounds.ClosestPoint(at);
+                float d = (cp - at).sqrMagnitude;
+                if (d < nearD && r.bounds.size.magnitude > 0.015f) { nearD = d; nearR = r; }
+            }
+            if (!nearR) return;
+            // 把裂纹精确投射到真实子渲染器的外表面（选距离受击点最近的包围盒面），彻底杜绝浮空
+            var rb = nearR.bounds;
+            var p = rb.ClosestPoint(at);
+            float dxP = Mathf.Abs(rb.max.x - p.x), dxN = Mathf.Abs(p.x - rb.min.x);
+            float dzP = Mathf.Abs(rb.max.z - p.z), dzN = Mathf.Abs(p.z - rb.min.z);
+            float dyP = Mathf.Abs(rb.max.y - p.y);
+            Vector3 n; float minF = Mathf.Min(Mathf.Min(dxP, dxN), Mathf.Min(dzP, dzN));
+            if (dyP < minF * 0.8f) { n = Vector3.up; p.y = rb.max.y; }
+            else if (dxP <= dxN && dxP <= dzP && dxP <= dzN) { n = Vector3.right; p.x = rb.max.x; }
+            else if (dxN <= dzP && dxN <= dzN) { n = Vector3.left; p.x = rb.min.x; }
+            else if (dzP <= dzN) { n = Vector3.forward; p.z = rb.max.z; }
+            else { n = Vector3.back; p.z = rb.min.z; }
+
             var cr = new GameObject("PieceCrack"); cr.transform.SetParent(transform, true);
-            var n = (at - pc.box.center); if (n.sqrMagnitude < 1e-5f) n = Vector3.up; n.Normalize();
-            cr.transform.SetPositionAndRotation(at + n * 0.004f, Quaternion.LookRotation(n, Vector3.up));
+            cr.transform.SetPositionAndRotation(p + n * 0.0012f, Quaternion.LookRotation(n, n.y > 0.8f ? Vector3.forward : Vector3.up));
             var box = CityMeshes.Box();
-            var cMat = CityMaterials.Solid("#15141a");
-            var rMat = CityMaterials.Solid("#7c7770");
-            float sz = Mathf.Clamp(pc.box.size.magnitude * 0.08f, 0.018f, 0.065f);
+            var cMat = CityMaterials.Solid("#1b1a22");
+            var rMat = CityMaterials.Solid("#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(pc.tint, new Color(0.55f, 0.53f, 0.50f), 0.45f)));
+            float sz = Mathf.Clamp(Mathf.Min(rb.size.x, Mathf.Max(rb.size.y, rb.size.z)) * 0.22f, 0.010f, 0.028f);
+            // 12-18 自然贴墙碎裂崩口（多层错落暗腔 + 细微边缘崩碴，彻底告别生硬交叉大黑棍）
             for (int k = 0; k < 3; k++)
             {
-                var line = new GameObject("CrackLine"); line.transform.SetParent(cr.transform, false);
-                line.transform.localPosition = new Vector3(Random.Range(-0.2f, 0.2f) * sz, Random.Range(-0.2f, 0.2f) * sz, 0.001f);
-                line.transform.localRotation = Quaternion.Euler(0, 0, k * 55f + Random.Range(-20f, 20f));
-                line.transform.localScale = new Vector3(sz * Random.Range(0.9f, 1.5f), sz * 0.14f, 0.003f);
-                line.AddComponent<MeshFilter>().sharedMesh = box;
-                var mr = line.AddComponent<MeshRenderer>(); mr.sharedMaterial = cMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var core = new GameObject("CrackCore"); core.transform.SetParent(cr.transform, false);
+                core.transform.localPosition = new Vector3(Random.Range(-0.14f, 0.14f) * sz, Random.Range(-0.14f, 0.14f) * sz, 0.0004f);
+                core.transform.localRotation = Quaternion.Euler(0, 0, k * 56f + Random.Range(-18f, 18f));
+                core.transform.localScale = new Vector3(sz * Random.Range(0.46f, 0.68f), sz * Random.Range(0.28f, 0.44f), 0.0011f);
+                core.AddComponent<MeshFilter>().sharedMesh = box;
+                var cmr = core.AddComponent<MeshRenderer>(); cmr.sharedMaterial = cMat; cmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < 5; k++)
             {
                 var ch = new GameObject("Chip"); ch.transform.SetParent(cr.transform, false);
-                float ang = k * 1.57f + Random.Range(-0.3f, 0.3f);
-                ch.transform.localPosition = new Vector3(Mathf.Cos(ang) * sz * 0.45f, Mathf.Sin(ang) * sz * 0.45f, 0.003f);
-                ch.transform.localRotation = Quaternion.Euler(Random.Range(-25f, 25f), Random.Range(-25f, 25f), ang * Mathf.Rad2Deg);
-                ch.transform.localScale = new Vector3(sz * 0.26f, sz * 0.18f, 0.005f);
+                float ang = k * 1.26f + Random.Range(-0.3f, 0.3f);
+                ch.transform.localPosition = new Vector3(Mathf.Cos(ang) * sz * Random.Range(0.26f, 0.40f), Mathf.Sin(ang) * sz * Random.Range(0.26f, 0.40f), 0.0009f);
+                ch.transform.localRotation = Quaternion.Euler(Random.Range(-10f, 10f), Random.Range(-10f, 10f), ang * Mathf.Rad2Deg);
+                ch.transform.localScale = new Vector3(sz * Random.Range(0.18f, 0.28f), sz * Random.Range(0.10f, 0.16f), 0.0015f);
                 ch.AddComponent<MeshFilter>().sharedMesh = box;
                 var mr = ch.AddComponent<MeshRenderer>(); mr.sharedMaterial = rMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }

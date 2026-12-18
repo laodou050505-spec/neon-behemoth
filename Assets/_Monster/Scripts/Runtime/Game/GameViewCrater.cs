@@ -190,15 +190,37 @@ namespace Monster.Game
             Vector3 wallN = Mathf.Abs(du) > Mathf.Abs(dv) ? b.zone.u * Mathf.Sign(du) : b.zone.v * Mathf.Sign(dv);
             Vector3 wallT = Vector3.Cross(Vector3.up, wallN).normalized;
 
-            // 以大楼静止基准位置 bc 与真实外墙半宽/半深（含窗框/装饰凸沿约 +13%，并用底层静止网格兜底）定位外墙最外沿，彻底杜绝钻墙或晃动吞坑
-            float halfSpan = Mathf.Max(Mathf.Abs(du) > Mathf.Abs(dv) ? hw : hd, (Mathf.Abs(du) > Mathf.Abs(dv) ? b.fw : b.fd) * 0.5f);
-            float outerSpan = halfSpan * 1.13f;
-            if (bv.storeys.Length > 0 && bv.storeys[0])
+            // 12-18 彻底杜绝高层外墙拳坑浮空：
+            //   · 严禁拿宽底层裙房 storeys[0] 或乱乘 1.13f 外扩往窄高层墙上贴！
+            //   · 精确测量“当前受击楼层 host 自身”主墙体的外表面法向距离（排除招牌/细天线，只看该层本体网格），
+            //     再把拳坑严丝合缝贴在该楼层真实墙面上（略向内嵌 0.001m 让碎边咬住墙体，彻底告别浮空）
+            float halfSpan = Mathf.Abs(du) > Mathf.Abs(dv) ? hw : hd;
+            float outerSpan = -9f;
+            float wy = Mathf.Clamp(hitPos.y, b.Base.y + b.TopH(storeyIdx) + 0.006f, b.Base.y + b.TopH(storeyIdx + 1) - 0.006f);
+            float maxOff = (Mathf.Abs(du) > Mathf.Abs(dv) ? hd : hw) * 0.52f;
+            float tOff = Mathf.Clamp(Vector3.Dot(hitPos - bc, wallT), -maxOff, maxOff);
+            foreach (var mf in host.GetComponentsInChildren<MeshFilter>(true))
             {
-                foreach (var mf in bv.storeys[0].GetComponentsInChildren<MeshFilter>(true))
+                if (!mf.sharedMesh || mf.name.Contains("Sign") || mf.name.Contains("Dent") || mf.name.Contains("Crack")) continue;
+                var mesh = mf.sharedMesh; var tr = mf.transform;
+                if (mesh.isReadable && mesh.vertexCount > 0)
                 {
-                    if (!mf.sharedMesh) continue;
-                    var lb = mf.sharedMesh.bounds; var tr = mf.transform;
+                    var vs = mesh.vertices;
+                    int step = Mathf.Max(1, vs.Length / 180);
+                    float maxInBand = -9f;
+                    for (int vi = 0; vi < vs.Length; vi += step)
+                    {
+                        var vp = tr.TransformPoint(vs[vi]);
+                        if (Mathf.Abs(vp.y - wy) > Mathf.Max(0.024f, b.modH * 0.35f)) continue;
+                        if (Mathf.Abs(Vector3.Dot(vp - bc, wallT) - tOff) > Mathf.Max(0.03f, halfSpan * 0.45f)) continue;
+                        float dN = Vector3.Dot(vp - bc, wallN);
+                        if (dN > maxInBand) maxInBand = dN;
+                    }
+                    if (maxInBand > outerSpan) outerSpan = maxInBand;
+                }
+                else
+                {
+                    var lb = mesh.bounds;
                     for (int c = 0; c < 8; c++)
                     {
                         var lp = lb.center + Vector3.Scale(lb.extents, new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1));
@@ -206,12 +228,10 @@ namespace Monster.Game
                     }
                 }
             }
-            float wy = Mathf.Clamp(hitPos.y, b.Base.y + b.TopH(storeyIdx) + 0.008f, b.Base.y + b.TopH(storeyIdx + 1) - 0.008f);
-            float maxOff = (Mathf.Abs(du) > Mathf.Abs(dv) ? b.fd : b.fw) * 0.20f;
-            float tOff = Mathf.Clamp(Vector3.Dot(hitPos - bc, wallT), -maxOff, maxOff);
-            var wp = new Vector3(bc.x, wy, bc.z) + wallN * (outerSpan + 0.0025f) + wallT * tOff;
+            if (outerSpan < halfSpan * 0.45f || outerSpan > halfSpan * 1.12f) outerSpan = halfSpan;
+            var wp = new Vector3(bc.x, wy, bc.z) + wallN * (outerSpan + 0.0008f) + wallT * tOff;
 
-            float sz = Mathf.Clamp(rad * 1.75f, 0.052f, Mathf.Min(b.fw, b.fd) * 0.62f);
+            float sz = Mathf.Clamp(rad * 1.35f, 0.038f, Mathf.Min(hw * 2f, hd * 2f) * 0.46f);
             var rootGo = new GameObject("WallDent"); rootGo.transform.SetParent(fxRoot, false);
             var faceRot = Quaternion.LookRotation(wallN, Vector3.up);
             rootGo.transform.SetPositionAndRotation(wp, faceRot);
@@ -224,32 +244,32 @@ namespace Monster.Game
             decalGo.AddComponent<MeshFilter>().sharedMesh = FlatQuad();
             var mr = decalGo.AddComponent<MeshRenderer>(); mr.sharedMaterial = SharedDentMat(); mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
 
-            // 2) 不规则锯齿状 3D 破墙暗腔（深建筑灰，彻底告别扁圆纯黑饼）
+            // 2) 贴墙内嵌式锯齿暗腔（压薄紧咬墙面，绝不鼓出悬空）
             var boxMesh = CityMeshes.Box();
-            var cavityMat = CityMaterials.Solid("#191b22");
-            float holeR = sz * 0.21f;
+            var cavityMat = CityMaterials.Solid("#15171e");
+            float holeR = sz * 0.20f;
             for (int k = 0; k < 3; k++)
             {
                 var cg = new GameObject("Cavity"); cg.transform.SetParent(rootGo.transform, false);
                 float a = k * 58f + Random.Range(-18f, 18f);
-                cg.transform.localPosition = new Vector3(Random.Range(-0.18f, 0.18f) * holeR, Random.Range(-0.18f, 0.18f) * holeR, 0.0010f);
+                cg.transform.localPosition = new Vector3(Random.Range(-0.15f, 0.15f) * holeR, Random.Range(-0.15f, 0.15f) * holeR, 0.0005f);
                 cg.transform.localRotation = Quaternion.Euler(0, 0, a);
-                cg.transform.localScale = new Vector3(holeR * Random.Range(0.90f, 1.25f), holeR * Random.Range(0.65f, 0.92f), 0.0020f);
+                cg.transform.localScale = new Vector3(holeR * Random.Range(0.85f, 1.15f), holeR * Random.Range(0.62f, 0.88f), 0.0012f);
                 cg.AddComponent<MeshFilter>().sharedMesh = boxMesh;
                 var cmr = cg.AddComponent<MeshRenderer>(); cmr.sharedMaterial = cavityMat; cmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
 
-            // 3) 破洞边缘向外崩裂的精致 3D 混凝土碎碴（浅灰断面与暗腔形成清晰立体层次）
-            var rimMat = CityMaterials.Solid("#7e7a74");
-            int nRim = 8;
+            // 3) 破洞边缘紧贴墙体的细碎混凝土崩碴（颜色跟随大楼建筑原色，融入墙体不显突兀）
+            var rimMat = CityMaterials.Solid("#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(BuildingTint(b), new Color(0.55f, 0.53f, 0.51f), 0.55f)));
+            int nRim = 6;
             for (int k = 0; k < nRim; k++)
             {
                 float ang = (k + Random.Range(-0.22f, 0.22f)) * (Mathf.PI * 2f / nRim);
-                float rr = holeR * Random.Range(0.64f, 0.86f);
+                float rr = holeR * Random.Range(0.60f, 0.80f);
                 var rg = new GameObject("Rim"); rg.transform.SetParent(rootGo.transform, false);
-                rg.transform.localPosition = new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0020f);
-                rg.transform.localRotation = Quaternion.Euler(Random.Range(-18f, 18f), Random.Range(-18f, 18f), ang * Mathf.Rad2Deg + Random.Range(-22f, 22f));
-                rg.transform.localScale = new Vector3(holeR * Random.Range(0.30f, 0.50f), holeR * Random.Range(0.16f, 0.26f), Mathf.Clamp(holeR * 0.18f, 0.0018f, 0.0032f));
+                rg.transform.localPosition = new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0010f);
+                rg.transform.localRotation = Quaternion.Euler(Random.Range(-12f, 12f), Random.Range(-12f, 12f), ang * Mathf.Rad2Deg + Random.Range(-20f, 20f));
+                rg.transform.localScale = new Vector3(holeR * Random.Range(0.26f, 0.42f), holeR * Random.Range(0.14f, 0.22f), Mathf.Clamp(holeR * 0.12f, 0.0012f, 0.0022f));
                 rg.AddComponent<MeshFilter>().sharedMesh = boxMesh;
                 var rmr = rg.AddComponent<MeshRenderer>(); rmr.sharedMaterial = rimMat; rmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
@@ -282,10 +302,11 @@ namespace Monster.Game
         const int StumpMax = 75;
         public void AddStump(Building b)
         {
-            if (b == null || b.kind != BuildingKind.House) return;
+            // 12-18 无论大楼被拔起、压瘪还是倒塌，均保留厚重的最底层钢筋混凝土地基残基（仅跳过悬浮封印塔）
+            if (b == null || b.kind == BuildingKind.Tower) return;
             BuildingFoot(b, out var bc, out float hw, out float hd);
             float gy = b.zone.origin.y;
-            float sh = Mathf.Clamp(b.modH * 0.48f, 0.016f, 0.052f);
+            float sh = VrLevels.On ? Mathf.Clamp(b.modH * 0.62f, 0.022f, 0.068f) : Mathf.Clamp(b.modH * 0.48f, 0.016f, 0.052f);
             var rot = Quaternion.LookRotation(b.zone.v, Vector3.up);
             var baseCol = Color.Lerp(BuildingTint(b), new Color(0.38f, 0.36f, 0.37f), 0.68f);
             var darkCol = Color.Lerp(baseCol, new Color(0.18f, 0.17f, 0.19f), 0.42f);
@@ -294,13 +315,13 @@ namespace Monster.Game
             var rng = new System.Random(b.id * 97 + 13);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
 
-            // 0) 灰黑碎石焦土废墟底垫（取代楼塌后生硬重复的假黑蜘蛛洞贴纸）
-            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.003f, bc.z), rot, new Vector3(hw * 2.02f, 0.006f, hd * 2.02f)), new Color(0.20f, 0.19f, 0.21f, 1f)));
+            // 0) 厚实灰黑混凝土地基承台（清楚呈现建筑底层根基，绝不光秃秃平地）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.005f, bc.z), rot, new Vector3(hw * 2.04f, 0.010f, hd * 2.04f)), new Color(0.22f, 0.21f, 0.23f, 1f)));
             // 1) 4–5 块高低参差、带断裂倾角的混凝土碎墙残块（彻底告别光滑规整长方体）
             Vector2[] slots = { new(-0.46f, -0.44f), new(0.45f, -0.42f), new(-0.44f, 0.45f), new(0.46f, 0.44f), new(0f, 0f) };
             for (int i = 0; i < slots.Length; i++)
             {
-                float hK = i == 4 ? Rn(0.38f, 0.62f) : Rn(0.55f, 1.32f);
+                float hK = i == 4 ? Rn(0.42f, 0.68f) : Rn(0.62f, 1.38f);
                 float bh = sh * hK;
                 float bw = hw * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
                 float bd = hd * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
@@ -320,9 +341,10 @@ namespace Monster.Game
                 var sq = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(26f, Rn(-8f, 8f), 0);
                 rec.blocks.Add((Matrix4x4.TRS(sp, sq, new Vector3(span, rh, ext * 0.42f)), darkCol));
             }
-            // 3) 8 根两段折弯成 L 形的暗锈钢筋（立段 + 顶部折弯 40°–78° 的弯钩横段）
-            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.052f, 0.0022f, 0.0052f);
-            for (int i = 0; i < 8; i++)
+            // 3) 12 根清晰可见的两段折弯 L 形暗锈钢筋（拔起/压瘪后一眼可见外露钢筋地基）
+            int nBars = VrLevels.On ? 12 : 8;
+            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * (VrLevels.On ? 0.062f : 0.052f), 0.0026f, 0.0062f);
+            for (int i = 0; i < nBars; i++)
             {
                 float u = Rn(-0.76f, 0.76f) * hw, v = Rn(-0.76f, 0.76f) * hd;
                 float len1 = sh * Rn(0.85f, 1.55f);

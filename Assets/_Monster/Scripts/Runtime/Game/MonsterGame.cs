@@ -1237,8 +1237,10 @@ namespace Monster.Game
             if (!gripping) { pullWork = null; return; }
             liftIntent.Add(pw.b.id);
             float liftDy = Mathf.Max(0f, curPos.y - pw.y0);
-            // 持续握住并向上提拉：双手拔约 0.36s、单手拔约 0.50s，上拉位移越明显拔断越快
-            float rate = (pw.both ? 2.6f : 1.85f) + liftDy * 12f;
+            // 12-18 VR 拔楼敦厚重量感：按楼高分级蓄力拔断（2-5层约0.72s、≥6层高楼约1.05s；双手拔快于单手），绝不轻飘飘一捏就起
+            float heightFactor = pw.b.h >= 8 ? 0.62f : pw.b.h >= 5 ? 0.80f : 1.0f;
+            float baseRate = (pw.both ? 1.55f : 1.12f) * heightFactor;
+            float rate = baseRate + liftDy * (pw.b.h >= 6 ? 6.5f : 9.0f);
             pw.prog = Mathf.Min(1f, pw.prog + dt * rate);
             pw.fxCd -= dt;
             if (pw.fxCd <= 0)
