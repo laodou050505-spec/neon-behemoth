@@ -1087,19 +1087,33 @@ namespace Monster
         float CarLen(string kind) { var m = CarMesh(kind, 0); return m ? m.bounds.size.z : 4.5f * K * CarS; }
 
         // ───────── 树（11-11 用户：要能捏起树）：从静态小件合并里分出来，按 0.4m 区块单独合并；
-        // 每棵树登记它的部件（网格 / 材质 / 相对区块的矩阵），捏起一棵时只重建它所在的那一块 ─────────
-        class TreeRec { public Transform cell; public Vector3 pos; public float r; public bool taken; public readonly List<(Mesh mesh, Material mat, Matrix4x4 m)> parts = new(); }
+        // 12-18 全可破坏（举一反三）：除树之外，把路灯、红绿灯、公交亭、喷泉、塔吊、长椅、花池、垃圾箱、旗杆、霓虹灯柱全部纳入分块合批 + 可拆系统
+        class TreeRec { public Transform cell; public Vector3 pos; public float r; public string kind; public bool taken; public readonly List<(Mesh mesh, Material mat, Matrix4x4 m)> parts = new(); }
         readonly List<TreeRec> treeRecs = new();
-        const float TreeCell = 0.4f;
+        const float TreeCell = 0.55f;
+        static readonly HashSet<string> BreakPropNames = new()
+        {
+            "Tree", "Palm", "Bush", "Lamp", "Signal", "BusShelter", "Fountain", "TowerCrane",
+            "Bench", "Dumpster", "FlagPole", "Planter", "PlazaPlanter", "NeonPylon"
+        };
         List<Transform> SplitTrees(Transform props, Zone z)
         {
             var cells = new Dictionary<(int, int), Transform>();
             var treeRoot = ZoneRoot(z, "Trees");
-            foreach (var t in props.GetComponentsInChildren<Transform>(true).Where(x => x.name == "Tree" || x.name == "Palm").ToList())
+            // 只挑顶层匹配节点（避免子部件重复收集）
+            var picks = new List<Transform>();
+            foreach (var t in props.GetComponentsInChildren<Transform>(true))
+            {
+                if (!BreakPropNames.Contains(t.name)) continue;
+                bool underPicked = false;
+                for (var p = t.parent; p && p != props; p = p.parent) if (BreakPropNames.Contains(p.name)) { underPicked = true; break; }
+                if (!underPicked) picks.Add(t);
+            }
+            foreach (var t in picks)
             {
                 var key = (Mathf.FloorToInt(t.position.x / TreeCell), Mathf.FloorToInt(t.position.z / TreeCell));
                 if (!cells.TryGetValue(key, out var cell)) { cell = new GameObject($"TreeCell_{key.Item1}_{key.Item2}").transform; cell.SetParent(treeRoot, false); cells[key] = cell; }
-                var rec = new TreeRec { cell = cell, pos = cell.InverseTransformPoint(t.position) };   // 区块本地坐标（城市整体缩放后照样对）
+                var rec = new TreeRec { cell = cell, pos = cell.InverseTransformPoint(t.position), kind = t.name };
                 Bounds bb = default; bool first = true;
                 foreach (var f in t.GetComponentsInChildren<MeshFilter>())
                 {
@@ -1107,6 +1121,7 @@ namespace Monster
                     rec.parts.Add((f.sharedMesh, r.sharedMaterial, cell.worldToLocalMatrix * f.transform.localToWorldMatrix));
                     if (first) { bb = r.bounds; first = false; } else bb.Encapsulate(r.bounds);
                 }
+                if (rec.parts.Count == 0) continue;
                 rec.r = (first ? 0.01f : Mathf.Max(bb.extents.x, bb.extents.z)) / Mathf.Max(1e-4f, cell.lossyScale.x);
                 treeRecs.Add(rec);
                 t.SetParent(cell, true);
@@ -1115,19 +1130,41 @@ namespace Monster
         }
         static void CombineTreeCells(List<Transform> cells) { foreach (var c in cells) CombineStatic(c); }
 
-        /// <summary>在 p 附近 r 内摘一棵树：返回一棵独立的树（普通物体，可以拿在手里），并重建它原来所在的区块</summary>
-        public Transform TakeTree(Vector3 p, float r)
+        void RebuildPropCell(Transform cell)
         {
+            foreach (Transform c in cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }
+            foreach (var t in treeRecs)
+            {
+                if (t.taken || t.cell != cell) continue;
+                foreach (var (mesh, mat, m) in t.parts)
+                {
+                    var c = new GameObject("part"); c.transform.SetParent(cell, false);
+                    c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
+                    c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                }
+            }
+            CombineStatic(cell);
+        }
+
+        /// <summary>在 p 附近 r 内摘一棵树（兼容旧接口：只摘 Tree / Palm）</summary>
+        public Transform TakeTree(Vector3 p, float r) => TakeStreetProp(p, r, out _, true);
+
+        /// <summary>12-18 在 p 附近 r 内摘下一件街道可拆件（路灯/红绿灯/公交亭/喷泉/塔吊/长椅/树等），返回独立物体并重建所属合批块</summary>
+        public Transform TakeStreetProp(Vector3 p, float r, out string kind, bool treesOnly = false)
+        {
+            kind = null;
             TreeRec best = null; float bd = float.MaxValue;
             foreach (var t in treeRecs)
             {
                 if (t.taken || !t.cell) continue;
+                if (treesOnly && t.kind != "Tree" && t.kind != "Palm") continue;
                 float d = Vector3.Distance(t.cell.TransformPoint(t.pos), p) - t.r * t.cell.lossyScale.x;
                 if (d < r && d < bd) { bd = d; best = t; }
             }
             if (best == null) return null;
-            best.taken = true;
-            var go = new GameObject("HeldTree").transform;
+            best.taken = true; kind = best.kind;
+            var go = new GameObject("Broken_" + best.kind).transform;
+            go.position = best.cell.TransformPoint(best.pos);
             foreach (var (mesh, mat, m) in best.parts)
             {
                 var wm = best.cell.localToWorldMatrix * m;
@@ -1136,20 +1173,19 @@ namespace Monster
                 c.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var mr = c.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            // 重建这一块：清掉合并网格，把剩下的树按登记的部件重新摆出来再合并
-            foreach (Transform c in best.cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }   // 12-15：先摘下来再删（Destroy 要到帧末才生效，不摘的话下面合批会把旧网格又合进去，捏走的树留残影）
-            foreach (var t in treeRecs)
-            {
-                if (t.taken || t.cell != best.cell) continue;
-                foreach (var (mesh, mat, m) in t.parts)
-                {
-                    var c = new GameObject("part"); c.transform.SetParent(best.cell, false);
-                    c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
-                    c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
-                }
-            }
-            CombineStatic(best.cell);
+            RebuildPropCell(best.cell);
             return go;
+        }
+
+        /// <summary>12-18 全可破坏巡检：统计全城纳入可破坏系统的街道件数量</summary>
+        public string AuditBreakableProps()
+        {
+            var cnt = new Dictionary<string, int>();
+            foreach (var t in treeRecs) if (!t.taken) cnt[t.kind] = cnt.GetValueOrDefault(t.kind) + 1;
+            var parts = new List<string>();
+            foreach (var kv in cnt) parts.Add($"{kv.Key}={kv.Value}");
+            parts.Sort();
+            return $"total={treeRecs.Count} ({string.Join(", ", parts)})";
         }
 
         /// <summary>12-15：把满足条件的树整棵去掉（不生成手里的树），受影响的区块重建合并。高架 / 轻轨底下不种树（树冠会戳进桥面）。返回去掉几棵</summary>
@@ -1158,25 +1194,11 @@ namespace Monster
             var dirty = new HashSet<Transform>(); int n = 0;
             foreach (var t in treeRecs)
             {
-                if (t.taken || !t.cell) continue;
+                if (t.taken || !t.cell || (t.kind != "Tree" && t.kind != "Palm")) continue;
                 if (!hit(t.cell.TransformPoint(t.pos), t.r * t.cell.lossyScale.x)) continue;
                 t.taken = true; dirty.Add(t.cell); n++;
             }
-            foreach (var cell in dirty)
-            {
-                foreach (Transform c in cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }
-                foreach (var t in treeRecs)
-                {
-                    if (t.taken || t.cell != cell) continue;
-                    foreach (var (mesh, mat, m) in t.parts)
-                    {
-                        var c = new GameObject("part"); c.transform.SetParent(cell, false);
-                        c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
-                        c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
-                    }
-                }
-                CombineStatic(cell);
-            }
+            foreach (var cell in dirty) RebuildPropCell(cell);
             return n;
         }
 

@@ -355,14 +355,23 @@ namespace Monster.Game
         public bool SmashBuilding(Building b, Vector3 p, Vector3 vel)
         {
             if (b == null || b.h <= 0 || b.hitCd > 0) return false;
-            b.hitCd = 0.12f;
+            b.hitCd = 0.14f;
             float c = p.y - b.Base.y;
             int k = b.StoreyAt(Mathf.Max(0, c));
             float speed = vel.magnitude, down = -vel.y;
             // 竖直往下拍：砸碎手所在那层及以上；横着打：上半截朝手的方向倒下
             if (down > speed * 0.7f) return ToppleAt(b, Mathf.Max(0, Mathf.Min(k, b.h - 1 - Mathf.FloorToInt(Mathf.Max(0, speed - 0.5f) * 2.2f))), null, "smash");   // 越用力拍掉越多层
             var flat = new Vector3(vel.x, 0, vel.z);
-            return ToppleAt(b, k, flat.magnitude > 1e-4f ? flat.normalized : (Vector3?)null, "smash");
+            var dir = flat.magnitude > 1e-4f ? flat.normalized : (Vector3?)null;
+            // 12-18 挥拳打高楼要有“砸出坑、碎玻璃、裂纹爬升”的扎实感：高楼（≥5层）首拳先砸出拳坑并累计结构损伤，再挥一拳或超重拳直接倾倒
+            if (b.kind == BuildingKind.House && b.h >= 5 && speed < 1.35f && b.dmg < 1.5f)
+            {
+                b.dmg += 1.6f; b.hitCd = 0.22f; idle = 0; AddHeat(Cfg.HeatMod * 0.5f); Gain("mod", 1);
+                Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = 3 });
+                return true;
+            }
+            b.dmg = 0;
+            return ToppleAt(b, k, dir, "smash");
         }
 
         /// <summary>扔出去的东西撞楼（11-11 用户：扔一辆警车，那么大的楼直接塌了，很假）：按撞击能量算伤害层数（车 ≈ 1~3 层，整栋楼块按层数算重量）。

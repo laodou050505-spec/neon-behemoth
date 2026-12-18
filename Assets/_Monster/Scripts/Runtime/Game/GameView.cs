@@ -28,7 +28,7 @@ namespace Monster.Game
             public Renderer[] rs;                                  // 落地按真实包围盒算（只看原点会插进地面）
             public Pile pile;
         }
-        class Falling { public Transform pivot; public Quaternion baseRot; public Vector3 axis, dir; public float ang, w, len; public Building b; public int n; public List<Transform> storeys; }
+        class Falling { public Transform pivot; public Quaternion baseRot; public Vector3 axis, dir; public float ang, w, len, warn; public Building b; public int n; public List<Transform> storeys; }
         class Puff { public Vector3 pos, vel; public float age, life, size, grow; public Color col; public float glow; public bool cartoon; }
         class Burst { public Vector3 pos; public float r, age, life; public string kind; public Vector3[] dirs; }
         readonly List<Piece> pieces = new();
@@ -72,7 +72,7 @@ namespace Monster.Game
         }
 
         MonsterInput lateHooked; HandView handView;
-        void OnDestroy() { if (lateHooked) lateHooked.LateHands -= OnLateHands; }
+        void OnDestroy() { if (lateHooked) lateHooked.LateHands -= OnLateHands; ClearGlobalOutages(); }
         void Update()
         {
             if (input != lateHooked) { if (lateHooked) lateHooked.LateHands -= OnLateHands; lateHooked = input; if (input) input.LateHands += OnLateHands; }
@@ -87,7 +87,7 @@ namespace Monster.Game
             Perf.Begin("事件"); foreach (var ev in game.DrainEvents()) Handle(ev);
             Perf.Begin("楼"); UpdateBuildings(dt);
             UpdateFalling(dt);
-            Perf.Begin("碎块"); UpdatePieces(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt); UpdateBarrier(dt);
+            Perf.Begin("碎块"); UpdatePieces(dt); UpdateCratersAndStumps(dt); UpdateFlats(dt); UpdateDockFx(dt); UpdatePanic(dt); UpdateBarrier(dt);
             UpdateRegrow(dt);
             UpdateCarried(realDt); DrawGrabHints();
             Perf.Begin("线和弹"); DrawLines();
@@ -165,7 +165,13 @@ namespace Monster.Game
                 case "ricochet": if (ev.pos.HasValue) OnRicochet(ev); break;
                 case "parry": if (ev.pos.HasValue) pow?.Show("smack", ev.pos.Value + Vector3.up * 0.03f); break;
                 case "tower_down": { var tb = B(game, ev.id); if (tb != null) pow?.Show("tower", tb.Base + Vector3.up * 0.14f); break; }
-                case "impact": AddDust(ev.pos ?? Vector3.zero, 0.03f * Mathf.Max(1, ev.n)); break;
+                case "impact":
+                    if (ev.pos.HasValue)
+                    {
+                        AddDust(ev.pos.Value, 0.03f * Mathf.Max(1, ev.n));
+                        if (ev.kind != "shell") AddCrater(ev.pos.Value, 0.045f * game.S * Mathf.Clamp(ev.n, 1, 3), true);
+                    }
+                    break;
                 case "shield_hit": case "shield_break":
                     {
                         var sh = Shield(ev.id); if (sh) sh.sharedMaterial.SetFloat("_Hit", 1);
@@ -197,8 +203,9 @@ namespace Monster.Game
                 case "quake":
                     if (ev.pos.HasValue)
                     {
-                        // 双手砸地：两道贴着桌面扩出去的震波 + 一圈尘 + 震屏
+                        // 双手砸地：两道贴着桌面扩出去的震波 + 一圈尘 + 震屏 + 永久弹坑
                         quakes.Add((ev.pos.Value, ev.r, 0)); shake = Mathf.Max(shake, 0.7f);
+                        AddCrater(ev.pos.Value, ev.r * 0.55f, true);
                         AddDust(ev.pos.Value + Vector3.up * 0.004f, 0.07f);
                         for (int i = 0; i < 8; i++) { float a = i * Mathf.PI / 4; AddDust(ev.pos.Value + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * ev.r * 0.6f + Vector3.up * 0.004f, 0.03f); }
                         pow?.Show("boom", ev.pos.Value + Vector3.up * 0.1f);
@@ -362,6 +369,17 @@ namespace Monster.Game
                 if (go.Count >= 1) Topple(b, v, go, to + keep, ev.dir.Value, ev.cause == "breath" ? 3.4f : 0.6f);   // 被大招轰倒的：一上来就带着很大的角速度（是被轰倒的，不是慢慢歪倒）
             }
             else Crumble(b, go, ev.dir);
+            if (ev.to == 0)
+            {
+                AddStump(b);
+                AddCrater(b.Base + b.zone.v * b.bodyOff, Mathf.Max(b.fw, b.fd) * 0.65f, b.kind == BuildingKind.House);
+                BreakStreetProps(b.Base, Mathf.Max(b.fw, b.fd) * 0.9f, ev.dir ?? Vector3.forward);
+                if (b.kind == BuildingKind.Station) AddOutage(b.Base, 0.65f * (VrLevels.On ? 1.6f : 1f), 999f);   // 12-18 电站被毁：周边整片街区瞬间停电
+            }
+            else if (ev.to > 0)
+            {
+                MarkLayerDamage(b, ev.to - 1, 0.7f);   // 残存断口顶层碎窗灭灯 + 裂纹
+            }
             if (ev.to == 0 && b.kind == BuildingKind.Tower) AddBlast(b.Base + Vector3.up * 0.02f, 0.1f);
         }
 
@@ -414,7 +432,8 @@ namespace Monster.Game
             pivot.position = b.Base + Vector3.up * b.TopH(to) + d * edge;
             pivot.rotation = Quaternion.identity;
             foreach (var p in parts) p.SetParent(pivot, true);
-            falling.Add(new Falling { pivot = pivot, baseRot = pivot.rotation, axis = Vector3.Cross(Vector3.up, d), dir = d, w = w0, b = b, n = parts.Count, storeys = parts, len = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to)) });
+            falling.Add(new Falling { pivot = pivot, baseRot = pivot.rotation, axis = Vector3.Cross(Vector3.up, d), dir = d, w = w0, b = b, n = parts.Count, storeys = parts, len = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to)), warn = w0 > 2f ? 0f : 0.16f });
+            if (w0 <= 2f) { MonsterAudio.Play("sfx_creak", pivot.position, 0.55f, Random.Range(0.85f, 1.1f)); EmitMaterialDebris(pivot.position, b.style, d, 6); }
         }
 
         void UpdateFalling(float dt)
@@ -422,6 +441,15 @@ namespace Monster.Game
             for (int i = falling.Count - 1; i >= 0; i--)
             {
                 var F = falling[i];
+                // 12-18 楼塌前预兆（凡事有过程）：极短 0.16s 吱嘎晃动 + 裂缝喷灰碎玻璃，再加速倾倒
+                if (F.warn > 0)
+                {
+                    F.warn -= dt;
+                    float j = Mathf.Sin(Time.time * 75f) * 1.4f;
+                    F.pivot.rotation = Quaternion.AngleAxis(j, F.axis) * F.baseRot;
+                    if (Random.value < dt * 18f) AddDust(F.pivot.position + Vector3.up * 0.01f, 0.018f);
+                    continue;
+                }
                 // 越倒越快（重力矩 ∝ sin）
                 F.w += (4 + 14 * Mathf.Sin(F.ang)) * dt;
                 F.ang = Mathf.Min(1.5f, F.ang + F.w * dt);
@@ -2169,23 +2197,10 @@ namespace Monster.Game
             }
         }
 
-        /// <summary>手拍 / 压到的地方：半径 r 内的树被拍扁（碎叶 + 木屑），路上的车被压扁。返回拍掉几样</summary>
+        /// <summary>手拍 / 压到的地方：半径 r 内的街道可拆件（树/路灯/红绿灯/公交亭/喷泉/长椅/塔吊等）被破坏，路上的车被压扁</summary>
         int CrushProps(Vector3 p, float r)
         {
-            int n = 0;
-            for (int guard = 0; guard < 4; guard++)
-            {
-                var tree = builder.TakeTree(p, r); if (!tree) break;
-                var bb = PropBounds(tree); Destroy(tree.gameObject); n++;
-                for (int i = 0; i < 7; i++)
-                    rubs.Add(new Rub
-                    {
-                        p = bb.center + Vector3.Scale(bb.extents, Random.insideUnitSphere), s = Vector3.one * Random.Range(0.003f, 0.006f), r = Random.rotation, chunk = true,
-                        v = new Vector3(Random.Range(-0.12f, 0.12f), Random.Range(0.05f, 0.16f), Random.Range(-0.12f, 0.12f)), spin = Random.insideUnitSphere * 9,
-                        z = NearestZone(bb.center), c = i < 5 ? new Color(0.3f, 0.62f, 0.32f) : new Color(0.45f, 0.3f, 0.2f), floor = FloorAt(NearestZone(bb.center), bb.center, NearestZone(bb.center)?.origin.y ?? 0), check = Random.value * 0.3f,
-                    });
-                AddDust(new Vector3(bb.center.x, bb.min.y + 0.002f, bb.center.z), 0.014f);
-            }
+            int n = BreakStreetProps(p, r, Vector3.zero);
             n += FlattenCars(p, r, r > 0.08f ? 8 : 1);   // 手拍一辆；双手砸地的震波范围大，一次压一片
             if (r > 0.08f && Docks) n += Docks.HitPoint(p, Vector3.down * 0.4f, r, 1, 3);   // 12-14 震波：码头的箱子 / 岸桥 / 船也挨一下
             return n;
@@ -2236,6 +2251,11 @@ namespace Monster.Game
             var b = B(game, ev.id); if (b == null || !ev.pos.HasValue) return;
             var p = ev.pos.Value; var back = ev.dir.HasValue ? -ev.dir.Value : Vector3.up;
             var tint = BuildingTint(b);
+            int k = b.StoreyAt(Mathf.Max(0, p.y - b.Base.y));
+            // 12-18 逐级损伤：在受击墙面砸出凹坑裂痕 + 碎玻璃灭灯 + 按材质飞溅碎片
+            MarkLayerDamage(b, k, 0.48f);
+            AddWallDent(b, k, p, ev.dir ?? Vector3.forward, b.modH * 0.72f);
+            EmitMaterialDebris(p, b.style, back, Mathf.Clamp(4 + Mathf.RoundToInt(ev.n), 5, 10));
             int n = Mathf.Clamp(4 + Mathf.RoundToInt(ev.n) * 2, 5, 14);
             for (int i = 0; i < n; i++)
             {

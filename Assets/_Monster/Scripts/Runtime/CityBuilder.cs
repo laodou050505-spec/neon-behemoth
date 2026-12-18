@@ -441,7 +441,19 @@ namespace Monster
                 y += h * sy; tops.Add(y);
                 return s;
             }
-            Add(set.baseMesh, set.baseH, "Storey_0");
+            var baseTr = Add(set.baseMesh, set.baseH, "Storey_0");
+            // 12-18 真实建筑扎根地面的石材基座 + 临街入口台阶（附着在底层随楼体一起缩放，稍微下沉 2mm 杜绝悬空缝）
+            if (baseTr && b.kind == BuildingKind.House)
+            {
+                float pw = set.size.x * sx * 1.045f, pd = set.size.y * sz * 1.045f;
+                float ph = Mathf.Clamp(set.baseH * sy * 0.14f, 0.0045f, 0.012f);
+                var plMat = PM(b.style == Style.Brick ? "#625853" : b.style == Style.Glass ? "#4E5258" : "#5B5956", 0.0014f);
+                var pl = Part(baseTr, CityMeshes.Box(), plMat, new Vector3(0, -0.002f, 0), new Vector3(pw, ph + 0.002f, pd), "Plinth");
+                pl.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                // 临街正面小石阶（+Z 朝向街道）
+                var st = Part(baseTr, CityMeshes.Box(), plMat, new Vector3(0, -0.001f, pd * 0.5f + 0.0035f), new Vector3(pw * 0.42f, ph * 0.55f + 0.001f, 0.008f), "PlinthStep");
+                st.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             for (int i = 0; i < mids; i++) Add(i % 2 == 0 ? set.storeyA : set.storeyB, set.storeyH, $"Storey_{i + 1}");
             var crown = Add(set.crownMesh, set.crownH, $"Storey_{mids + 1}");
             AddRoofProps(b, crown, sx, sy, sz);
@@ -476,6 +488,13 @@ namespace Monster
                 y += h * k; last = st;
             }
             Add(set.baseMesh, set.baseH, "Storey_0");
+            // 12-18 总部等独立塔楼同样加扎实石材台座
+            if (last)
+            {
+                float pw = set.size.x * k * 1.06f, pd = set.size.y * k * 1.06f, ph = Mathf.Clamp(set.baseH * k * 0.16f, 0.006f, 0.016f);
+                var pl = Part(last, CityMeshes.Box(), PM("#525055", 0.0014f), new Vector3(0, -0.002f, 0), new Vector3(pw, ph + 0.002f, pd), "Plinth");
+                pl.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             for (int i = 0; i < mids; i++) Add(i % 2 == 0 ? set.storeyA : set.storeyB, set.storeyH, $"Storey_{i + 1}");
             Add(set.crownMesh, set.crownH, "Crown");
             AddRoofProps(s, seed, last, k, k, k);

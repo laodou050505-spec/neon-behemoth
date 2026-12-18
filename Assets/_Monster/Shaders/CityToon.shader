@@ -22,6 +22,7 @@ Shader "Monster/CityToon"
         _LitFrac ("亮灯比例", Range(0,1)) = 0.4
         _Glow ("整体自发光（霓虹用）", Range(0, 4)) = 0
         _Burn ("烧焦", Range(0,1)) = 0
+        _Damage ("损伤裂纹(0~1)", Range(0,1)) = 0
         _OutlineColor ("描边颜色", Color) = (0.13,0.08,0.18,1)
         _OutlineWidth ("描边宽度", Range(0, 0.01)) = 0.0038
     }
@@ -39,7 +40,7 @@ Shader "Monster/CityToon"
             float4 _BaseMap_ST;
             half4 _BaseColor, _ShadowTint, _MidTint, _RimColor, _EmissionColor, _OutlineColor;
             float4 _Steps;
-            float _Soft, _RimStrength, _NightGlow, _Glow, _Burn, _OutlineWidth, _RandomLit, _LitFrac;
+            float _Soft, _RimStrength, _NightGlow, _Glow, _Burn, _Damage, _OutlineWidth, _RandomLit, _LitFrac;
         CBUFFER_END
         ENDHLSL
 
@@ -80,7 +81,17 @@ Shader "Monster/CityToon"
 
             float _Flash; float4 _FlashL;   // 12-17 闪电（全局量）：亮度 0～1；xyz = 指向闪电的方向
             float4 _Blackout;   // 结局“熄灯”：全局量，xyz = 圆心（世界坐标），w = 半径；离圆心比半径近的灯灭掉（w = 0 时全亮）
-            half BlackoutK(float3 p) { return smoothstep(_Blackout.w - 0.06, _Blackout.w, distance(p, _Blackout.xyz)); }
+            int _OutageN; float4 _Outage[8];   // 12-18 停电连锁：最多 8 处局部停电区（xyz = 圆心，w = 半径），零额外 DrawCall
+            half BlackoutK(float3 p)
+            {
+                half k = smoothstep(_Blackout.w - 0.06, _Blackout.w, distance(p, _Blackout.xyz));
+                [unroll]
+                for (int oi = 0; oi < 8; oi++)
+                {
+                    if (oi < _OutageN) k *= smoothstep(_Outage[oi].w - 0.05, _Outage[oi].w, distance(p, _Outage[oi].xyz));
+                }
+                return k;
+            }
             float _Relight;     // 结局“城市自己亮灯”：0 → 1。把空间切成小格（约 3×2×3cm），每格一个随机数：四成半的格子会亮，各自在不同的时刻亮起来
             half RelightK(float3 p)
             {
@@ -109,6 +120,15 @@ Shader "Monster/CityToon"
                 col += tex.rgb * half3(0.7, 0.76, 1.0) * _Flash * (0.2 + 0.8 * saturate(dot(n, _FlashL.xyz) * 0.6 + 0.4));   // 12-17 闪电
                 // 烧焦：压暗偏褐黑
                 col = lerp(col, col * half3(0.18, 0.14, 0.13), _Burn * 0.85);
+                // 12-18 逐级损伤：程序折线裂纹 + 崩暗碎窗感（无额外贴图采样，保 90 帧）
+                if (_Damage > 0.01)
+                {
+                    float3 wp = i.positionWS * 32.0;
+                    float cr1 = abs(sin(wp.x * 1.7 + wp.y * 2.3 + sin(wp.z * 2.9)) * cos(wp.y * 3.1 - wp.z * 1.9));
+                    float cr2 = abs(sin(wp.y * 4.7 + wp.x * 3.3 - wp.z * 2.1));
+                    float crack = (1.0 - smoothstep(0.0, 0.09 + _Damage * 0.08, cr1)) * 0.75 + (1.0 - smoothstep(0.0, 0.06, cr2)) * 0.35;
+                    col = lerp(col, col * half3(0.22, 0.2, 0.24), saturate(crack * _Damage + _Damage * 0.22));
+                }
                 // 窗灯 / 霓虹
                 half3 em = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, i.uv).rgb * _EmissionColor.rgb * _NightGlow;
                 if (_RandomLit > 0.5 && i.lit.x < 1.5)
@@ -117,11 +137,17 @@ Shader "Monster/CityToon"
                     float h1 = frac(sin(i.lit.x * 91.7 + i.lit.y * 47.3) * 43758.5453);
                     float h2 = frac(sin(i.lit.x * 17.3 + i.lit.y * 93.1) * 24634.6345);
                     em *= step(h1, _LitFrac) * lerp(0.45, 1.1, h2 * h2);
+                    // 受损楼层大部分窗灯熄灭（碎玻璃），仅零星残灯闪烁
+                    if (_Damage > 0.01)
+                    {
+                        float flk = step(0.4, frac(sin(_Time.y * 19.0 + i.lit.x * 31.0) * 43758.5453));
+                        em *= lerp(1.0, step(0.75, h2) * flk * 0.5, _Damage);
+                    }
                 }
                 // 结局：熄灯以后（BlackoutK = 0），窗灯按 _Relight 一格一格重新亮起来（只有窗灯：集团的霓虹不再亮）
                 half bk = BlackoutK(i.positionWS);
                 em *= max(bk, RelightK(i.positionWS));
-                em += tex.rgb * _Glow * bk;
+                em += tex.rgb * _Glow * bk * (1 - _Damage * 0.75);
                 col += em * (1 - _Burn);
                 col = MixFog(col, i.fog);
                 return half4(col, 1);
