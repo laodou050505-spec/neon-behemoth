@@ -735,7 +735,30 @@ namespace Monster
                     face.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
             }
+            // 12-18 举一反三（VR 其他关 + MR 同步）：给老街/底商楼的临街一层也挂上 2K 真实虚构小店图集横招（全局共享 1 张材质，走静态合批零额外 DrawCall）
+            if ((b.style == Style.Mixed || b.style == Style.Brick) && storeys.Count >= 2 && (b.zone == null || !b.zone.market) && ((b.seed & 1) == 0))
+            {
+                if (!shopBoxMat || shopBoxEn != Game.Loc.En)
+                {
+                    shopBoxEn = Game.Loc.En;
+                    shopBoxMat = Game.VrMarket.CreateAtlasMaterial(false, shopBoxEn);
+                    shopBoxMat.SetFloat("_NightGlow", night ? 1f : 0.25f);
+                }
+                float fw = set.size.x * sx, fd = set.size.y * sz, baseH = set.baseH * sy;
+                float sw = Mathf.Clamp(fw * 0.56f, 0.025f, 0.095f), sh = sw * (341f / 409f);
+                if (sh < baseH * 0.78f && sw > 0.022f)
+                {
+                    var host0 = storeys[0];
+                    // 挂在临街正面（+Z），高度处于一楼门头上方
+                    var faceMesh = Game.VrMarket.BuildAtlasFaceMesh(sw, sh, 0.002f, false, b.seed % 30, false);
+                    var p = new Vector3(0, baseH * 0.66f, fd * 0.5f + 0.003f);
+                    // BuildAtlasFaceMesh 正面朝 -Z，因此绕 Y 转 180° 让正面朝向 +Z 街道
+                    var go = Part(host0, faceMesh, shopBoxMat, p, Vector3.one, "SignShop_" + (b.seed % 30), Quaternion.Euler(0, 180, 0));
+                    go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
         }
+        Material shopBoxMat; bool shopBoxEn;
 
         // ───────── 楼上的涂鸦（11-08 用户：涂鸦可以贴在任何地方，比如贴在楼上）─────────
         // 约三成普通楼：楼顶刷一块大涂鸦（站着俯视城市最显眼）、朝玩家那一侧的侧墙贴海报 / 喷漆。

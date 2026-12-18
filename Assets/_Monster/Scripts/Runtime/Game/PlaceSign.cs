@@ -28,7 +28,7 @@ namespace Monster.Game
             foreach (var s in Extra) sb.Append(s);
             return sb.ToString();
         }
-        static readonly string[] Extra = { "烧烤", "糖水", "面馆", "牛杂", "冰室", "粥铺", "茶楼", "卤味", "0123456789" };
+        static readonly string[] Extra = { "陈记", "阿婆", "福兴", "旺角", "阿强", "春和", "0123456789" };
 
         // ───── 开场接口 ─────
         public Transform SignRoot => transform;
@@ -394,8 +394,8 @@ namespace Monster.Game
             else
                 Names(plq, Ink.Face.Serif, face, 0.029f, 0.009f, 0.002f, new Color(0.38f, 0.26f, 0.1f), new Color(1f, 0.86f, 0.45f), 0.142f, new Color(1f, 0.55f, 0.15f, 0.7f));
             if (!old)
-            {   // 柱子正面一串小灯箱（夜市店招）：两根柱子各三块，颜色错开
-                string[] words = { "烧烤", "糖水", "面馆", "牛杂", "冰室", "粥铺" }; string[] cols = { "#ffb43c", "#3ef0ff", "#ff4fa8", "#58ff9a", "#ffd34a", "#ff6b4a" };
+            {   // 柱子正面一串小灯箱（真实虚构小店名，不再只写泛品类词）：两根柱子各三块，颜色错开
+                string[] words = { "陈记", "阿婆", "福兴", "旺角", "阿强", "春和" }; string[] cols = { "#ffb43c", "#3ef0ff", "#ff4fa8", "#58ff9a", "#ffd34a", "#ff6b4a" };
                 int k = 0;
                 foreach (var x in new[] { -px, px }) for (int j = 0; j < 3; j++, k++)
                 {
