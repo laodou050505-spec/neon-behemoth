@@ -65,9 +65,9 @@ namespace Monster.Game
             [5] = new[] { ("heli", 2f), ("tank", 3f), ("rocket", 3f), ("jet", 4f), ("bomber", 2f), ("sam", 1f) },
         };
         public static (string, float)[] PoolFor(int stars) => Pool[Mathf.Clamp(stars, 1, 5)];
-        // 11-17 用户：不卡了以后难度又偏低 —— 追兵来得快一成半、同时在场的上限 +1
-        public static int MaxAlive(int stars) => stars <= 0 ? 0 : 3 + stars * 2;
-        public static float SpawnInterval(int stars) => Mathf.Max(1.2f, 3.6f - stars * 0.48f);
+        // 12-18 头显实战难度校准：1 星保持新手友好，3–5 星显著增强同屏压迫感与出兵节奏，避免头显游玩偏简单
+        public static int MaxAlive(int stars) => stars <= 0 ? 0 : stars == 1 ? 4 : 3 + stars * 3;
+        public static float SpawnInterval(int stars) => Mathf.Max(0.95f, 3.4f - stars * 0.52f);
         static int eid = 1;
 
         static bool ZoneIs(Zone z, string kind) => kind == "harbor" ? z.harbor : kind == "table" ? z.kind == ZoneKind.Table : kind == "cabinet" ? z.kind == ZoneKind.Cabinet : kind == "floor" ? z.kind == ZoneKind.Floor : false;

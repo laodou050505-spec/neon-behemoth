@@ -8,10 +8,11 @@ namespace Monster.Game
 {
     public class DeskSim : MonoBehaviour
     {
-        public MonsterGame game; public Camera cam;
+        public MonsterGame game; public Camera cam; public GameView view;
         public float moveSpeed = 0.8f, turnSpeed = 70f;
         readonly GameInput gi = new() { hands = new System.Collections.Generic.List<HandIn>() };
         Ray mouseRay;
+        GameView View => view ? view : (view = FindAnyObjectByType<GameView>());
 
         public GameInput Read()
         {
@@ -37,10 +38,28 @@ namespace Monster.Game
             if (game == null || game.result != null) return gi;
             bool shift = kb != null && kb.leftShiftKey.isPressed;
             if (ms != null && ms.leftButton.wasPressedThisFrame) Click(shift);
-            if (ms != null && ms.rightButton.wasPressedThisFrame) { var h = game.Raycast(mouseRay, 4); if (h.HasValue && h.Value.e != null) game.GrabEnemy("right", h.Value.e); }
+            if (ms != null && ms.rightButton.wasPressedThisFrame)
+            {
+                var h = game.Raycast(mouseRay, 4);
+                if (h.HasValue && h.Value.e != null) game.GrabEnemy("right", h.Value.e);
+                else if (RayGroundPoint(out var gp) && game.TakeProp != null)
+                {
+                    var prop = game.TakeProp(gp, 0.14f);
+                    if (prop != null) game.GrabProp("right", prop, gp);
+                }
+            }
             if (ms != null && ms.rightButton.isPressed) game.HoldAt("right", HoldPoint());
             if (ms != null && ms.rightButton.wasReleasedThisFrame) game.Release("right", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
-            if (kb != null && kb.eKey.wasPressedThisFrame) { var h = game.Raycast(mouseRay, 4, false); if (h.HasValue && h.Value.b != null && h.Value.b.kind != BuildingKind.Station) game.Uproot("both", h.Value.b); }
+            if (kb != null && kb.eKey.wasPressedThisFrame)
+            {
+                var h = game.Raycast(mouseRay, 4, false);
+                if (h.HasValue && h.Value.b != null && h.Value.b.kind != BuildingKind.Station) game.Uproot("both", h.Value.b);
+                else if (RayGroundPoint(out var gp) && game.TakeProp != null)
+                {
+                    var prop = game.TakeProp(gp, 0.16f);
+                    if (prop != null) game.GrabProp("both", prop, gp);
+                }
+            }
             if (kb != null && kb.eKey.isPressed) game.HoldAt("both", HoldPoint());
             if (kb != null && kb.eKey.wasReleasedThisFrame) game.Release("both", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
             if (kb != null && kb.spaceKey.wasPressedThisFrame) game.StartBreath();
@@ -48,6 +67,15 @@ namespace Monster.Game
         }
 
         Vector3 HoldPoint() => cam.transform.position + cam.transform.forward * 0.35f - Vector3.up * 0.12f;
+        bool RayGroundPoint(out Vector3 pt)
+        {
+            pt = default;
+            float gy = game != null && game.city != null && game.city.zones.Count > 0 ? game.city.zones[0].origin.y : 0.75f;
+            var plane = new Plane(Vector3.up, new Vector3(0, gy, 0));
+            if (!plane.Raycast(mouseRay, out float enter) || enter <= 0f || enter > 12f) return false;
+            pt = mouseRay.GetPoint(enter);
+            return true;
+        }
 
         void Click(bool shift)
         {
@@ -58,14 +86,31 @@ namespace Monster.Game
                 float along = Vector3.Dot(p.pos - mouseRay.origin, mouseRay.direction);
                 if (along > 0 && Vector3.Distance(p.pos, mouseRay.GetPoint(along)) < 0.04f) { game.Parry(i, mouseRay.direction * 2); return; }
             }
+            var flat = Vector3.ProjectOnPlane(mouseRay.direction, Vector3.up);
+            flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
+            var hitVel = shift ? flat * 2.2f + Vector3.down * 0.15f : Vector3.down * 2.2f + flat * 0.5f;
+
+            // 1) 优先检测所有场景大型可破坏件（大桥桥塔/桥头堡隧道、3-3东站、3-2轻轨站、高架匝道、牌坊、雕塑、大屏）
+            var v = View;
+            if (v != null && v.HitSceneryRay(mouseRay, 8f, hitVel)) return;
+
+            // 2) 检测楼房与追兵
             var h = game.Raycast(mouseRay, 4);
-            if (!h.HasValue) return;
-            var hit = h.Value;
-            if (hit.e != null) { game.HitEnemy(hit.e, Enemies.Types[hit.e.type].fly ? mouseRay.direction * 2 : Vector3.down * 2, Enemies.Types[hit.e.type].fly ? "swat" : "smash"); return; }
-            if (hit.b == null) return;
-            if (game.HasShield(hit.b)) { game.Hurt(Cfg.ShieldBounceDmg, hit.point, "shield"); game.Emit(new Ev { type = "shield_hit", id = hit.b.id, pos = hit.point, cause = hit.b.hqShield ? "hq_shield" : "shield" }); return; }
-            var flat = Vector3.ProjectOnPlane(mouseRay.direction, Vector3.up).normalized;
-            game.SmashBuilding(hit.b, hit.point, shift ? flat * 1.5f + Vector3.down * 0.2f : Vector3.down * 2);
+            if (h.HasValue)
+            {
+                var hit = h.Value;
+                if (hit.e != null) { game.HitEnemy(hit.e, Enemies.Types[hit.e.type].fly ? mouseRay.direction * 2 : Vector3.down * 2, Enemies.Types[hit.e.type].fly ? "swat" : "smash"); return; }
+                if (hit.b != null)
+                {
+                    if (game.HasShield(hit.b)) { game.Hurt(Cfg.ShieldBounceDmg, hit.point, "shield"); game.Emit(new Ev { type = "shield_hit", id = hit.b.id, pos = hit.point, cause = hit.b.hqShield ? "hq_shield" : "shield" }); return; }
+                    game.SmashBuilding(hit.b, hit.point, shift ? flat * 1.8f + Vector3.down * 0.1f : Vector3.down * 2f);
+                    return;
+                }
+            }
+
+            // 3) 落到码头/海面/街道地面：直接打集装箱、岸桥、货轮、海面船、路灯/树、民用车（Shift 横扫撞飞，普通点击拍扁）
+            if (v != null && RayGroundPoint(out var gp))
+                v.DesktopClickGround(mouseRay, gp, hitVel, shift);
         }
     }
 }

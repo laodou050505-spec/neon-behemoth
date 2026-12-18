@@ -107,8 +107,25 @@ namespace Monster.Game
                 float want = 0; Vector3 wp = Vector3.zero;
                 if (src.HasValue)
                 {
-                    var o = src.Value; var n = barrierGeo.Normal(o); float d = barrierGeo.Ray(o, n, 0.6f);
-                    if (d >= 0 && d < 0.45f) { want = Mathf.Pow(1 - d / 0.45f, 1.5f); wp = o + n * d; }
+                    var o = src.Value;
+                    float fv = barrierGeo.F(o);
+                    if (fv >= 0.96f)
+                    {
+                        // 12-18 严格安全边界：玩家头显或手部走近/越出可玩安全边界即拉满防护光墙并提示退回边界内
+                        want = 1f;
+                        wp = barrierGeo.Foot(o); wp.y = o.y;
+                        if (k == 0 && Time.time > wallSndCd)
+                        {
+                            wallSndCd = Time.time + 2.2f;
+                            MonsterAudio.Play("sfx_shield", wp, 0.35f, 0.7f);
+                            pow?.ShowText(Loc.T("已达安全边界，请退回可玩区"), wp + (barrierGeo.c - wp).normalized * 0.25f, new Color(0.45f, 0.95f, 1f), 1.1f, 12, 1.5f, true);
+                        }
+                    }
+                    else
+                    {
+                        var n = barrierGeo.Normal(o); float d = barrierGeo.Ray(o, n, 0.6f);
+                        if (d >= 0 && d < 0.45f) { want = Mathf.Pow(1 - d / 0.45f, 1.5f); wp = o + n * d; }
+                    }
                 }
                 var h = nearHits[k];
                 if (want > 0.01f && h == null)

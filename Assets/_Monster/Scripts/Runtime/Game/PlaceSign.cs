@@ -193,13 +193,13 @@ namespace Monster.Game
             bool ok = false;
             try
             {
-                // 12-18 遵循“非必要不在场景刻意添加效果不好的地名文字”：
-                // 仅保留钟楼、跨轨轻轨站、传统牌坊等建筑本体，彻底移除生硬违和的场景大字地名牌（桥塔竖牌、墙刷字、铁皮厂名、路名杆、龙门架、东站檐字、总部石名等）
+                // 12-18 保留建筑地标本体及“该有站名的地方”（3-3 霓湾东站正门主檐立体站名），继续杜绝其余无谓违和地名牌
                 ok = d.id switch
                 {
                     "1-1" => s.Clock(z, builder, view),
                     "1-3" => s.Arch(city, builder, view, false),
                     "3-2" => s.Station(builder, view),
+                    "3-3" => s.Letters3D(city, builder, view),
                     "5-1" => s.Arch(city, builder, view, true),
                     _ => false,
                 };
@@ -472,63 +472,153 @@ namespace Monster.Game
         }
 
         // ════════ 1-3 南门夜市（红柱牌坊、霓虹金字匾、四盏红灯笼、柱上一串小灯箱招牌）/ 5-1 西门老街（石鼓木柱牌坊、黑底金字毛笔匾）════════
-        //   跨在正前方左 / 右一条往前的马路上（街口），挑没被状态立牌挡住、视线也没被楼挡住的那边
+        // ════════ 1-3 南门夜市（12-18 精致重做：四柱三间重檐斗拱主牌坊 + 沿街多座中式街口门楼彩坊）/ 5-1 西门老街（古朴石鼓四柱大牌坊）════════
+        void BuildChineseGate(Transform t, bool old, bool grand)
+        {
+            Material red = M(old ? "#6e2420" : "#a82a26"), redD = M(old ? "#4d1a17" : "#781e1c"), stone = M("#8e8678"), stoneL = M("#aba395"), gold = M("#d29e34"), dark = M("#261a16"), teal = M("#2a5a52");
+            var tile = M(old ? "#3b4844" : "#343b52"); var tileD = M(old ? "#242a38" : "#222636");
+            var lan = Pow("#3a1210", "#ff5e32", 1.75f);
+            float mainPx = grand ? 0.098f : 0.088f;
+            float sidePx = grand ? 0.168f : 0f;
+
+            // 1) 四柱（主门双柱 + 左右次间双柱）+ 石阶须弥座 + 前后抱鼓石 + 金漆柱箍
+            float[] cols = grand ? new[] { -sidePx, -mainPx, mainPx, sidePx } : new[] { -mainPx, mainPx };
+            foreach (float x in cols)
+            {
+                bool isMain = Mathf.Abs(x) <= mainPx + 0.005f;
+                float hCol = isMain ? (grand ? 0.235f : 0.195f) : 0.175f;
+                float rCol = isMain ? 0.014f : 0.011f;
+                // 青石台座 + 前后抱鼓石
+                Bx(t, new Vector3(x, 0.008f, 0), new Vector3(0.032f, 0.016f, 0.036f), stone);
+                Bx(t, new Vector3(x, 0.020f, 0), new Vector3(0.024f, 0.014f, 0.030f), stoneL);
+                foreach (float dz in new[] { -0.018f, 0.018f })
+                    Cy(t, new Vector3(x, 0.020f, dz), 0.014f, 0.008f, stoneL, Quaternion.Euler(90, 0, 0), 10);
+                // 朱漆圆柱 + 底座金箍 + 顶部柱头斗拱底座
+                Cy(t, new Vector3(x, 0.018f, 0), rCol, hCol, red, default, 10);
+                Cy(t, new Vector3(x, 0.028f, 0), rCol * 1.24f, 0.006f, gold, default, 10);
+                Cy(t, new Vector3(x, 0.018f + hCol - 0.006f, 0), rCol * 1.28f, 0.007f, gold, default, 10);
+            }
+
+            // 2) 中央主门额枋、雕花雀替斜撑、双排斗拱托架与暗漆描金云纹主匾
+            float hLo = grand ? 0.158f : 0.142f, hHi = grand ? 0.232f : 0.200f;
+            float spanM = mainPx * 2f + 0.028f;
+            Bx(t, new Vector3(0, hLo, 0), new Vector3(spanM, 0.013f, 0.016f), red);
+            Bx(t, new Vector3(0, hLo + 0.009f, 0), new Vector3(spanM - 0.01f, 0.006f, 0.019f), teal);   // 彩画垫板
+            Bx(t, new Vector3(0, hHi, 0), new Vector3(spanM + 0.02f, 0.013f, 0.018f), redD);
+            // 雕花雀替（柱梁交角处的金色雕花托角）
+            foreach (float sx in new[] { -1f, 1f })
+            {
+                Bx(t, new Vector3(sx * (mainPx - 0.018f), hLo - 0.014f, 0), new Vector3(0.024f, 0.014f, 0.009f), gold);
+                Bx(t, new Vector3(sx * (mainPx - 0.028f), hLo - 0.009f, 0), new Vector3(0.016f, 0.008f, 0.007f), redD);
+            }
+            // 一排精致斗拱托木（承托主飞檐）
+            int nDougong = grand ? 7 : 5;
+            for (int i = 0; i < nDougong; i++)
+            {
+                float dx = Mathf.Lerp(-mainPx - 0.004f, mainPx + 0.004f, i / (float)(nDougong - 1));
+                Bx(t, new Vector3(dx, hHi + 0.011f, 0), new Vector3(0.010f, 0.009f, 0.028f), gold);
+                Bx(t, new Vector3(dx, hHi + 0.017f, 0), new Vector3(0.014f, 0.006f, 0.036f), redD);
+            }
+            // 主匾（仰角 20° 描金装饰纹木匾）
+            var plq = Group(t, "Plaque"); plq.localPosition = new Vector3(0, (hLo + hHi) * 0.5f, -0.012f); plq.localRotation = Quaternion.Euler(20, 0, 0);
+            float pw = grand ? 0.148f : 0.128f, ph = grand ? 0.052f : 0.044f;
+            Bx(plq, new Vector3(0, 0, 0.003f), new Vector3(pw, ph, 0.005f), gold);
+            Bx(plq, new Vector3(0, 0, 0.0005f), new Vector3(pw - 0.012f, ph - 0.011f, 0.003f), M(old ? "#221612" : "#2a1412"));
+            Bx(plq, new Vector3(0, 0, -0.0014f), new Vector3(pw - 0.034f, ph - 0.026f, 0.0015f), gold);
+            Bx(plq, new Vector3(0, 0, -0.0022f), new Vector3(pw - 0.044f, ph - 0.033f, 0.0015f), M(old ? "#221612" : "#2a1412"));
+
+            // 3) 中央重檐歇山飞翘主屋顶（双层屋檐 + 细密瓦垄 + 正脊宝瓶 + 翘角吻兽）
+            void BuildEave(float cx, float baseY, float wRoof, float dRoof, float hRoof)
+            {
+                var rf = Part(t, "Roof", CityMeshes.Wedge(), tile);
+                rf.localRotation = Quaternion.Euler(0, 90, 0);
+                rf.localPosition = new Vector3(cx, baseY, 0.002f);
+                rf.localScale = new Vector3(dRoof, hRoof, wRoof);
+                float slope = Mathf.Atan2(hRoof, dRoof * 0.5f) * Mathf.Rad2Deg;
+                float sl = Mathf.Sqrt(hRoof * hRoof + (dRoof * 0.5f) * (dRoof * 0.5f));
+                int ribs = Mathf.Max(5, Mathf.RoundToInt(wRoof / 0.019f));
+                for (int i = 0; i < ribs; i++)
+                {
+                    float rx = cx + Mathf.Lerp(-wRoof * 0.46f, wRoof * 0.46f, i / (float)(ribs - 1));
+                    foreach (var sd in new[] { -1, 1 })
+                        Bx(t, new Vector3(rx, baseY + hRoof * 0.5f, 0.002f + sd * dRoof * 0.25f), new Vector3(0.0035f, sl, 0.003f), tileD, 0, 0, sd * (90 - slope));
+                }
+                Bx(t, new Vector3(cx, baseY + hRoof, 0.002f), new Vector3(wRoof - 0.008f, 0.006f, 0.008f), gold);
+                // 飞檐翘角与吻兽
+                foreach (float sd in new[] { -1f, 1f })
+                {
+                    Bx(t, new Vector3(cx + sd * (wRoof * 0.5f + 0.006f), baseY + 0.008f, 0.002f), new Vector3(0.018f, 0.006f, dRoof * 0.92f), tileD, 0, 0, sd * 24f);
+                    Bx(t, new Vector3(cx + sd * (wRoof * 0.49f), baseY + hRoof + 0.008f, 0.002f), new Vector3(0.008f, 0.016f, 0.008f), gold, sd * 18f);
+                }
+            }
+            // 主顶（大主楼下檐 + 上层重檐 + 正脊金色宝瓶）
+            BuildEave(0, hHi + 0.020f, spanM + 0.056f, 0.058f, 0.028f);
+            if (grand)
+            {
+                Bx(t, new Vector3(0, hHi + 0.048f, 0.002f), new Vector3(spanM * 0.68f, 0.022f, 0.022f), red);
+                Bx(t, new Vector3(0, hHi + 0.048f, -0.010f), new Vector3(spanM * 0.56f, 0.014f, 0.004f), teal);
+                BuildEave(0, hHi + 0.058f, spanM * 0.86f, 0.046f, 0.024f);
+                Cy(t, new Vector3(0, hHi + 0.084f, 0.002f), 0.007f, 0.018f, gold, default, 8);   // 正脊宝瓶
+            }
+
+            // 4) 四柱三间左右翼门（次间梁枋 + 镂空花格 + 翼檐屋顶 + 翼门红灯笼）
+            if (grand)
+            {
+                foreach (float sd in new[] { -1f, 1f })
+                {
+                    float cx = sd * (mainPx + sidePx) * 0.5f, wWing = sidePx - mainPx;
+                    Bx(t, new Vector3(cx, 0.132f, 0), new Vector3(wWing, 0.010f, 0.013f), red);
+                    Bx(t, new Vector3(cx, 0.178f, 0), new Vector3(wWing + 0.01f, 0.010f, 0.014f), redD);
+                    Bx(t, new Vector3(cx, 0.155f, 0), new Vector3(wWing * 0.72f, 0.028f, 0.005f), teal);
+                    Bx(t, new Vector3(cx, 0.155f, -0.003f), new Vector3(wWing * 0.58f, 0.018f, 0.002f), gold);
+                    BuildEave(cx + sd * 0.008f, 0.184f, wWing + 0.046f, 0.044f, 0.022f);
+                    // 翼门吊灯笼
+                    Bx(t, new Vector3(cx, 0.120f, -0.002f), new Vector3(0.0014f, 0.014f, 0.0014f), dark);
+                    var lb = Part(t, "LanternW", CityMeshes.Sphere(8, 6), lan); lb.localPosition = new Vector3(cx, 0.098f, -0.002f); lb.localScale = new Vector3(0.018f, 0.022f, 0.018f);
+                    Bx(t, new Vector3(cx, 0.109f, -0.002f), new Vector3(0.008f, 0.003f, 0.008f), gold);
+                    Bx(t, new Vector3(cx, 0.086f, -0.002f), new Vector3(0.008f, 0.003f, 0.008f), gold);
+                }
+            }
+
+            // 5) 中央主门灯笼串（4 盏带金顶底盖的雕花红灯笼）
+            float[] lx = old ? new[] { -0.062f, 0.062f } : new[] { -0.072f, -0.024f, 0.024f, 0.072f };
+            foreach (float x in lx)
+            {
+                Bx(t, new Vector3(x, hLo - 0.012f, -0.002f), new Vector3(0.0014f, 0.015f, 0.0014f), dark);
+                Bx(t, new Vector3(x, hLo - 0.019f, -0.002f), new Vector3(0.009f, 0.003f, 0.009f), gold);
+                var b = Part(t, "Lantern", CityMeshes.Sphere(8, 6), lan); b.localPosition = new Vector3(x, hLo - 0.032f, -0.002f); b.localScale = new Vector3(0.019f, 0.024f, 0.019f);
+                Bx(t, new Vector3(x, hLo - 0.044f, -0.002f), new Vector3(0.009f, 0.003f, 0.009f), gold);
+            }
+        }
+
         bool Arch(CityLayout city, CityBuilder builder, GameView view, bool old)
         {
             float xr = -0.3f;
             foreach (var x in new[] { -0.3f, 0.3f }) if (Seen(city, W(x, 0.6f, 0.19f), 0.27f, 0.22f)) { xr = x; break; }
-            transform.SetPositionAndRotation(W(xr, 0.6f, 0), Q); var t = Group(transform, old ? "Paifang" : "MarketArch");
-            const float px = 0.112f;
-            Material red = M(old ? "#6e2420" : "#a82a26"), redD = M(old ? "#4d1a17" : "#7a1f1d"), stone = M("#8a8274"), roofM = M("#33343a"), gold = M("#c8962e"), dark = M("#2a1c18");
-            var lan = Pow("#3a1210", "#ff5a30", 1.7f);
-            foreach (var x in new[] { -px, px })
+            transform.SetPositionAndRotation(W(xr, 0.6f, 0), Q);
+            var mainGate = Group(transform, old ? "Paifang" : "MarketArch");
+            BuildChineseGate(mainGate, old, true);
+            CombineByMaterial(mainGate);
+
+            var breakList = new List<(Transform t, int hp, Color tint, float solid)>
             {
-                if (old)
-                {   // 夹杆石 + 前后两面抱鼓石 + 圆木柱
-                    Bx(t, new Vector3(x, 0.02f, 0), new Vector3(0.02f, 0.04f, 0.032f), stone);
-                    Disc(t, new Vector3(x, 0.022f, -0.016f), 0.03f, 0.008f, stone, 14);
-                    Cy(t, new Vector3(x, 0.022f, 0.016f), 0.03f, 0.008f, stone, Quaternion.Euler(90, 0, 0), 14);
-                    Cy(t, new Vector3(x, 0, 0), 0.015f, 0.2f, red);
-                }
-                else
+                (mainGate, 5, old ? new Color(0.45f, 0.22f, 0.2f) : new Color(0.65f, 0.22f, 0.18f), 0.45f)
+            };
+
+            // 12-18 1-3 南门夜市增建 2 座沿街中式彩楼街门，形成层叠古韵夜市牌楼群（全部独立可破坏）
+            if (!old)
+            {
+                float otherX = xr < 0 ? 0.3f : -0.3f;
+                foreach (var (gx, gy, gName) in new[] { (otherX, 0.6f, "MarketGateEast"), (xr, 1.2f, "MarketGateFar") })
                 {
-                    Bx(t, new Vector3(x, 0.009f, 0), new Vector3(0.026f, 0.018f, 0.026f), stone);
-                    Bx(t, new Vector3(x, 0.103f, 0), new Vector3(0.016f, 0.17f, 0.016f), red);
-                    Bx(t, new Vector3(x, 0.02f, 0), new Vector3(0.02f, 0.006f, 0.02f), gold);
+                    var g = Group(transform, gName);
+                    g.position = W(gx, gy, 0); g.rotation = Q;
+                    BuildChineseGate(g, false, false);
+                    CombineByMaterial(g);
+                    breakList.Add((g, 4, new Color(0.62f, 0.20f, 0.18f), 0.40f));
                 }
             }
-            Bx(t, new Vector3(0, 0.15f, 0), new Vector3(0.25f, 0.012f, 0.014f), red);       // 下梁
-            Bx(t, new Vector3(0, 0.226f, 0), new Vector3(0.27f, 0.012f, 0.016f), redD);     // 上梁（额枋）
-            foreach (var x in new[] { -0.1f, 0.1f }) Bx(t, new Vector3(x, 0.188f, 0), new Vector3(0.012f, 0.064f, 0.012f), old ? M("#3d6a5e") : gold);   // 两边短柱（匾在中间）
-            // 匾：夹在两道梁之间、往前探出来并朝上仰 22°（玩家是从上往下看的；真牌坊的匾也是往外倾的）
-            var plq = Group(t, "Plaque"); plq.localPosition = new Vector3(0, 0.188f, -0.012f); plq.localRotation = Quaternion.Euler(22, 0, 0);
-            Bx(plq, new Vector3(0, 0, 0.0035f), new Vector3(0.164f, 0.058f, 0.004f), gold);
-            Bx(plq, new Vector3(0, 0, 0.001f), new Vector3(0.152f, 0.047f, 0.002f), M(old ? "#241712" : "#2a1412"));
-            Bx(plq, new Vector3(0, 0, 0.009f), new Vector3(0.004f, 0.03f, 0.014f), dark);   // 匾背后的托木
-            // 屋顶：琉璃瓦坡顶（屋脊沿 x，进深 0.048、出檐不挡匾）+ 一道道瓦垄 + 屋脊 + 两头起翘的鸱吻
-            var tile = M(old ? "#3e4a46" : "#3a3f57"); var tileD = M(old ? "#2b3431" : "#282c3e");
-            var rf = Part(t, "Roof", CityMeshes.Wedge(), tile); rf.localRotation = Quaternion.Euler(0, 90, 0); rf.localPosition = new Vector3(0, 0.232f, 0.004f); rf.localScale = new Vector3(0.048f, 0.026f, 0.3f);
-            float slope = Mathf.Atan2(0.026f, 0.024f) * Mathf.Rad2Deg, sl = Mathf.Sqrt(0.026f * 0.026f + 0.024f * 0.024f);
-            for (int i = 0; i < 15; i++)
-            {
-                float x = -0.14f + i * 0.02f;
-                foreach (var sd in new[] { -1, 1 }) Bx(t, new Vector3(x, 0.232f + 0.013f, 0.004f + sd * 0.012f), new Vector3(0.004f, sl, 0.003f), tileD, 0, 0, sd * (90 - slope));   // 瓦垄：贴着两面坡
-            }
-            Bx(t, new Vector3(0, 0.258f, 0.004f), new Vector3(0.29f, 0.006f, 0.007f), tileD);
-            foreach (var sd in new[] { -1, 1 }) { Bx(t, new Vector3(sd * 0.148f, 0.259f, 0.004f), new Vector3(0.008f, 0.018f, 0.007f), tileD, sd * 18); Bx(t, new Vector3(sd * 0.157f, 0.27f, 0.004f), new Vector3(0.012f, 0.005f, 0.007f), tileD, -sd * 25); }
-            // 灯笼：挂在下梁下面，避开匾正下方
-            foreach (var x in old ? new[] { -0.075f, 0.075f } : new[] { -0.09f, -0.03f, 0.03f, 0.09f })
-            {
-                Bx(t, new Vector3(x, 0.137f, -0.002f), new Vector3(0.0012f, 0.014f, 0.0012f), dark);
-                Bx(t, new Vector3(x, 0.1305f, -0.002f), new Vector3(0.008f, 0.003f, 0.008f), gold);
-                var b = Part(t, "Lantern", CityMeshes.Sphere(8, 6), lan); b.localPosition = new Vector3(x, 0.108f, -0.002f); b.localScale = new Vector3(0.018f, 0.022f, 0.018f);
-                Bx(t, new Vector3(x, 0.1065f, -0.002f), new Vector3(0.008f, 0.0025f, 0.008f), gold);
-            }
-            // 12-18 牌坊保留精美中式建筑与红灯笼本体，去掉刻意硬写的大字地名与小字贴片，改为典雅金边中式装饰纹匾
-            Bx(plq, new Vector3(0, 0, -0.0015f), new Vector3(0.118f, 0.022f, 0.0012f), gold);
-            Bx(plq, new Vector3(0, 0, -0.0024f), new Vector3(0.106f, 0.014f, 0.0012f), M(old ? "#241712" : "#2a1412"));
-            CombineByMaterial(t);
-            Breakable(view, builder, C.y, (t, 4, old ? new Color(0.45f, 0.22f, 0.2f) : new Color(0.62f, 0.2f, 0.18f), 0.4f));
+            Breakable(view, builder, C.y, breakList.ToArray());
             return true;
         }
 
@@ -655,66 +745,95 @@ namespace Monster.Game
             return true;
         }
 
-        // ════════ 3-2 北山路（12-18 升级为跨轨双侧高架轻轨站：横跨轻轨正上方的钢结构玻璃天桥 + 两侧站台真正包住轨道 + 醒目亮蓝灯箱与站台暖光）════════
+        // ════════ 3-2 北山路（12-18 彻底重做精致跨轨轻轨站：右移避开暂停柱彻底零穿模 + 弧形玻璃钢构拱棚 + 站台玻璃屏蔽门 + 分段 3 块可破坏）════════
         bool Station(CityBuilder builder, GameView view)
         {
-            transform.SetPositionAndRotation(W(0, 0, 0), Q); var t = Group(transform, "RailStation");
-            Material conc = M("#8c8d92"), concD = M("#56585f"), roofM = M("#303642"), steel = M("#7b828e"), glass = M("#263d54"), yellow = M("#e5c33a"), dark = M("#1e222a");
-            var win = Pow("#242028", "#ffe4ad", 1.45f); var led = Pow("#14343c", "#52f5ff", 1.9f); var box = Pow("#102240", "#1f6be0", 1.35f);
+            // 右偏 +0.42m 彻底远离左前方 (-0.15, 0.15) 暂停柱与脚下废墟边角，零穿模零擦边！
+            transform.SetPositionAndRotation(W(0.42f, 0, 0), Q);
+            var gHall = Group(transform, "RailHall");
+            var gNear = Group(transform, "RailNearPlat");
+            var gRoof = Group(transform, "RailArchRoof");
+            Material conc = M("#929398"), concD = M("#52555e"), roofM = M("#2a313e"), steel = M("#7f8794"), glass = M("#29455e"), yellow = M("#e5c33a"), dark = M("#1d212a");
+            var win = Pow("#242028", "#ffe4ad", 1.45f); var led = Pow("#14343c", "#52f5ff", 1.95f);
             // 轨道主线在 z = 0.30（半宽 0.105 → 近沿 0.195，远沿 0.405），轨面高 0.142
-            const float yF0 = 0.408f, yF1 = 0.482f, yN0 = 0.130f, yN1 = 0.192f, hP = 0.150f;
-            // 1) 远侧站厅主体（地面至站台底）+ 玻璃出入口幕墙 + 检票大厅暖光
-            Bx(t, new Vector3(0, 0.072f, 0.56f), new Vector3(0.34f, 0.144f, 0.18f), conc);
-            Bx(t, new Vector3(0, 0.088f, 0.468f), new Vector3(0.30f, 0.056f, 0.004f), win);
-            Bx(t, new Vector3(0, 0.030f, 0.468f), new Vector3(0.085f, 0.054f, 0.004f), win);
-            Bx(t, new Vector3(0, 0.060f, 0.465f), new Vector3(0.11f, 0.007f, 0.010f), concD);
-            // 2) 远侧 + 近侧双侧候车站台（真正夹住轻轨双线，列车穿站而过！）
-            Bx(t, new Vector3(0, hP - 0.005f, (yF0 + yF1) * 0.5f), new Vector3(0.38f, 0.010f, yF1 - yF0), conc);
-            Bx(t, new Vector3(0, hP + 0.0008f, yF0 + 0.006f), new Vector3(0.38f, 0.0014f, 0.0045f), yellow);
-            Bx(t, new Vector3(0, hP - 0.005f, (yN0 + yN1) * 0.5f), new Vector3(0.38f, 0.010f, yN1 - yN0), conc);
-            Bx(t, new Vector3(0, hP + 0.0008f, yN1 - 0.006f), new Vector3(0.38f, 0.0014f, 0.0045f), yellow);
-            foreach (float sx in new[] { -0.16f, 0.16f }) Bx(t, new Vector3(sx, hP * 0.5f, yN0 + 0.014f), new Vector3(0.016f, hP, 0.016f), concD);   // 近侧站台立柱（落在人行道边不堵路）
-            // 3) 横跨轻轨正上方的钢结构大屋棚 + 玻璃连廊（净空高于车顶 0.215）
-            float roofY = hP + 0.105f;
-            foreach (float x in new[] { -0.17f, -0.06f, 0.06f, 0.17f })
+            const float yF0 = 0.410f, yF1 = 0.486f, yN0 = 0.126f, yN1 = 0.190f, hP = 0.150f, WSt = 0.38f;
+            // 1) 远侧站厅主体（多层立面线条 + 玻璃幕墙 + 出入口雨棚 + 候车站台 + 安全屏蔽门）
+            Bx(gHall, new Vector3(0, 0.072f, 0.56f), new Vector3(0.34f, 0.144f, 0.16f), conc);
+            Bx(gHall, new Vector3(0, 0.010f, 0.56f), new Vector3(0.356f, 0.020f, 0.172f), concD);
+            Bx(gHall, new Vector3(0, 0.092f, 0.478f), new Vector3(0.30f, 0.056f, 0.005f), win);
+            foreach (float fx in new[] { -0.10f, 0f, 0.10f }) Bx(gHall, new Vector3(fx, 0.092f, 0.476f), new Vector3(0.006f, 0.060f, 0.008f), steel);
+            Bx(gHall, new Vector3(0, 0.032f, 0.478f), new Vector3(0.092f, 0.056f, 0.005f), win);
+            Bx(gHall, new Vector3(0, 0.062f, 0.470f), new Vector3(0.125f, 0.008f, 0.018f), concD);
+            Bx(gHall, new Vector3(0, hP - 0.005f, (yF0 + yF1) * 0.5f), new Vector3(WSt, 0.012f, yF1 - yF0), conc);
+            Bx(gHall, new Vector3(0, hP + 0.0012f, yF0 + 0.006f), new Vector3(WSt, 0.0016f, 0.005f), yellow);
+            // 远侧玻璃屏蔽门
+            Bx(gHall, new Vector3(0, hP + 0.018f, yF0 + 0.012f), new Vector3(WSt - 0.02f, 0.034f, 0.003f), glass);
+            for (int k = -3; k <= 3; k++) Bx(gHall, new Vector3(k * 0.055f, hP + 0.018f, yF0 + 0.012f), new Vector3(0.005f, 0.036f, 0.006f), steel);
+
+            // 2) 近侧高架站台（带斜撑钢柱 + 玻璃屏蔽门 + 候车座椅，彻底避开路中与暂停柱）
+            Bx(gNear, new Vector3(0, hP - 0.005f, (yN0 + yN1) * 0.5f), new Vector3(WSt, 0.012f, yN1 - yN0), conc);
+            Bx(gNear, new Vector3(0, hP + 0.0012f, yN1 - 0.006f), new Vector3(WSt, 0.0016f, 0.005f), yellow);
+            Bx(gNear, new Vector3(0, hP + 0.018f, yN1 - 0.012f), new Vector3(WSt - 0.02f, 0.034f, 0.003f), glass);
+            for (int k = -3; k <= 3; k++) Bx(gNear, new Vector3(k * 0.055f, hP + 0.018f, yN1 - 0.012f), new Vector3(0.005f, 0.036f, 0.006f), steel);
+            foreach (float sx in new[] { -0.15f, 0.15f })
             {
-                Bx(t, new Vector3(x, hP + 0.052f, yF1 - 0.006f), new Vector3(0.008f, 0.104f, 0.008f), steel);
-                Bx(t, new Vector3(x, hP + 0.052f, yN0 + 0.006f), new Vector3(0.008f, 0.104f, 0.008f), steel);
-                Bx(t, new Vector3(x, roofY - 0.004f, (yN0 + yF1) * 0.5f), new Vector3(0.010f, 0.010f, yF1 - yN0), steel);   // 跨轨钢桁架横梁
+                Bx(gNear, new Vector3(sx, hP * 0.5f, yN0 + 0.014f), new Vector3(0.018f, hP, 0.018f), concD);
+                Bx(gNear, new Vector3(sx, 0.010f, yN0 + 0.014f), new Vector3(0.028f, 0.020f, 0.028f), conc);
             }
-            Bx(t, new Vector3(0, roofY + 0.005f, (yN0 + yF1) * 0.5f), new Vector3(0.41f, 0.010f, yF1 - yN0 + 0.02f), roofM);
-            Bx(t, new Vector3(0, roofY + 0.011f, 0.30f), new Vector3(0.36f, 0.005f, 0.14f), glass);   // 屋顶中央玻璃天窗
-            Bx(t, new Vector3(0, roofY - 0.001f, yN0 - 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
-            Bx(t, new Vector3(0, roofY - 0.001f, yF1 + 0.008f), new Vector3(0.41f, 0.004f, 0.003f), led);
-            // 4) 12-18 保留跨轨双侧钢结构高架轻轨站本体，取消顶部刻意的大字地名灯箱
-            CombineByMaterial(t);
-            Breakable(view, builder, C.y, (t, 5, new Color(0.55f, 0.55f, 0.56f), 0.5f));
+            // 站台背面护栏与长椅
+            Bx(gNear, new Vector3(0, hP + 0.015f, yN0 + 0.004f), new Vector3(WSt, 0.026f, 0.004f), glass);
+            Bx(gNear, new Vector3(0, hP + 0.028f, yN0 + 0.004f), new Vector3(WSt, 0.004f, 0.007f), steel);
+
+            // 3) 精致弧形钢结构玻璃拱棚（5 榀弧形拱肋 + 3 段曲面折面屋顶 + 玻璃天窗 + 两侧悬浮 LED 灯带）
+            float roofY = hP + 0.105f, spanZ = yF1 - yN0 + 0.024f, midZ = (yN0 + yF1) * 0.5f;
+            foreach (float x in new[] { -0.175f, -0.088f, 0f, 0.088f, 0.175f })
+            {
+                Bx(gRoof, new Vector3(x, hP + 0.052f, yF1 - 0.006f), new Vector3(0.009f, 0.104f, 0.009f), steel);
+                Bx(gRoof, new Vector3(x, hP + 0.052f, yN0 + 0.006f), new Vector3(0.009f, 0.104f, 0.009f), steel);
+                // 三段弧形拱梁（两侧斜拱 + 中央拱顶）
+                Bx(gRoof, new Vector3(x, roofY + 0.004f, yN0 + spanZ * 0.18f), new Vector3(0.011f, 0.010f, spanZ * 0.36f), steel, 0, 0, -16f);
+                Bx(gRoof, new Vector3(x, roofY + 0.004f, yF1 - spanZ * 0.18f), new Vector3(0.011f, 0.010f, spanZ * 0.36f), steel, 0, 0, 16f);
+                Bx(gRoof, new Vector3(x, roofY + 0.020f, midZ), new Vector3(0.011f, 0.010f, spanZ * 0.38f), steel);
+            }
+            // 三段曲面拱棚顶板（两侧金属翼板 + 中央透亮玻璃穹顶）
+            Bx(gRoof, new Vector3(0, roofY + 0.009f, yN0 + spanZ * 0.17f), new Vector3(WSt + 0.03f, 0.007f, spanZ * 0.35f), roofM, 0, 0, -16f);
+            Bx(gRoof, new Vector3(0, roofY + 0.009f, yF1 - spanZ * 0.17f), new Vector3(WSt + 0.03f, 0.007f, spanZ * 0.35f), roofM, 0, 0, 16f);
+            Bx(gRoof, new Vector3(0, roofY + 0.024f, midZ), new Vector3(WSt + 0.02f, 0.006f, spanZ * 0.36f), glass);
+            Bx(gRoof, new Vector3(0, roofY + 0.029f, midZ), new Vector3(WSt + 0.03f, 0.005f, 0.014f), steel);
+            Bx(gRoof, new Vector3(0, roofY - 0.004f, yN0 - 0.010f), new Vector3(WSt + 0.03f, 0.005f, 0.004f), led);
+            Bx(gRoof, new Vector3(0, roofY - 0.004f, yF1 + 0.010f), new Vector3(WSt + 0.03f, 0.005f, 0.004f), led);
+
+            CombineByMaterial(gHall); CombineByMaterial(gNear); CombineByMaterial(gRoof);
+            // 分段可破坏：拱棚、远侧站厅、近侧站台各自先裂痕再分段崩塌！
+            Breakable(view, builder, C.y,
+                (gRoof, 3, new Color(0.42f, 0.50f, 0.58f), 0.35f),
+                (gNear, 3, new Color(0.55f, 0.56f, 0.58f), 0.55f),
+                (gHall, 4, new Color(0.56f, 0.56f, 0.58f), 0.65f));
             return true;
         }
 
-        // ════════ 3-3 火车东站：总站大厅靠玩家这一侧的檐口上，一排钢架托着的立体字（侧面深色、正面通电后亮暖白），下面一条英文 ════════
+        // ════════ 3-3 霓湾东站：总站大厅正门主檐口正中，一排大气金属发光立体站名“霓湾东站”，下面精排英文 ════════
         bool Letters3D(CityLayout city, CityBuilder builder, GameView view)
         {
-            float xl = 0.25f;
-            foreach (var x in new[] { 0.25f, 0f, -0.25f }) if (Seen(city, W(x, VrTerminal.Y0, VrTerminal.HS + 0.04f), 0.26f, 0.07f)) { xl = x; break; }
-            transform.SetPositionAndRotation(W(xl, VrTerminal.Y0 - 0.012f, 0), Q); var t = Group(transform, "RoofLetters");
-            Material steel = M("#5d6470"), side = M("#2a2d33");
-            float hb = VrTerminal.HS + 0.006f;
-            Bx(t, new Vector3(0, hb + 0.012f, 0.006f), new Vector3(0.27f, 0.004f, 0.004f), steel);
-            Bx(t, new Vector3(0, hb + 0.05f, 0.006f), new Vector3(0.27f, 0.004f, 0.004f), steel);
-            for (int i = 0; i <= 5; i++) Bx(t, new Vector3(-0.13f + i * 0.052f, hb + 0.034f, 0.006f), new Vector3(0.003f, 0.068f, 0.003f), steel);
-            bool en0 = Loc.En; string big = en0 ? en.ToUpperInvariant() : zh, small = en0 ? zh : en.ToUpperInvariant();
-            float ch = en0 ? 0.04f : 0.05f; var c = new Vector3(0, hb + 0.04f, -0.002f);
-            // 厚度：同一行字往后叠 5 层深色（立体字的侧面）
+            // 居中挂在东站主拱正门正上方，堂堂正正像真实大型高铁枢纽站名
+            float xl = 0f;
+            transform.SetPositionAndRotation(W(xl, VrTerminal.Y0 - 0.014f, 0), Q); var t = Group(transform, "RoofLetters");
+            Material steel = M("#5d6470"), side = M("#22262e");
+            float hb = VrTerminal.HS + 0.008f;
+            Bx(t, new Vector3(0, hb + 0.012f, 0.006f), new Vector3(0.32f, 0.004f, 0.004f), steel);
+            Bx(t, new Vector3(0, hb + 0.056f, 0.006f), new Vector3(0.32f, 0.004f, 0.004f), steel);
+            for (int i = 0; i <= 6; i++) Bx(t, new Vector3(-0.15f + i * 0.05f, hb + 0.034f, 0.006f), new Vector3(0.0035f, 0.072f, 0.0035f), steel);
+            bool en0 = Loc.En; string big = en0 ? "NIWAN EAST" : "霓湾东站", small = en0 ? "霓湾东站" : "NIWAN EAST STATION";
+            float ch = en0 ? 0.044f : 0.056f; var c = new Vector3(0, hb + 0.042f, -0.002f);
             float fit = ch;
             for (int i = 5; i >= 1; i--)
             {
-                var s = Tx(t, big, en0 ? FontEn(Ink.Face.Corp) : FontZh(Ink.Face.Corp), ch, c + new Vector3(0, 0, i * 0.0013f), new Color(0.17f, 0.18f, 0.21f), 3009);
-                NeonKit.Fit(s, 0.25f, 0.06f); fit = s.fontSize / 1250f;
+                var s = Tx(t, big, en0 ? FontEn(Ink.Face.Corp) : FontZh(Ink.Face.Corp), ch, c + new Vector3(0, 0, i * 0.0014f), new Color(0.16f, 0.18f, 0.22f), 3009);
+                NeonKit.Fit(s, 0.30f, 0.068f); fit = s.fontSize / 1250f;
             }
-            Line(t, big, Ink.Face.Corp, !en0, fit, c, new Color(0.42f, 0.38f, 0.32f), new Color(1f, 0.95f, 0.82f), true, 0.25f, 0.06f, new Color(1f, 0.85f, 0.55f, 0.55f));
-            Bx(t, new Vector3(0, hb - 0.008f, -0.001f), new Vector3(0.16f, 0.016f, 0.004f), side);
-            Line(t, small, Ink.Face.Corp, en0, 0.011f, new Vector3(0, hb - 0.008f, -0.0035f), new Color(0.4f, 0.4f, 0.42f), new Color(0.95f, 0.95f, 1f), false, 0.15f);
+            Line(t, big, Ink.Face.Corp, !en0, fit, c, new Color(0.42f, 0.38f, 0.32f), new Color(1f, 0.96f, 0.85f), true, 0.30f, 0.068f, new Color(0.65f, 0.92f, 1f, 0.55f));
+            Bx(t, new Vector3(0, hb - 0.009f, -0.001f), new Vector3(0.22f, 0.016f, 0.004f), side);
+            Line(t, small, Ink.Face.Corp, en0, 0.011f, new Vector3(0, hb - 0.009f, -0.0035f), new Color(0.4f, 0.4f, 0.42f), new Color(0.95f, 0.97f, 1f), false, 0.20f);
             hostGone = HostAt(W(xl, VrTerminal.Y0 + 0.02f, VrTerminal.HS - 0.01f), 0.03f);
             Breakable(view, builder, C.y, (t, 3, new Color(0.4f, 0.42f, 0.46f), 0.3f));
             return true;

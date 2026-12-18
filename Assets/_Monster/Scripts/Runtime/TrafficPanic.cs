@@ -38,13 +38,13 @@ namespace Monster
                 case PBrake: if (c.panicT > c.panicDur) { if (Halt) Abandon(c); else Leave(c, 1.2f, 0); } return Halt ? 0 : 1;
                 case PTail: if (c.panicT > c.panicDur) { if (Halt) Abandon(c); else Leave(c, 1.2f, 0); } return 1.5f;   // 走神的司机还在踩油门（回头看巨兽）
                 case PWreck:
-                    if (Halt) { c.hazard = 9999f; c.smoking = true; c.abandoned = true; return 0; }   // 12-18 战时追尾后不再摆正开走：永久停成冒烟双闪弃车
+                    if (Halt) { c.smoking = true; c.abandoned = true; return 0; }   // 12-18 战时追尾后停成冒烟弃车，不强行全亮双闪
                     if (c.panicT > c.panicDur) Leave(c, 3.5f, 4f); return 0;
                 case PLeave: if (c.panicT > c.panicDur && Mathf.Abs(c.skew) < 0.01f) ClearPanic(c); else if (c.hazard > 0) c.hazard -= dt; return 0.5f;
                 case PTurn:
                     if (c.panicT > c.panicDur)
                     {
-                        if (Halt && haltT > HaltSpread * 0.7f) { c.panic = PWreck; c.panicT = 0; c.panicDur = 9999f; c.v = 0; c.hazard = 9999f; Abandon(c); return 0; }
+                        if (Halt && haltT > HaltSpread * 0.7f) { c.panic = PWreck; c.panicT = 0; c.panicDur = 9999f; c.v = 0; Abandon(c); return 0; }
                         c.panic = PRush; c.panicT = 0; c.panicDur = R(2.2f, 3.6f); c.bold = true; c.v = c.cruise * vmax * 0.35f;
                     }
                     return 0;   // 12-17 掉完头：一脚油门跑，混乱期过就刹停弃车
@@ -66,8 +66,8 @@ namespace Monster
             float lim = Mathf.Asin(Mathf.Clamp01(0.008f / Mathf.Max(0.01f, c.len))) * Mathf.Rad2Deg;
             float sk = Mathf.Min(7f, lim) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.6f, 1f), sg = R(0, 1) < 0.5f ? -1 : 1;
             float limM = Mathf.Asin(Mathf.Clamp01(0.008f / Mathf.Max(0.01f, m.len))) * Mathf.Rad2Deg;
-            c.panic = PWreck; c.panicT = 0; c.panicDur = R(7f, 11f); c.v = 0; c.skewTo = sk * sg; c.hazard = Halt ? 9999f : 1; c.smoking = true;
-            m.panic = PWreck; m.panicT = 0; m.panicDur = c.panicDur + R(0.3f, 1.2f); m.v = 0; m.skewTo = -sg * Mathf.Min(3.5f, limM) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.5f, 1f); m.hazard = Halt ? 9999f : 1; m.mate = null;
+            c.panic = PWreck; c.panicT = 0; c.panicDur = R(7f, 11f); c.v = 0; c.skewTo = sk * sg; c.hazard = Halt ? (R(0, 1) < 0.35f ? 9999f : 0f) : 1; c.smoking = true;
+            m.panic = PWreck; m.panicT = 0; m.panicDur = c.panicDur + R(0.3f, 1.2f); m.v = 0; m.skewTo = -sg * Mathf.Min(3.5f, limM) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.5f, 1f); m.hazard = Halt ? (R(0, 1) < 0.25f ? 9999f : 0f) : 1; m.mate = null;
             var at = World(L, m.s - m.len * 0.5f) + Vector3.up * (m.len * scale * 0.12f);
             Crashed?.Invoke(this, m, c, at);
         }

@@ -197,25 +197,53 @@ namespace Monster.Game
 
             // 1) (4,5) 中心水景雕塑广场（y = 0.60，完全在街区 [-0.19,0.19]×[0.41,0.79] 内，低矮不挡总部大屏）
             const float y0 = 0.60f;
+            // 12-18 彻底重做中心广场地标雕塑（告别两根灰棍简单拼接）：三阶石台基 + 镜面水池光环 + 四肋螺旋金属塔架 + 三道发光悬环 + 悬浮能量晶核
             mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.005f, 0.36f), VrElevated.CConcD);
             mb.Box(W(0, y0, 0.005f), q, new Vector3(0.33f, 0.004f, 0.33f), VrElevated.CTile);
-            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.165f, 0.012f, 0.165f), VrElevated.CConc);
-            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.140f, 0.004f, 0.140f), VrElevated.CGlass);
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.146f, 0.002f, 0.005f), VrElevated.CLedCyan);
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.005f, 0.002f, 0.146f), VrElevated.CLedCyan);
-            // 中央现代几何双翼不锈钢地标雕塑（总高 0.168m，绝不挡总部大屏）
-            mb.Box(W(0, y0, 0.018f), q, new Vector3(0.048f, 0.018f, 0.048f), VrElevated.CDark);
-            mb.Beam(W(-0.016f, y0, 0.034f), W(-0.042f, y0, 0.145f), 0.013f, 0.013f, VrElevated.CSteel);
-            mb.Beam(W(0.016f, y0, 0.034f), W(0.042f, y0, 0.145f), 0.013f, 0.013f, VrElevated.CSteel);
-            mb.Beam(W(-0.042f, y0, 0.145f), W(0f, y0, 0.168f), 0.011f, 0.011f, VrElevated.CLedCyan);
-            mb.Beam(W(0.042f, y0, 0.145f), W(0f, y0, 0.168f), 0.011f, 0.011f, VrElevated.CLedCyan);
+            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.195f, 0.010f, 0.195f), VrElevated.CConc);
+            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.165f, 0.005f, 0.165f), VrElevated.CGlass);       // 镜面景观水池
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.172f, 0.0025f, 0.005f), VrElevated.CLedCyan);
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.005f, 0.0025f, 0.172f), VrElevated.CLedCyan);
+            // 中心双层八角台座
+            mb.Box(W(0, y0, 0.019f), q, new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.019f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.031f), q, new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
+            mb.Box(W(0, y0, 0.031f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
+            // 四根交错扭转的精致弧线不锈钢结构肋（分 3 段折线形成优雅双曲线塔身）
+            for (int k = 0; k < 4; k++)
+            {
+                float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
+                float a1 = a0 + 0.38f, a2 = a1 + 0.38f, a3 = a2 + 0.34f;
+                var p0 = W(Mathf.Cos(a0) * 0.036f, y0 + Mathf.Sin(a0) * 0.036f, 0.042f);
+                var p1 = W(Mathf.Cos(a1) * 0.048f, y0 + Mathf.Sin(a1) * 0.048f, 0.088f);
+                var p2 = W(Mathf.Cos(a2) * 0.030f, y0 + Mathf.Sin(a2) * 0.030f, 0.138f);
+                var p3 = W(Mathf.Cos(a3) * 0.012f, y0 + Mathf.Sin(a3) * 0.012f, 0.172f);
+                mb.Beam(p0, p1, 0.0085f, 0.0085f, VrElevated.CSteel);
+                mb.Beam(p1, p2, 0.0075f, 0.0075f, VrElevated.CSteel);
+                mb.Beam(p2, p3, 0.0060f, 0.0060f, VrElevated.CLedCyan);
+            }
+            // 三层环状光带结构圈（把四根螺旋钢肋有机锁成一体）
+            foreach (var (rh, rr, rc) in new[] { (0.088f, 0.048f, VrElevated.CSteel), (0.136f, 0.031f, VrElevated.CLedCyan), (0.168f, 0.014f, VrElevated.CLedCyan) })
+                for (int s = 0; s < 8; s++)
+                {
+                    float a = s * Mathf.PI * 0.25f, b = (s + 1) * Mathf.PI * 0.25f;
+                    mb.Beam(W(Mathf.Cos(a) * rr, y0 + Mathf.Sin(a) * rr, rh), W(Mathf.Cos(b) * rr, y0 + Mathf.Sin(b) * rr, rh), 0.0045f, 0.0045f, rc);
+                }
+            // 塔心悬浮发光晶核（上下双金字塔式菱晶）
+            mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLedCyan);
+            mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLamp);
+            // 四角精致花坛 + 带基座与灯帽的庭院灯柱
             foreach (float sx in new[] { -0.125f, 0.125f })
                 foreach (float sy in new[] { -0.125f, 0.125f })
                 {
-                    mb.Box(W(sx, y0 + sy, 0.009f), q, new Vector3(0.070f, 0.010f, 0.070f), VrElevated.CConcD);
-                    AddGreen(W(sx, y0 + sy, 0.019f), new Vector3(0.056f, 0.014f, 0.056f));
-                    mb.Box(W(sx * 0.70f, y0 + sy * 0.70f, 0.009f), q, new Vector3(0.008f, 0.022f, 0.008f), VrElevated.CDark);
-                    mb.Box(W(sx * 0.70f, y0 + sy * 0.70f, 0.031f), q, new Vector3(0.008f, 0.006f, 0.008f), VrElevated.CLamp);
+                    mb.Box(W(sx, y0 + sy, 0.009f), q, new Vector3(0.072f, 0.012f, 0.072f), VrElevated.CConcD);
+                    mb.Box(W(sx, y0 + sy, 0.019f), q, new Vector3(0.076f, 0.003f, 0.076f), VrElevated.CConc);
+                    AddGreen(W(sx, y0 + sy, 0.021f), new Vector3(0.056f, 0.015f, 0.056f));
+                    float lx = sx * 0.72f, ly = y0 + sy * 0.72f;
+                    mb.Box(W(lx, ly, 0.009f), q, new Vector3(0.014f, 0.007f, 0.014f), VrElevated.CConcD);
+                    mb.Box(W(lx, ly, 0.016f), q, new Vector3(0.006f, 0.026f, 0.006f), VrElevated.CDark);
+                    mb.Box(W(lx, ly, 0.042f), q, new Vector3(0.009f, 0.008f, 0.009f), VrElevated.CLamp);
+                    mb.Box(W(lx, ly, 0.050f), q, new Vector3(0.013f, 0.003f, 0.013f), VrElevated.CDark);
                 }
 
             // 2) (4,6) 总部前庭迎宾石砖步道 + 两侧对称树池与地灯（y = 1.20）
@@ -643,17 +671,17 @@ namespace Monster.Game
             var go = new GameObject("VrHqShield"); go.transform.SetParent(parent, false);
             var s = go.AddComponent<VrHqShield>();
             s.view = view; s.hq = hq; s.screen = screen; s.basePos = basePos; s.sw = sw; s.h = h;
-            // 12-18 贴合总部大楼轮廓的八棱柱能量力场（彻底告别圆滚滚“白鸡蛋壳”，正面高通透看清总部大屏！）
+            // 12-18 扩大总部八棱柱能量护盾范围（2.18× 宽度、1.12× 高度），完整包裹整栋总部大厦、正面外凸大屏与顶冠，彻底零穿模
             s.dome = new GameObject("HqDome"); s.dome.transform.SetParent(go.transform, false);
             s.dome.transform.position = basePos;
             s.dome.transform.rotation = Quaternion.Euler(0, 22.5f, 0);
-            s.dome.transform.localScale = new Vector3(sw * 1.48f, h * 1.04f, sw * 1.48f);
-            s.dome.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(8, 0.96f);
+            s.dome.transform.localScale = new Vector3(sw * 2.18f, h * 1.12f, sw * 2.18f);
+            s.dome.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(8, 0.94f);
             s.domeMat = new Material(Shader.Find("Monster/SealShield")) { name = "hq_shield" };
-            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.35f);
+            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.45f);
             s.domeMat.SetFloat("_GroundY", basePos.y);
-            s.domeMat.SetFloat("_HexScale", 11f);
-            s.domeMat.SetFloat("_Alpha", 0.88f);
+            s.domeMat.SetFloat("_HexScale", 14f);
+            s.domeMat.SetFloat("_Alpha", 0.92f);
             var mr = s.dome.AddComponent<MeshRenderer>(); mr.sharedMaterial = s.domeMat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
 

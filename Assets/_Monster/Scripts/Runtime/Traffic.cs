@@ -367,8 +367,9 @@ namespace Monster
                         if (c.hidden || !c.t || c.t.localScale.x < 0.5f) continue;
                         var d = c.t.position - p; d.y = 0;
                         if (d.sqrMagnitude > r2) continue;
-                        c.hazard = Mathf.Max(c.hazard, 5.5f);
-                        c.alarmT = Mathf.Max(c.alarmT, 4.5f);
+                        if (Random.value > 0.40f) continue;
+                        c.hazard = Mathf.Max(c.hazard, 3.2f);
+                        c.alarmT = Mathf.Max(c.alarmT, 3.2f);
                         if (n == 0) samplePos = c.t.position;
                         n++;
                     }
@@ -388,18 +389,18 @@ namespace Monster
                 float lim = Mathf.Asin(Mathf.Clamp01(0.017f / Mathf.Max(0.012f, c.len))) * Mathf.Rad2Deg;
                 c.skewTo = (R(0, 1) < 0.5f ? -1 : 1) * Mathf.Min(26f, lim) * R(0.45f, 1f);
             }
-            // 12-18 并非所有弃车都打双闪：仅约 18% 急停/事故弃车亮双闪，其余熄火停稳在路边
-            if (c.hazard <= 0 && R(0, 1) < 0.18f) c.hazard = 9999f;
-            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.12f))
+            // 12-18 严格控制双闪密度：仅约 5% 急停弃车常驻双闪，其余熄火停稳（绝不满街闪烁）
+            if (c.hazard <= 0 && R(0, 1) < 0.05f) c.hazard = 9999f;
+            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.10f))
             {
                 c.smoking = true;
                 // 冒烟事故车带 3.5°–7.5° 受损轻微侧倾，打破呆板水平停放感
                 c.tiltZ = (R(0, 1) < 0.5f ? -1 : 1) * R(3.5f, 7.5f);
             }
-            // 约 6% 轿车设为路口应急封控警车（每关最多 5 辆，车顶红蓝警灯爆闪 + 车旁橙色路障锥）
-            if (!c.policeBar && c.len < 0.056f && policeBarCount < 5 && R(0, 1) < 0.08f)
+            // 约 5% 轿车设为路口应急封控警车（每关最多 4 辆，只闪车顶红蓝警灯，不再额外叠加双闪）
+            if (!c.policeBar && c.len < 0.056f && policeBarCount < 4 && R(0, 1) < 0.06f)
             {
-                c.policeBar = true; c.hazard = 9999f; policeBarCount++;
+                c.policeBar = true; policeBarCount++;
             }
         }
         public void Step(float dt)

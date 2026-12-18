@@ -28,6 +28,7 @@ namespace Monster.Game
         public readonly List<Piece> pieces = new();
         GameView view; CityBuilder builder; float groundY;
         readonly List<(Piece p, int dmg, Vector3 at, Vector3 dir, int depth)> queue = new();
+        MaterialPropertyBlock dmgMpb;
         const float TWarn = 0.6f;
 
         public static VrBreakable Make(string name, GameView view, CityBuilder builder, float groundY)
@@ -90,6 +91,21 @@ namespace Monster.Game
                 queue.Add((pc, dmg, q, d, depth));
             }
         }
+        /// <summary>编辑器鼠标点击/桌面测试：射线直接命中任意分段大部件并逐级打裂至摧毁</summary>
+        public bool HitRay(Ray ray, float maxDist, Vector3 dir)
+        {
+            Piece best = null; float bestT = maxDist; Vector3 bestAt = default;
+            foreach (var pc in pieces)
+            {
+                if (pc.state != 0 || pc.cd > Time.time) continue;
+                var bx = pc.box; bx.Expand(0.03f);
+                if (bx.IntersectRay(ray, out float t) && t > 0f && t < bestT)
+                { bestT = t; best = pc; bestAt = ray.GetPoint(t); }
+            }
+            if (best == null) return false;
+            Damage(best, 1, bestAt, dir, 0);
+            return true;
+        }
         public bool HitBeam(Vector3 a, Vector3 b, float r)
         {
             bool any = false;
@@ -107,16 +123,60 @@ namespace Monster.Game
         void Damage(Piece pc, int dmg, Vector3 at, Vector3 dir, int depth)
         {
             if (pc.state != 0) return;
-            pc.cd = Time.time + 0.3f; pc.hp -= dmg; pc.hitAt = at;
+            pc.cd = Time.time + 0.24f; pc.hp -= dmg; pc.hitAt = at;
             dir.y = 0; if (dir.sqrMagnitude > 1e-6f) pc.hitDir = dir.normalized;
             if (view)
             {
-                view.Sparks(at, 6, new Color(1f, 0.8f, 0.45f), 0.25f);
-                view.FxSmoke(at, Vector3.up * 0.02f, 0.02f, 0.8f, new Color(0.74f, 0.72f, 0.78f));
+                view.Sparks(at, 9, new Color(1f, 0.8f, 0.45f), 0.28f);
+                view.FxSmoke(at, Vector3.up * 0.03f, 0.026f, 0.9f, new Color(0.68f, 0.66f, 0.72f));
             }
-            MonsterAudio.Play("sfx_smash", at, 0.45f, 0.85f);
-            if (view && view.game != null) view.game.AddRage(Cfg.RageMax * 0.01f);
-            if (pc.hp <= 0) StartBreak(pc, depth);
+            MonsterAudio.Play("sfx_smash", at, 0.55f, 0.85f);
+            if (view && view.game != null) view.game.AddRage(Cfg.RageMax * 0.015f);
+            if (pc.hp > 0)
+            {
+                // 12-18 大型物体分层/分阶段破坏反馈：先出可见立体裂痕与压暗焦痕，让玩家一眼看出“打裂了，再打就要塌”
+                ShowCrack(pc, at);
+                return;
+            }
+            StartBreak(pc, depth);
+        }
+
+        void ShowCrack(Piece pc, Vector3 at)
+        {
+            float dmgK = 1f - Mathf.Clamp01((float)pc.hp / Mathf.Max(1, pc.hpMax));
+            dmgMpb ??= new MaterialPropertyBlock();
+            float shade = Mathf.Lerp(1f, 0.55f, dmgK);
+            dmgMpb.SetColor("_BaseColor", new Color(shade, shade * 0.96f, shade * 0.94f, 1f));
+            foreach (var r in pc.rs) if (r && r.enabled) r.SetPropertyBlock(dmgMpb);
+            // 在受击点生成 3D 崩裂锯齿缝与翘起碎块（随部件一起销毁）
+            var host = pc.rs.Count > 0 && pc.rs[0] ? pc.rs[0].transform : transform;
+            var cr = new GameObject("PieceCrack"); cr.transform.SetParent(transform, true);
+            var n = (at - pc.box.center); if (n.sqrMagnitude < 1e-5f) n = Vector3.up; n.Normalize();
+            cr.transform.SetPositionAndRotation(at + n * 0.004f, Quaternion.LookRotation(n, Vector3.up));
+            var box = CityMeshes.Box();
+            var cMat = CityMaterials.Solid("#15141a");
+            var rMat = CityMaterials.Solid("#7c7770");
+            float sz = Mathf.Clamp(pc.box.size.magnitude * 0.08f, 0.018f, 0.065f);
+            for (int k = 0; k < 3; k++)
+            {
+                var line = new GameObject("CrackLine"); line.transform.SetParent(cr.transform, false);
+                line.transform.localPosition = new Vector3(Random.Range(-0.2f, 0.2f) * sz, Random.Range(-0.2f, 0.2f) * sz, 0.001f);
+                line.transform.localRotation = Quaternion.Euler(0, 0, k * 55f + Random.Range(-20f, 20f));
+                line.transform.localScale = new Vector3(sz * Random.Range(0.9f, 1.5f), sz * 0.14f, 0.003f);
+                line.AddComponent<MeshFilter>().sharedMesh = box;
+                var mr = line.AddComponent<MeshRenderer>(); mr.sharedMaterial = cMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                var ch = new GameObject("Chip"); ch.transform.SetParent(cr.transform, false);
+                float ang = k * 1.57f + Random.Range(-0.3f, 0.3f);
+                ch.transform.localPosition = new Vector3(Mathf.Cos(ang) * sz * 0.45f, Mathf.Sin(ang) * sz * 0.45f, 0.003f);
+                ch.transform.localRotation = Quaternion.Euler(Random.Range(-25f, 25f), Random.Range(-25f, 25f), ang * Mathf.Rad2Deg);
+                ch.transform.localScale = new Vector3(sz * 0.26f, sz * 0.18f, 0.005f);
+                ch.AddComponent<MeshFilter>().sharedMesh = box;
+                var mr = ch.AddComponent<MeshRenderer>(); mr.sharedMaterial = rMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            pc.rs.AddRange(cr.GetComponentsInChildren<Renderer>());
         }
 
         void StartBreak(Piece pc, int depth)

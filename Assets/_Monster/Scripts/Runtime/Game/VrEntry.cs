@@ -41,18 +41,34 @@ namespace Monster.Game
         }
         static float Ease(float x) { x = Mathf.Clamp01(x); return x * x * (3 - 2 * x); }
 
-        /// <summary>选关后：眼皮在透视画面上慢慢合上（1.4 秒），合上后保持全黑</summary>
+        /// <summary>选关后：眼皮在透视画面上慢慢合上（1.4 秒），闭眼进入黑屏即先声夺人播响本关战时报道</summary>
         public IEnumerator CloseEyes()
         {
             EnsureLid();
+            IntroVoicePlayed = false;
             MonsterAudio.Play("sfx_breath", null, 0.55f, 0.85f);
-            // 12-11 用户：音效和音乐要跟上 —— 封面音乐不在这里掐：合眼后要建城（几秒黑屏），掐了就是一段死寂；等 Open 开始睁眼时再淡出
             for (float t = 0; t < 1.4f; t += Time.unscaledDeltaTime) { lid = Ease(t / 1.4f); yield return null; }
             lid = 1;
+            // 12-18 闭眼黑屏一落定就插入本关报道语音（先闻其声、后睁眼见城，沉浸感更早进入）
+            if (VrLevels.On)
+            {
+                IntroVoicePlayed = true;
+                string vk = VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start";
+                MonsterAudio.Voice(vk, true);
+            }
             yield return new WaitForSecondsRealtime(0.25f);
         }
-        /// <summary>直接从闭眼开始（结算后“再来一次 / 下一关”重进时，没有透视画面可合眼）</summary>
-        public void StartClosed() { EnsureLid(); lid = 1; }
+        /// <summary>直接从闭眼开始（结算后“再来一次 / 下一关”重进时，立刻播本关报道声）</summary>
+        public void StartClosed()
+        {
+            EnsureLid(); lid = 1; IntroVoicePlayed = false;
+            if (VrLevels.On)
+            {
+                IntroVoicePlayed = true;
+                string vk = VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start";
+                MonsterAudio.Voice(vk, true);
+            }
+        }
 
         // ───────── 睁眼到开打 ─────────
         /// <summary>进场时间线（秒，从开始睁眼算）。看过的关走短版（约 3 秒，不放雾和探照灯，灯一口气亮、关名一次亮全、护盾几乎一起升）</summary>
@@ -114,7 +130,13 @@ namespace Monster.Game
 
             // 睁眼这一刻封面音乐淡出（1.5 秒），亮灯波时城市环境声进来、灯箱通电时游戏音乐进来；结算后重进本来就是游戏音乐 / 静音，不打断
             if (MonsterAudio.CurMusic != "music_game") MonsterAudio.Music(null);
-            IntroVoicePlayed = false;
+            // 若闭眼阶段因跳过等原因尚未播放本关报道，在此兜底立即播响
+            if (!IntroVoicePlayed && VrLevels.On)
+            {
+                IntroVoicePlayed = true;
+                string vk = VrLevels.Cur.voice != null ? VrLevels.Cur.voice : "start";
+                MonsterAudio.Voice(vk, true);
+            }
             float t0 = Time.time; OpenAt = t0; bool hands = false, rumble = false, amb = false, mus = false; int litN = 0, shieldN = 0; float nextBuzz = 0;
             AudioSource siren = null;
             // 12-17 第⑥步 B：亮灯波走完车流就放开（原来等到开打）；完整开场时脚边的车看见巨兽 —— 按喇叭、原地掉头、猛踩油门跑

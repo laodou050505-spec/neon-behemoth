@@ -372,18 +372,28 @@ namespace Monster.Game
             float c = p.y - b.Base.y;
             int k = b.StoreyAt(Mathf.Max(0, c));
             float speed = vel.magnitude, down = -vel.y;
-            // 竖直往下拍：砸碎手所在那层及以上；横着打：上半截朝手的方向倒下
-            if (down > speed * 0.7f) return ToppleAt(b, Mathf.Max(0, Mathf.Min(k, b.h - 1 - Mathf.FloorToInt(Mathf.Max(0, speed - 0.5f) * 2.2f))), null, "smash");   // 越用力拍掉越多层
             var flat = new Vector3(vel.x, 0, vel.z);
             var dir = flat.magnitude > 1e-4f ? flat.normalized : (Vector3?)null;
-            // 12-18 挥拳打楼必须清晰砸出墙面凹坑与碎窗裂纹：所有 ≥3 层民用楼首拳侧击必先轰出明显拳坑，再挥一拳才倾倒（不再因挥拳太快而跳过拳坑）
-            if (b.kind == BuildingKind.House && b.h >= 3 && b.dmg < 1.5f)
+            // 12-18 VR 模式专属（玩家与建筑体量相当）：所有大建筑无论横挥还是下拍，统一“先出现渐进裂痕、持续攻击一步步慢慢摧毁”
+            //   · 4–7 层中大楼：前 2 击累计出明显 3D 崩边钢筋裂痕，第 3 击起逐步折断（每次最多 3 层）
+            //   · ≥8 层大型摩天楼/总部大厦：前 3 击渐进裂痕加深，之后每次击打逐段折断 3–4 层
+            //   · MR 模式保持轻快爽脆的原版手感
+            float crackNeed = VrLevels.On ? (b.h >= 8 ? 4.4f : b.h >= 4 ? 2.8f : b.h >= 3 ? 1.4f : 0f) : (down > speed * 0.7f ? 0f : (b.h >= 3 ? 1.4f : 0f));
+            if ((b.kind == BuildingKind.House || b.hqShield) && crackNeed > 0f && b.dmg < crackNeed)
             {
-                b.dmg += 1.6f; b.hitCd = 0.22f; idle = 0; AddHeat(Cfg.HeatMod * 0.5f); Gain("mod", 1);
-                Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = 4 });
+                b.dmg += 1.55f; b.hitCd = 0.22f; idle = 0; AddHeat(Cfg.HeatMod * 0.55f); Gain("mod", 1);
+                Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = b.dmg >= crackNeed * 0.6f ? 6 : 4 });
                 return true;
             }
             b.dmg = 0;
+            // 竖直往下拍：砸碎手所在那层及以上（VR 大楼每次最多逐步砸掉 3–4 层）；横着打：上半截朝手的方向倒下
+            if (down > speed * 0.7f)
+            {
+                int cut = Mathf.Max(0, Mathf.Min(k, b.h - 1 - Mathf.FloorToInt(Mathf.Max(0, speed - 0.5f) * 2.2f)));
+                if (VrLevels.On && b.h >= 6) cut = Mathf.Max(cut, b.h - (b.h >= 10 ? 4 : 3));
+                return ToppleAt(b, cut, null, "smash");
+            }
+            if (VrLevels.On && b.h >= 6) k = Mathf.Max(k, b.h - (b.h >= 10 ? 4 : 3));
             return ToppleAt(b, k, dir, "smash");
         }
 
@@ -535,6 +545,9 @@ namespace Monster.Game
         public void AddRage(float n)
         {
             if (result != null) return;
+            // 12-18 5-1 霓虹穹顶玩法作用：穹顶存在时压制怒气聚集（每拆 1 座封印塔解除 1/4 压制，全破立即解放）
+            if (VrLevels.On && VrDome.ActiveSlices > 0 && n > 0 && n < Cfg.RageMax * 0.12f)
+                n *= Mathf.Lerp(1f, 0.52f, VrDome.ActiveSlices * 0.25f);
             rage = Mathf.Min(Cfg.RageMax, rage + n);
             if (rage >= Cfg.RageMax && !rageTold) { rageTold = true; Emit(new Ev { type = "rage_full" }); }
         }
@@ -1109,6 +1122,7 @@ namespace Monster.Game
 
         /// <summary>表现层提供：在 pos 附近 r 内摘一辆民用车，返回它的句柄（没有就 null）</summary>
         public Func<Vector3, float, object> TakeProp;
+        public void GrabProp(string id, object prop, Vector3 at) { if (prop == null) return; held[id] = new Held { kind = "prop", prop = prop, pos = at, hasPos = true, etype = "civ" }; Emit(new Ev { type = "grab", id = -1, pos = at, kind = "prop" }); }
         /// <summary>表现层提供：手拍 / 压到 pos，半径 r 内的树、车被拍扁，返回拍掉几样（11-11 用户：树这类小东西不能拿，但能压）</summary>
         public Func<Vector3, float, int> CrushProp;
         /// <summary>12-14 表现层提供：手（掌心 + 指尖）快速碰到场景物件 —— 码头的集装箱 / 岸桥 / 船，贴地横扫路上的车（撞开）。返回打到几样</summary>

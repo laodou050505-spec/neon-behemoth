@@ -47,6 +47,7 @@ namespace Monster.Game
             var mat = new Material(Shader.Find("Monster/FxPuff")) { enableInstancing = true, name = "fx" }; fxMat = mat;
             blobs = new FxBatch(FxBatch.Blob(), mat); cones = new FxBatch(FxBatch.Cone(), mat); boxes = new FxBatch(FxBatch.Box(), mat); rings = new FxBatch(FxBatch.Ring(), mat);
             fxRoot = new GameObject("GameFx").transform; fxRoot.SetParent(b.root, false);
+            SuppressCarLights = false;
             pow = gameObject.GetComponent<PowFx>() ?? gameObject.AddComponent<PowFx>();   // 漫画拟声大字
             g.PeekProp = PeekProp;   // 12-09：抓取吸附预选（只看不摘）
             g.TakeProp = TakeProp;   // 捏起路上的车
@@ -95,8 +96,8 @@ namespace Monster.Game
             Perf.Begin("大招"); DrawBreath();
             TickVoice(dt);
             Traffic.Keep = game.tut != null ? 1 : Mathf.Clamp01(1 - 0.2f * game.stars);   // 星级越高普通车越少（开出去的不再回来）
-            // 12-18 战时车流：开场大乱 4～6 秒后全城民用车刹停成弃车（VR 开打后即触发，MR 在开局广播响起后触发）
-            if (!Traffic.Halt && game.time > (VrLevels.On ? 0.6f : game.tut != null ? 5f : 3.5f)) Traffic.Halt = true;
+            // 12-18 战时车流：开打后先让民用车慌乱行驶 5.5 秒，再陆续刹停成弃车（避免刚进关就全停死）
+            if (!Traffic.Halt && game.time > (VrLevels.On ? 5.5f : game.tut != null ? 5f : 4.5f)) Traffic.Halt = true;
             Perf.Begin("电站等"); UpdateVictory(dt); UpdateQuakes(dt); DrawStations(); UpdateJolts(dt); UpdateStationFx(dt); DrawOrbs(); DrawNuke(); DrawHandGauge(gi); UpdateThreats(dt); hurtFlash = Mathf.Max(0, hurtFlash - Time.deltaTime * 2);
             Perf.Begin("烟"); UpdatePuffs(dt);
             UpdateBursts(dt);
@@ -2025,7 +2026,7 @@ namespace Monster.Game
         //     触发：倒下的楼砸到的那一条、原地塌碎的楼的瓦砾堆范围、扔出去的楼 / 机甲落地的地方、双手砸地的震波、手拍、以及重型军车（坦克、装甲车、导弹车、机甲）碾过；
         //   · 撞开 RamCars：轻型军车（警车、维修车、巡逻艇）撞上停着的车，把它顺着路往前顶飞，翻滚半秒碎掉。
         // 两种都是把车从车流里摘出来（Traffic.TryTake），所以不会再和别的东西穿插。
-        class FlatCar { public Transform t; public Vector3 s0, p0; public float age, minY; public bool tight; }   // tight：前后紧贴着别的车，原样压扁（不摊开）
+        class FlatCar { public Transform t; public Vector3 s0, p0; public float age, minY, smokeT; public bool tight; }   // tight：前后紧贴着别的车，原样压扁（不摊开）
         readonly List<FlatCar> flats = new(); float flatSfx; Traffic[] traffics;
         Traffic[] Traffics => traffics ??= builder.root.GetComponentsInChildren<Traffic>(true);
         Transform CarObject(string name, Mesh mesh, Material mat, Matrix4x4 m)
@@ -2054,16 +2055,39 @@ namespace Monster.Game
             }
             return false;
         }
+        void ApplyFlatLook(Transform t, Mesh mesh)
+        {
+            // 12-18 俯视一眼看出车被压扁：车身显著压暗焦黑 + 关掉自发光灯 + 底部漏油碎玻璃暗渍 + 火花浓烟
+            var mr = t.GetComponent<MeshRenderer>();
+            if (mr)
+            {
+                mpb.Clear();
+                mpb.SetColor("_BaseColor", new Color(0.26f, 0.24f, 0.28f, 1f));
+                mpb.SetFloat("_NightGlow", 0f);
+                mr.SetPropertyBlock(mpb);
+            }
+            if (mesh)
+            {
+                var oil = new GameObject("FlatOil"); oil.transform.SetParent(t, false);
+                var sz = mesh.bounds.size;
+                oil.transform.localPosition = new Vector3(0, mesh.bounds.min.y + 0.001f, 0);
+                oil.transform.localScale = new Vector3(sz.x * 1.38f, 0.0015f, sz.z * 1.28f);
+                oil.AddComponent<MeshFilter>().sharedMesh = FxBatch.Blob();
+                var omr = oil.AddComponent<MeshRenderer>(); omr.sharedMaterial = CityMaterials.Solid("#141218"); omr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            Sparks(t.position + Vector3.up * 0.008f, 8, new Color(1f, 0.78f, 0.35f), 0.22f);
+            AddDust(t.position + Vector3.up * 0.004f, 0.022f);
+        }
         void FlattenTaken(Transform t, Mesh mesh, Quaternion baseRot)
         {
             var e = mesh.bounds.extents; var ls = t.lossyScale;
-            t.rotation = baseRot * Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
+            t.rotation = baseRot * Quaternion.Euler(Random.Range(-5f, 5f), Random.Range(-11f, 11f), Random.Range(-8f, 8f));
             bool tight = SpreadHitsTraffic(t, mesh);
             if (tight) t.rotation = baseRot;
-            flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y, tight = tight });
+            ApplyFlatLook(t, mesh);
+            flats.Add(new FlatCar { t = t, s0 = t.localScale, p0 = t.position, minY = mesh.bounds.min.y, tight = tight, smokeT = 3.5f });
             staticCars?.Add(t, true);   // 12-11：压扁的车也能抓
-            Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = e.z * ls.z * (tight ? 1 : 1.08f) });   // 12-13 压扁在车道上：后面的车停下、再把它顶到路边
-            AddDust(t.position + Vector3.up * 0.003f, 0.016f);
+            Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = e.z * ls.z * (tight ? 1 : 1.12f) });   // 12-13 压扁在车道上：后面的车停下、再把它顶到路边
         }
         /// <summary>把 p 周围 r 内的车压扁（最多 max 辆）。loud = 弹拟声字、出声音（成片压扁时只响一次）</summary>
         public int FlattenCars(Vector3 p, float r, int max = 4, bool loud = true)
@@ -2080,9 +2104,9 @@ namespace Monster.Game
             {
                 st.SetParent(fxRoot, true); st.rotation *= Quaternion.Euler(Random.Range(-4f, 4f), Random.Range(-9f, 9f), Random.Range(-7f, 7f));
                 var smf = st.GetComponent<MeshFilter>();
-                flats.Add(new FlatCar { t = st, s0 = st.localScale, p0 = st.position, minY = smf && smf.sharedMesh ? smf.sharedMesh.bounds.min.y : 0, tight = smf && smf.sharedMesh && SpreadHitsTraffic(st, smf.sharedMesh) });
+                ApplyFlatLook(st, smf ? smf.sharedMesh : null);
+                flats.Add(new FlatCar { t = st, s0 = st.localScale, p0 = st.position, minY = smf && smf.sharedMesh ? smf.sharedMesh.bounds.min.y : 0, tight = smf && smf.sharedMesh && SpreadHitsTraffic(st, smf.sharedMesh), smokeT = 3.5f });
                 staticCars.Add(st, true);
-                AddDust(st.position + Vector3.up * 0.003f, 0.016f);
                 n++;
             }
             if (n > 0 && loud && Time.time > flatSfx) { flatSfx = Time.time + 0.3f; pow?.Show("smack", p + Vector3.up * 0.04f); MonsterAudio.Play("sfx_smash", p, 0.5f, 1.5f); }
@@ -2251,11 +2275,18 @@ namespace Monster.Game
             for (int i = flats.Count - 1; i >= 0; i--)
             {
                 var f = flats[i]; if (!f.t) { flats.RemoveAt(i); continue; }
+                // 压扁后持续几秒冒受损黑烟与偶发漏电火花（俯视辨识度极高）
+                if (f.smokeT > 0)
+                {
+                    f.smokeT -= dt;
+                    if (Random.value < dt * 2.4f && puffs.Count < 155)
+                        puffs.Add(new Puff { pos = f.t.position + Vector3.up * 0.008f, vel = Vector3.up * 0.045f + Random.insideUnitSphere * 0.012f, size = 0.010f, grow = 1.9f, life = 0.9f, col = new Color(0.20f, 0.19f, 0.23f) });
+                    if (Random.value < dt * 1.1f) Sparks(f.t.position + Vector3.up * 0.006f, 2, new Color(1f, 0.85f, 0.4f), 0.12f);
+                }
                 if (f.age >= 0.1f) continue;
-                // 11-17 用户：压扁的车不是直接压成一张纸，还是有体积的 —— 高度压到原来的四分之一（上一版一成；车顶塌到轮子的高度，约 3mm 厚），摊开一点、歪着（见 FlattenCars 里给的倾角）
-                f.age += dt; float k = Mathf.Clamp01(f.age / 0.1f); k *= k; float sy = Mathf.Lerp(1, 0.24f, k);
-                float g = f.tight ? 0 : k; f.t.localScale = new Vector3(f.s0.x * (1 + 0.16f * g), f.s0.y * sy, f.s0.z * (1 + 0.08f * g));
-                f.t.position = f.p0 + Vector3.up * (f.minY * f.s0.y * (1 - sy));   // 车底留在路面上（模型原点不一定在车底）
+                f.age += dt; float k = Mathf.Clamp01(f.age / 0.1f); k *= k; float sy = Mathf.Lerp(1, 0.20f, k);
+                float g = f.tight ? 0 : k; f.t.localScale = new Vector3(f.s0.x * (1 + 0.26f * g), f.s0.y * sy, f.s0.z * (1 + 0.14f * g));
+                f.t.position = f.p0 + Vector3.up * (f.minY * f.s0.y * (1 - sy));
             }
         }
 

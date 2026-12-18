@@ -48,6 +48,17 @@ Shader "Monster/VrSky"
                 return o;
             }
             float N(float2 uv) { return pow(SAMPLE_TEXTURE2D(_Cloud, sampler_Cloud, uv).r, 0.4545); }   // 噪声图按 sRGB 导入（MR 天幕定稿在用，不改导入）：采样后还原成原始数值
+            // 12-18 无极点、无接缝 3D 方向球面噪声（用三轴平滑权重融合 _Cloud 贴图，彻底消除 atan2 导致的 -π/+π 竖缝与天顶极点放射状拉丝）
+            float N3(float3 p)
+            {
+                float3 n = abs(normalize(p));
+                float3 w = pow(n, 4.0);
+                w /= max(w.x + w.y + w.z, 1e-4);
+                float nx = N(p.yz * 0.35 + float2(0.17, 0.53));
+                float ny = N(p.xz * 0.35 + float2(0.41, 0.29));
+                float nz = N(p.xy * 0.35 + float2(0.73, 0.11));
+                return nx * w.x + ny * w.y + nz * w.z;
+            }
             float Hash(float3 p) { return frac(sin(dot(p, float3(12.9898, 78.233, 37.719))) * 43758.5453); }
             // 一层星星：方向切成小格，每格按随机数决定有没有一颗（位置在格里随机偏一点）
             float StarLayer(float3 d, float cells, float keep, float size)
@@ -61,17 +72,19 @@ Shader "Monster/VrSky"
             float H1(float x) { return frac(sin(x * 127.1 + 311.7) * 43758.5453); }
             float2 H2(float2 p) { return frac(sin(float2(dot(p, float2(127.1, 311.7)), dot(p, float2(269.5, 183.3)))) * 43758.5453); }
             float Cel(float x) { x = saturate(x); return (floor(x * 3.0) + smoothstep(0.42, 0.58, frac(x * 3.0))) / 3.0; }   // 卡通三阶
-            // 12-18 升级低沉真实感夜空积云（去除重复生硬的卡通圆拱黑线，改用多层噪声自然云轮廓与柔边体积感）
-            float4 Bank(float az, float h, float n, float base, float amp, float seed, float prob)
+            // 12-18 无缝 3D 方向夜空地平云堆（用方向向量代替 atan2，零 -π/+π 竖直撕裂缝、零极点拉丝）
+            float4 Bank(float3 dir, float h, float n, float base, float amp, float seed, float prob)
             {
-                float u = az * 0.15915494;
-                float n1 = N(float2(u * 2.2 + seed * 0.17, 0.25 + seed * 0.07));
-                float n2 = N(float2(u * 5.4 - seed * 0.31, 0.62 + h * 1.4));
-                float n3 = N(float2(u * 11.5 + seed * 0.11, 0.35 + h * 2.8));
+                float2 flat = normalize(dir.xz + float2(1e-5, 0));
+                float ca = cos(_Time.y * 0.0006), sa = sin(_Time.y * 0.0006);
+                float2 rf = float2(flat.x * ca - flat.y * sa, flat.x * sa + flat.y * ca);
+                float3 sp = float3(rf.x, h * 0.85, rf.y);
+                float n1 = N3(sp * 1.15 + float3(seed * 0.37, 0.25, -seed * 0.19));
+                float n2 = N3(sp * 2.65 + float3(-seed * 0.51, 0.62 + h * 1.2, seed * 0.23));
+                float n3 = N3(sp * 5.40 + float3(seed * 0.17, 0.35 + h * 2.1, -seed * 0.41));
                 float top = base + amp * (n1 * 0.55 + n2 * 0.32 + n3 * 0.13) * saturate(prob * 1.25);
                 if (top <= 0.01) return 0;
-                // 柔和自然云缘羽化，零生硬圆弧黑线
-                float m = smoothstep(top + 0.022, top - 0.024, h);
+                float m = smoothstep(top + 0.024, top - 0.026, h);
                 float depth = saturate((top - h) / max(0.05, top));
                 float wisp = n2 * 0.6 + n3 * 0.4;
                 return float4(m, depth, wisp, top);
@@ -99,15 +112,15 @@ Shader "Monster/VrSky"
                 float sideK = saturate(dot(normalize(float3(d.x, 0.0001, d.z)), normalize(float3(md.x, 0.0001, md.z))) * 0.5 + 0.5);
                 col += _Sun.rgb * _Sun.a * pow(sideK, 3.0) * exp(-hp * 5.0) * 0.5 * step(md.y, 0.0);
 
-                // ② 城市光污染 + 地平线薄霭：一层指数衰减的光晕，加一条贴着楼顶的亮带；霭里有缓慢的横向起伏（不是一条死线）
-                float hz = N(float2(az * 0.6, hp * 3.0) + _Time.y * 0.002) * 0.6 + 0.7;
+                // ② 城市光污染 + 地平线薄霭：用无缝 3D 方向采样，零竖缝与极点拉伸
+                float hz = N3(d * 1.4 + float3(_Time.y * 0.002, 0, -_Time.y * 0.001)) * 0.6 + 0.7;
                 col += _Glow.rgb * (exp(-hp * 7.0) * 0.55 * hz + exp(-hp * 38.0) * 0.55) * _Haze;
 
-                // ③ 星星：疏密随大尺度噪声变化 + 一条斜着跨过天空的淡淡星带（星带里星更密，底下一层极淡的雾光）
+                // ③ 星星：疏密与银河星带全用 3D 方向向量采样（彻底根治仰头看天顶时的放射状拉伸与接缝线）
                 float3 bandN = normalize(float3(0.35, 0.55, 0.76));
                 float bandK = exp(-pow(dot(d, bandN) / 0.2, 2.0)) * _Band;
-                float bandTex = N(float2(az * 0.9, h * 1.7) + 0.31) * N(float2(az * 2.3, h * 3.1) + 0.73);
-                float clump = N(float2(az * 0.25, h * 0.6) + 0.17) * 1.3 + bandK * 1.6;
+                float bandTex = N3(d * 2.4 + float3(0.31, 0.73, 0.19)) * N3(d * 5.2 + float3(0.73, 0.11, 0.47));
+                float clump = N3(d * 1.1 + float3(0.17, 0.29, 0.61)) * 1.3 + bandK * 1.6;
                 float vis = smoothstep(0.03, 0.35, h);
                 float stars = (StarLayer(d, 70.0, 0.978, 0.22) * 1.5 + StarLayer(d, 160.0, 0.955, 0.26) * 0.6 * clump + StarLayer(d, 300.0, 0.94, 0.3) * 0.3 * (bandK * 2.5 + 0.1)) * vis;
                 half3 bandCol = lerp(_Zenith.rgb, _Sun.rgb, 0.35) * 0.9 + 0.02;
@@ -134,12 +147,11 @@ Shader "Monster/VrSky"
                 float prob = saturate((0.62 - _CloudAmt) * 3.2);              // 云量（场景参数：阈值越小云越多）
                 float2 flatD = normalize(float2(d.x, d.z) + 1e-5), flatM = normalize(float2(md.x, md.z) + 1e-5);
                 float moonSide = pow(saturate(dot(flatD, flatM) * 0.5 + 0.5), 2.0) * _Sun.a;
-                float azs = az + _Time.y * 0.0006;                             // 云堆极慢地横移
-                float4 bn = Bank(azs, h, 34.0, 0.075, 0.13, 3.1 + _Seed, saturate(prob * 1.2 + 0.3));
-                float4 bf = Bank(azs * 1.0 + 0.37, h, 52.0, 0.045, 0.07, 9.7 + _Seed, saturate(prob * 1.3 + 0.45));
-                // 12-18 柔和自然头顶夜空云层（多频噪声柔和羽化，彻底去除硬圆饼块）
-                float2 q = d.xz / (hp + 0.45) * _CloudScale * 1.9 + _Time.y * float2(0.003, 0.0012) + _Seed;
-                float cn = N(q * 0.65) * 0.55 + N(q * 1.45 + 0.37) * 0.30 + N(q * 3.1 - 0.21) * 0.15;
+                float4 bn = Bank(d, h, 34.0, 0.075, 0.13, 3.1 + _Seed, saturate(prob * 1.2 + 0.3));
+                float4 bf = Bank(float3(d.z, d.y, -d.x), h, 52.0, 0.045, 0.07, 9.7 + _Seed, saturate(prob * 1.3 + 0.45));
+                // 12-18 天顶云层同样采用柔和 3D 方向噪声 + 天花板透视融合，仰望 90° 完全自然无拉丝
+                float2 q = d.xz / (hp + 0.55) * _CloudScale * 1.65 + _Time.y * float2(0.003, 0.0012) + _Seed;
+                float cn = N(q * 0.65) * 0.50 + N(q * 1.45 + 0.37) * 0.28 + N3(d * 3.4 + float3(_Seed * 0.3, _Time.y * 0.002, 0.19)) * 0.22;
                 float ov = smoothstep(0.56 - prob * 0.16, 0.74 - prob * 0.12, cn) * smoothstep(0.14, 0.38, h) * 0.72;
                 float ovShade = smoothstep(0.25, 0.85, cn * 0.7 + exp(-hp * 2.8) * 0.3 + moonSide * 0.2);
                 half3 ovCol = lerp(_CloudDark.rgb, _CloudLit.rgb, 0.25 + 0.65 * ovShade);

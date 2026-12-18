@@ -329,9 +329,17 @@ namespace Monster.Game
             for (int k = 1; k < NSeg; k++) { float cut = X0 + k * L; if (cut > x && cut < b) { yield return (x, cut); x = cut; } }
             yield return (x, b);
         }
+        // 12-18 升级分结构破坏：按“上部玻璃钢构拱顶（4段）”与“下部站台及进站大厅（4段）”拆成 8 个独立结构块，
+        // 每块先出立体裂痕再逐段坍塌（先砸裂并掀翻大拱顶玻璃钢架，露出底下站台轨道再继续拆！）
         static void MakeBreakable(GameObject root, GameView g)
         {
-            int Key(Vector3 p) => Mathf.Clamp(Mathf.FloorToInt((Vector3.Dot(p - C, R) - X0) / ((X1 - X0) / NSeg)), 0, NSeg - 1);
+            float splitY = C.y + HS - 0.02f;
+            int Key(Vector3 p)
+            {
+                int sx = Mathf.Clamp(Mathf.FloorToInt((Vector3.Dot(p - C, R) - X0) / ((X1 - X0) / NSeg)), 0, NSeg - 1);
+                int layer = p.y >= splitY ? 1 : 0;   // 1 = 上部大玻璃拱顶钢架，0 = 下部站台与候车大厅
+                return layer * NSeg + sx;
+            }
             var bySeg = new Dictionary<int, List<Renderer>>();
             var leds = new List<MeshRenderer>();
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
@@ -346,7 +354,12 @@ namespace Monster.Game
             Leds.Clear(); Leds.AddRange(leds);
             var br = VrBreakable.Make("TerminalBreak", g, g ? g.builder : null, C.y);
             br.transform.SetParent(root.transform, true);
-            foreach (var kv in bySeg) { var pc = br.Add("Hall" + kv.Key, kv.Value, 4, new Color(0.5f, 0.52f, 0.58f)); if (pc != null) pc.solid = 0.2f; }   // 钢拱 + 玻璃：空心，塌下来是薄薄一层
+            foreach (var kv in bySeg)
+            {
+                bool isRoof = kv.Key >= NSeg;
+                var pc = br.Add((isRoof ? "ArchRoof_" : "HallBase_") + (kv.Key % NSeg), kv.Value, isRoof ? 3 : 4, isRoof ? new Color(0.42f, 0.52f, 0.62f) : new Color(0.54f, 0.54f, 0.58f));
+                if (pc != null) pc.solid = isRoof ? 0.18f : 0.45f;
+            }
             br.Done();
         }
         public static readonly List<MeshRenderer> Leds = new();

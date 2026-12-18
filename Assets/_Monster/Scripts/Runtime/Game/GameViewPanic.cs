@@ -344,9 +344,12 @@ namespace Monster.Game
         }
 
         // ───────── 灯：双闪 / 刹车灯 / 闪大灯；事故车车头冒白汽 ─────────
+        /// <summary>12-18 结局涨潮淹没路面后置 true，立即熄灭所有弃车双闪、警灯与车灯</summary>
+        public static bool SuppressCarLights;
         float steamCd;
         void DrawPanicLights(float dt)
         {
+            if (SuppressCarLights) return;
             float t = Time.time; bool flash = Mathf.Repeat(t * 4f, 1) < 0.5f;
             steamCd -= dt; bool steam = steamCd <= 0; if (steam) steamCd = 0.22f;
             int smokeN = 0;

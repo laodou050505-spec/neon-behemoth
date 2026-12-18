@@ -196,6 +196,8 @@ namespace Monster.Game
             {
                 if (ft.gameObject.activeSelf != k3 > 0) ft.gameObject.SetActive(k3 > 0);
                 if (k3 <= 0) continue;
+                // 12-18 涨潮水漫过路面后立即熄灭全城弃车双闪、刹车灯与警灯，绝不在水下继续闪灯
+                if (k3 > 0.08f) GameView.SuppressCarLights = true;
                 float y = Mathf.Lerp(0.0002f, 0.0125f * sc / 0.7f, k3) + 0.0016f * Mathf.Sin((t - TTide) * 1.26f) * k3;
                 ft.position = new Vector3(ft.position.x, y0 + y, ft.position.z);
                 fm.SetFloat("_Opacity", Mathf.Clamp01(k3 * 3) * 0.72f); fm.SetFloat("_Night", 1 - k4);

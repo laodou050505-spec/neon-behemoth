@@ -695,7 +695,17 @@ namespace Monster
                 Vector3 nn = rotK * n0, tv = rotK * tv0;
                 float dSrc = Mathf.Abs(n0.z) > 0.5f ? hz : hx, dDst = Mathf.Abs(nn.z) > 0.5f ? hz : hx, tHalf = Mathf.Abs(nn.z) > 0.5f ? hx : hz;
                 float dn = Vector3.Dot(p0, n0) - dSrc + dDst, tt = Vector3.Dot(p0, tv0);
-                if (k != 0 && !sg.roof) dn = Mathf.Max(dn, dDst + T * 0.5f + 0.15f * sz);   // 换了面的墙面招牌：不埋进阳台 / 外凸件里
+                // 12-18 彻底杜绝屋顶广告牌穿模进屋顶灰色电梯机房/水箱：
+                // 凡 roof 招牌强制紧贴目标朝向最外沿女儿墙且底部坐落在女儿墙外沿顶面，并居中避免伸出墙角
+                if (sg.roof)
+                {
+                    dn = dDst - T * 0.5f - 0.05f * sz;
+                    tt = Mathf.Clamp(tt, -(tHalf - W * 0.5f) * 0.65f, (tHalf - W * 0.5f) * 0.65f);
+                    float roofH = y1 - y0;
+                    y0 = Mathf.Max(y0, crownY + 0.35f * sy);
+                    y1 = y0 + roofH;
+                }
+                else if (k != 0) dn = Mathf.Max(dn, dDst + T * 0.5f + 0.15f * sz);   // 换了面的墙面招牌：不埋进阳台 / 外凸件里
                 if (k % 2 == 1)
                 {
                     W = Mathf.Min(W, 2 * tHalf * 0.92f);
@@ -757,8 +767,65 @@ namespace Monster
                     go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
             }
+            // 12-18 都市高层建筑顶冠立体企业 Logo（写字楼/摩天楼/海滨酒店，共享 1 张图集材质走静态合批零额外 DrawCall，绝不穿模）
+            if (vr && storeys.Count >= 6 && (b.style == Style.Office || b.style == Style.Glass || b.style == Style.Modern || b.style == Style.Deco || b.style == Style.Spire) && (b.seed % 3 != 0))
+            {
+                if (!corpLogoMat)
+                {
+                    var bt = Resources.Load<Texture2D>("Signs/building_logos");
+                    var et = Resources.Load<Texture2D>("Signs/building_logos_emis");
+                    if (bt)
+                    {
+                        corpLogoMat = new Material(Shader.Find("Monster/CityToon")) { name = "building_logos_atlas", enableInstancing = true };
+                        corpLogoMat.SetTexture("_BaseMap", bt);
+                        if (et) corpLogoMat.SetTexture("_EmissionMap", et);
+                        corpLogoMat.SetColor("_BaseColor", Color.white);
+                        corpLogoMat.SetColor("_EmissionColor", new Color(2.6f, 2.6f, 2.6f, 1f));
+                        corpLogoMat.SetFloat("_NightGlow", night ? 1.2f : 0.25f);
+                        corpLogoMat.SetFloat("_Glow", 0.35f);
+                        corpLogoMat.SetFloat("_RandomLit", 0f);
+                        corpLogoMat.SetFloat("_OutlineWidth", 0f);
+                        corpLogoMat.SetFloat("_RimStrength", 0.06f);
+                    }
+                }
+                if (corpLogoMat)
+                {
+                    int bestR = 0; float bestDot = -9f;
+                    for (int r = 0; r < 4; r++)
+                    {
+                        var nr = Quaternion.Euler(0, 90 * r, 0) * Vector3.forward;
+                        float sc = Vector3.Dot(nr, eyeD);
+                        if (sc > bestDot) { bestDot = sc; bestR = r; }
+                    }
+                    var rotL = Quaternion.Euler(0, 90 * bestR, 0);
+                    var nL = rotL * Vector3.forward;
+                    float faceW = (Mathf.Abs(nL.z) > 0.5f ? hx : hz) * 2f;
+                    float faceD = Mathf.Abs(nL.z) > 0.5f ? hz : hx;
+                    float lw = Mathf.Clamp(faceW * 0.68f, 0.036f, 0.145f), lh = lw / 3.2f;
+                    var topHost = storeys[storeys.Count - 2];
+                    float localY = (storeys[storeys.Count - 1].localPosition.y - topHost.localPosition.y) * 0.55f;
+                    int cell = ((b.seed % 8) + 8) % 8;
+                    int lc = cell % 2, lr = cell / 2;
+                    float u0 = (lc * 512f + 3f) / 1024f, u1 = ((lc + 1) * 512f - 3f) / 1024f;
+                    float v1 = 1f - (lr * 160f + 3f) / 640f, v0 = 1f - ((lr + 1) * 160f - 3f) / 640f;
+                    var lm = new Mesh { name = "corp_logo_" + cell };
+                    float hw = lw * 0.5f, hh = lh * 0.5f;
+                    // 与 CityMeshes.SignQuad 相同绕序：从 +Z 面向看顺时针，+X 在屏幕左（放 u0），不背面剔除且不镜像
+                    lm.SetVertices(new[] { new Vector3(hw, -hh, 0), new Vector3(-hw, -hh, 0), new Vector3(-hw, hh, 0), new Vector3(hw, hh, 0) });
+                    lm.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+                    lm.SetUVs(0, new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
+                    lm.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                    lm.RecalculateBounds();
+                    var posBack = mc + nL * (faceD + 0.0045f) + Vector3.up * localY;
+                    var backGo = Part(topHost, CityMeshes.Box(), CityMaterials.Solid("#14171f"), posBack - Vector3.up * (lh * 0.5f), new Vector3(lw + 0.003f, lh + 0.003f, 0.0035f), "SignCorpBack_" + cell, rotL);
+                    backGo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    var posL = mc + nL * (faceD + 0.0068f) + Vector3.up * localY;
+                    var lgo = Part(topHost, lm, corpLogoMat, posL, Vector3.one, "SignCorpLogo_" + cell, rotL);
+                    lgo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+            }
         }
-        Material shopBoxMat; bool shopBoxEn;
+        Material shopBoxMat, corpLogoMat; bool shopBoxEn;
 
         // ───────── 楼上的涂鸦（11-08 用户：涂鸦可以贴在任何地方，比如贴在楼上）─────────
         // 约三成普通楼：楼顶刷一块大涂鸦（站着俯视城市最显眼）、朝玩家那一侧的侧墙贴海报 / 喷漆。
@@ -1137,12 +1204,25 @@ namespace Monster
             shr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; shr.receiveShadows = false;
         }
 
-        // 电站：一整块（一层），模型 16 × 12 米，等比缩到地块；正面（控制室、电缆沟）朝街
+        // 电站：12-18 VR 模式适当抬高工业基座与变电设备塔架（约 +45% 高度），头显玩家站姿自然垂手即可轻松拍中，无需深弯腰
         void BuildStation(Building b, BuildingView view)
         {
             var st = new GameObject("Storey_0").transform; st.SetParent(view.transform, false);
             float s = Mathf.Min(b.fw / 16f, b.fd / 12f);
-            Part(st, SealMesh("station"), SealMat(b.color), Vector3.zero, Vector3.one * s, "Body", Quaternion.Euler(0, 180, 0));
+            float boost = VrLevels.On ? 1.42f : 1.0f;
+            float baseLift = VrLevels.On ? b.modH * 0.36f : 0f;
+            if (baseLift > 0.001f)
+            {
+                var plinth = Part(st, CityMeshes.Box(), PM("#494c54", 0.0014f), new Vector3(0, -0.002f, 0), new Vector3(b.fw * 1.02f, baseLift + 0.002f, b.fd * 1.02f), "StationPedestal");
+                plinth.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            Part(st, SealMesh("station"), SealMat(b.color), new Vector3(0, baseLift, 0), new Vector3(s, s * boost, s), "Body", Quaternion.Euler(0, 180, 0));
+            if (VrLevels.On)
+            {
+                // 同步抬高逻辑高度，确保手部判定与抬高后的实体模型严格一致
+                b.modH = Mathf.Max(b.modH, baseLift + s * boost * 6.5f);
+                b.tops = new[] { b.modH };
+            }
             view.storeys = new[] { st };
         }
 

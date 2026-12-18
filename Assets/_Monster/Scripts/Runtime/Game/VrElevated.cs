@@ -959,8 +959,9 @@ namespace Monster.Game
                     if (d < limit) limit = d;
                 }
                 float g = NextGap(tr.s, tr.dir); if (g < float.MaxValue) limit = Mathf.Min(limit, g - 0.06f);
-                float want = limit < 0.01f ? 0 : limit < 0.4f ? trainCruise * limit / 0.4f : trainCruise;
-                tr.v = Mathf.MoveTowards(tr.v, want, (want < tr.v ? 1.0f : 0.25f) * dt);
+                // 12-18 战时全城停运：轻轨列车同步平稳刹停在轨道上，方便玩家伸手抓起整节车厢扔飞
+                float want = Traffic.Halt ? 0f : (limit < 0.01f ? 0 : limit < 0.4f ? trainCruise * limit / 0.4f : trainCruise);
+                tr.v = Mathf.MoveTowards(tr.v, want, (want < tr.v ? 0.65f : 0.25f) * dt);
                 if (limit < 0.003f) tr.v = 0;
                 tr.s = Wrap(tr.s + tr.dir * tr.v * dt);
                 PoseTrain(tr);

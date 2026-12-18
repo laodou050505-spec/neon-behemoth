@@ -151,8 +151,8 @@ namespace Monster.Game
                 });
                 MonsterAudio.Play("sfx_clang", pos, 0.32f, 1.35f);
             }
-            // 12-18 附近楼塌/砸地/重物落点触发周边停稳弃车震动防盗警报（急促双闪 + 报警短鸣，VR + MR 通用）
-            float alarmR = VrLevels.On ? 0.65f : 0.35f;
+            // 12-18 附近楼塌/砸地触发小范围停稳弃车震动防盗警报（收紧半径避免半城一起闪双闪）
+            float alarmR = VrLevels.On ? 0.34f : 0.22f;
             if (Traffic.TriggerCarAlarms(pos, alarmR, out var carPos) > 0 && Time.time > carAlarmAudioCd)
             {
                 carAlarmAudioCd = Time.time + 2.2f;

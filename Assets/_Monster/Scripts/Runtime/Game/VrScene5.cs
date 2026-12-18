@@ -12,7 +12,9 @@ namespace Monster.Game
     public class VrDome : MonoBehaviour
     {
         public const float Radius = 8f;
-        Material mat; GameView view; readonly List<Building> towers = new(); readonly float[] slice = { 1, 1, 1, 1 }; readonly bool[] down = new bool[4];
+        /// <summary>12-18 5-1 穹顶实装玩法作用：穹顶现存有效扇区数（0..4），开启时压制玩家怒气回复，每拆 1 座封印塔碎裂一片解除 1/4 压制</summary>
+        public static int ActiveSlices;
+        Material mat, shellMat; GameView view; readonly List<Building> towers = new(); readonly float[] slice = { 1, 1, 1, 1 }; readonly bool[] down = new bool[4];
         public float grow = 1.05f, dim = 1;
         Vector3 center;
 
@@ -24,8 +26,24 @@ namespace Monster.Game
             d.mat = new Material(sh) { name = "vr_dome" };
             go.AddComponent<MeshFilter>().sharedMesh = Mesh(6);
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = d.mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false;
+            // 12-18 增加一层半透明能量防护膜半球壳，让穹顶真正像高能防护罩而非几根干瘪细线（因球内看 Back pass 有 0.24 衰减，需抬高强度才显出清晰光膜与扫描带）
+            var shShell = Shader.Find("Monster/SealShield");
+            if (shShell)
+            {
+                var sg = new GameObject("VrDomeMembrane"); sg.transform.SetParent(go.transform, false);
+                sg.transform.localScale = Vector3.one * (Radius * 2.02f);
+                sg.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Sphere(24, 14);
+                d.shellMat = new Material(shShell) { name = "vr_dome_membrane" };
+                d.shellMat.SetColor("_Color", new Color(0.32f, 0.82f, 1.0f, 1f) * 1.55f);
+                d.shellMat.SetFloat("_GroundY", center.y);
+                d.shellMat.SetFloat("_HexScale", 16f);
+                d.shellMat.SetFloat("_Alpha", 0.96f);
+                var smr = sg.AddComponent<MeshRenderer>(); smr.sharedMaterial = d.shellMat;
+                smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; smr.receiveShadows = false;
+            }
             // 每座塔按它相对玩家的方位归到四片里的哪一片（片 = 以正前方为 0、顺时针每 90° 一片）
             foreach (var t in view.game.city.towers) d.towers.Add(t);
+            ActiveSlices = 4;
             return d;
         }
 
@@ -110,16 +128,34 @@ namespace Monster.Game
                 view.Sparks(p, 18, new Color(0.7f, 0.5f, 1f), 0.6f);
                 MonsterAudio.Play("sfx_shield", t.Base, 0.6f, 0.55f);
             }
+            int aliveS = 0;
             for (int s = 0; s < 4; s++)
             {
-                if (!down[s]) continue;
+                if (!down[s]) { aliveS++; continue; }
                 slice[s] = Mathf.MoveTowards(slice[s], 0, dt / 1.2f);
             }
+            if (aliveS < ActiveSlices && view.game != null)
+            {
+                // 每瓦解一片穹顶扇区，立刻奖励怒气并弹窗提示
+                view.game.AddRage(Cfg.RageMax * (aliveS == 0 ? 0.35f : 0.14f));
+                if (aliveS == 0)
+                {
+                    MonsterAudio.Play("sfx_shield", center + Vector3.up * 2f, 0.95f, 0.65f);
+                    view.Shake(0.28f);
+                }
+            }
+            ActiveSlices = aliveS;
             float fl(int s) => slice[s] > 0 && slice[s] < 1 ? slice[s] * (Mathf.Sin(Time.time * 30) > 0 ? 1 : 0.3f) : slice[s];
             mat.SetVector("_Slice", new Vector4(fl(0), fl(1), fl(2), fl(3)));
             mat.SetFloat("_Grow", grow); mat.SetFloat("_K", dim);
+            if (shellMat)
+            {
+                float avg = (slice[0] + slice[1] + slice[2] + slice[3]) * 0.25f * Mathf.Clamp01(grow);
+                shellMat.SetFloat("_Alpha", 0.96f * avg * dim);
+                shellMat.SetColor("_Color", Color.Lerp(new Color(0.75f, 0.35f, 1f), new Color(0.32f, 0.85f, 1f), avg) * (1.55f * avg));
+            }
         }
-        void OnDestroy() { if (mat) Destroy(mat); }
+        void OnDestroy() { ActiveSlices = 0; if (mat) Destroy(mat); if (shellMat) Destroy(shellMat); }
     }
 
     /// <summary>5-1 开场：穹顶从四面的地平线往上长，在天顶合拢（合拢那一刻顶上一圈火花 + 一声闷响）</summary>

@@ -117,6 +117,51 @@ namespace Monster.Game
             ShatterTinted(t, tint, push, n, pile);
         }
 
+        // ───────── 12-18 编辑器桌面点击全打通（射线直击大桥/隧道/东站/轻轨站/牌坊/雕塑/码头集装箱/岸桥/货轮/街道件/车辆）─────────
+        public bool HitSceneryRay(Ray ray, float maxDist, Vector3 hitVel)
+        {
+            hittables.RemoveAll(x => x == null || x is Object o && !o);
+            foreach (var hb in hittables)
+                if (hb is VrBreakable br && br.HitRay(ray, maxDist, hitVel)) return true;
+            // 2-2 大桥拉索沿射线采样命中
+            if (!bridge && Time.time > bridgeLookT) { bridge = FindAnyObjectByType<VrBridge>(); bridgeLookT = Time.time + 1; }
+            if (bridge)
+            {
+                for (float d = 0.2f; d < maxDist; d += 0.14f)
+                    if (bridge.HitPoint(ray.GetPoint(d), hitVel, 0.08f) > 0) return true;
+            }
+            // 2-1/2-2 码头岸桥、集装箱、靠港货轮、海面船沿射线命中
+            if (Docks)
+            {
+                for (float d = 0.2f; d < maxDist; d += 0.12f)
+                    if (Docks.HitPoint(ray.GetPoint(d), hitVel, 0.09f, 1, 4) > 0) return true;
+            }
+            // 3-1/3-2/3-3 高架桥/轻轨/大屏：用模拟高速手击沿射线点触发
+            foreach (var hb in hittables)
+            {
+                if (hb is VrBreakable) continue;
+                for (float d = 0.25f; d < maxDist; d += 0.18f)
+                {
+                    var simH = new HandIn { palm = ray.GetPoint(d), pos = ray.GetPoint(d), vel = hitVel };
+                    if (hb.HitHand(simH, 2.4f) > 0) return true;
+                }
+            }
+            return false;
+        }
+        public void DesktopClickGround(Ray ray, Vector3 gp, Vector3 hitVel, bool swipe)
+        {
+            if (Docks && Docks.HitPoint(gp + Vector3.up * 0.03f, hitVel, 0.18f, 1, 5) > 0) return;
+            if (swipe)
+            {
+                var flat = hitVel; flat.y = 0; if (flat.sqrMagnitude < 1e-4f) flat = Vector3.forward; flat.Normalize();
+                var simH = new HandIn { palm = gp + Vector3.up * 0.015f, pos = gp + Vector3.up * 0.015f, vel = flat * 2.4f };
+                if (KnockCars(simH) > 0) return;
+            }
+            if (FlattenCars(gp, 0.12f, 2, true) > 0) return;
+            if (BreakStreetProps(gp, 0.14f, hitVel) > 0) return;
+            AddCrater(gp, 0.055f, true);
+        }
+
         // ───────── 手打到场景物件 ─────────
         int HitPropsHand(HandIn h, float speed)
         {
@@ -181,43 +226,45 @@ namespace Monster.Game
         {
             var e = mesh.bounds.extents; var ls = t.lossyScale; float L = e.z * ls.z * 2, W = e.x * ls.x * 2;
             var a = t.position; var b = a; bool found = false;
-            float spin = Random.Range(35f, 75f) * (Random.value < 0.5f ? -1 : 1);
+            float spin = Random.Range(75f, 165f) * (Random.value < 0.5f ? -1 : 1);
             var rb = Quaternion.AngleAxis(spin, Vector3.up) * t.rotation;
-            // 落点：顺着手扫的方向（偏 ±25° / ±50° 也行）推出去 0.9 / 0.6 / 0.3 个车长；整个车身（落地后的朝向）都得在路面上、不碰护盾 / 状态牌，路上不能有车、不能压着停着的车
-            foreach (float k in new[] { 0.9f, 0.6f, 0.3f })
+            // 12-18 升级民用车被撞飞的真实物理反馈：飞出更远（1.8 / 1.3 / 0.8 车长）、更高翻滚弹跳、火星划地、落地焦损冒烟
+            foreach (float k in new[] { 1.85f, 1.35f, 0.9f, 0.5f })
             {
-                foreach (float ang in new[] { 0f, 25f, -25f, 50f, -50f })
+                foreach (float ang in new[] { 0f, 22f, -22f, 45f, -45f })
                 {
                     var c2 = a + Quaternion.AngleAxis(ang, Vector3.up) * dir * (L * k);
                     if (!KnockFits(z, c2, rb, L, W)) continue;
-                    if (Traffic.CarInPath(a, c2, W * 0.5f)) continue;                                    // 路上的车
-                    if (staticCars != null && staticCars.Peek(c2, L * 0.55f, out _)) continue;           // 停着 / 压扁的车
+                    if (Traffic.CarInPath(a, c2, W * 0.5f)) continue;
+                    if (staticCars != null && staticCars.Peek(c2, L * 0.55f, out _)) continue;
                     bool busy = false; foreach (var o in knocks) if ((o.b - c2).sqrMagnitude < (o.r + L * 0.5f + 0.004f) * (o.r + L * 0.5f + 0.004f) || (o.a - c2).sqrMagnitude < (o.r + L * 0.5f) * (o.r + L * 0.5f)) { busy = true; break; }
-                    if (busy) continue;                                                                    // 同一下撞飞的别的车（还在空中）的落点 / 原位
+                    if (busy) continue;
                     b = c2; found = true; break;
                 }
                 if (found) break;
             }
-            if (!found) rb = t.rotation;   // 哪儿都落不下：原地蹦一下（不转，转了会蹭到前后的车）
-            // 12-14 用户：车被撞开不能只是挨了一下，要有反馈 —— 受击那一下：被打的那一侧瞬间瘪进去再弹回来，留一个永久的凹（侧面挨打变窄、车头车尾挨打变短）
+            if (!found) rb = t.rotation;
             var loc = Quaternion.Inverse(t.rotation) * dir; bool side = Mathf.Abs(loc.x) >= Mathf.Abs(loc.z);
             var axis = side ? Vector3.right : Vector3.forward;
-            var dent = side ? new Vector3(0.88f, 0.95f, 1f) : new Vector3(1f, 0.95f, 0.9f);
-            float rollSg = Vector3.Dot(dir, t.right) >= 0 ? -1 : 1;   // 往飞出去的那边侧翻（绕车身纵轴）
-            knocks.Add(new Knock { t = t, a = a, b = b, ra = t.rotation, rb = rb, dur = 0.5f, hop = L * 0.22f, onLane = Traffic.OnAnyLane(b, L * 0.5f), r = e.z * ls.z, hw = W * 0.5f,
-                dir = dir, s0 = t.localScale, dent = dent, axis = axis, roll = rollSg * (side ? Random.Range(22f, 32f) : Random.Range(8f, 14f)) });
-            // 落在车道上：起飞那一刻就登记成障碍（飞的 0.5 秒里后面的车就开始减速，不会开进落点），落地后过会儿被顶到路边
+            var dent = side ? new Vector3(0.80f, 0.90f, 1f) : new Vector3(1f, 0.90f, 0.84f);
+            float rollSg = Vector3.Dot(dir, t.right) >= 0 ? -1 : 1;
+            knocks.Add(new Knock { t = t, a = a, b = b, ra = t.rotation, rb = rb, dur = 0.62f, hop = L * 0.45f, onLane = Traffic.OnAnyLane(b, L * 0.5f), r = e.z * ls.z, hw = W * 0.5f,
+                dir = dir, s0 = t.localScale, dent = dent, axis = axis, roll = rollSg * (side ? Random.Range(55f, 115f) : Random.Range(24f, 48f)) });
+            // 被撞飞的民用车压暗损伤（不再簇新完好）并沿途迸火星、冒白烟、响警报
+            var mr = t.GetComponent<MeshRenderer>();
+            if (mr) { mpb.Clear(); mpb.SetColor("_BaseColor", new Color(0.58f, 0.56f, 0.60f, 1f)); mpb.SetFloat("_NightGlow", 0f); mr.SetPropertyBlock(mpb); }
             if (knocks[^1].onLane) Traffic.Obstacles.Add(new Traffic.Obstacle { t = t, r = e.z * ls.z, foot = new Vector2(e.z * ls.z, W * 0.5f) });
-            // 撞击点（手扫过来的那一侧车身）：火花 + 碎玻璃 + 漆片，顿帧一下、屏幕轻震、钣金闷响
             var hp = a - dir * (side ? W : L) * 0.5f + Vector3.up * L * 0.18f;
-            Sparks(hp, 9, new Color(1f, 0.85f, 0.5f), 0.22f);
-            for (int i = 0; i < 9; i++)
-                shards.Add(new Shard { p = hp + Random.insideUnitSphere * L * 0.1f, v = (dir * 0.6f + Vector3.up * 0.55f + Random.insideUnitSphere * 0.45f) * 0.3f, r = Random.rotation, spin = Random.insideUnitSphere * 18,
-                    s = i % 3 == 2 ? new Vector3(L * 0.05f, L * 0.01f, L * 0.035f) : new Vector3(L * 0.035f, L * 0.004f, L * 0.03f), life = Random.Range(0.45f, 0.75f),
-                    c = i % 3 == 2 ? new Color(0.35f, 0.35f, 0.4f) : new Color(0.75f, 0.92f, 1f, 0.9f) });   // 两片碎玻璃一片漆片 / 塑料件
-            AddDust(a, L * 0.12f);
-            HitStop(0.035f); Shake(0.1f);
-            MonsterAudio.Play("sfx_carcrash", hp, 0.55f, Random.Range(1.05f, 1.2f));
+            Sparks(hp, 14, new Color(1f, 0.85f, 0.45f), 0.28f);
+            for (int i = 0; i < 12; i++)
+                shards.Add(new Shard { p = hp + Random.insideUnitSphere * L * 0.12f, v = (dir * 0.75f + Vector3.up * 0.65f + Random.insideUnitSphere * 0.5f) * 0.34f, r = Random.rotation, spin = Random.insideUnitSphere * 22,
+                    s = i % 3 == 2 ? new Vector3(L * 0.055f, L * 0.012f, L * 0.04f) : new Vector3(L * 0.038f, L * 0.005f, L * 0.032f), life = Random.Range(0.5f, 0.85f),
+                    c = i % 3 == 2 ? new Color(0.32f, 0.32f, 0.38f) : new Color(0.75f, 0.92f, 1f, 0.9f) });
+            AddDust(a, L * 0.18f);
+            AddDust(b, L * 0.14f);
+            HitStop(0.04f); Shake(0.12f);
+            MonsterAudio.Play("sfx_carcrash", hp, 0.65f, Random.Range(0.95f, 1.15f));
+            MonsterAudio.Play("sfx_carhorn", hp, 0.35f, Random.Range(1.05f, 1.25f));
         }
 
         List<Bounds> signBlocks; GameObject signGo;

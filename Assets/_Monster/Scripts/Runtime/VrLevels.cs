@@ -126,7 +126,7 @@ namespace Monster
             {
                 id = "3-1", name = "五岔路口", skyline = "hub",
                 holes = new[] { new Vector2Int(4, 4) },
-                clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6), new Vector2Int(2, 6), new Vector2Int(1, 6), new Vector2Int(0, 6) },   // 12-18 东西双互通大匝道绿地空街区
+                clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6), new Vector2Int(6, 7), new Vector2Int(2, 6), new Vector2Int(1, 6), new Vector2Int(0, 6), new Vector2Int(2, 7) },   // 12-18 东西双互通大匝道全线弯道街区完整清退（含 (6,7)/(2,7) 彻底杜绝匝道穿楼）
                 towers = new[] { new Vector2Int(3, 7), new Vector2Int(7, 4), new Vector2Int(2, 3), new Vector2Int(4, 2) },   // 不挨着高架线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(3, 4), new Vector2Int(4, 3) },
                 rules = 5, time = "night", seal = 115, armor = 3, tip = "高架一跨一跨都能打断：砸塌了砸到底下的车",
