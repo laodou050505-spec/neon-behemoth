@@ -940,7 +940,7 @@ namespace Monster.Game
                     m.check -= dt;
                     if (m.check <= 0 || m.vy != 0)
                     {
-                        m.check = 0.25f;
+                        m.check = 0.06f;
                         float gy = m.z != null ? m.z.origin.y : 0;
                         float sup = SupportInfo(m.z, m.p, gy, out var host, out var hc, out float hhw, out float hhd);
                         if (sup > gy + 0.003f && host != null)
@@ -991,6 +991,7 @@ namespace Monster.Game
             }
             foreach (var m in mounds)
             {
+                if (m.vy != 0) continue;
                 float gy = m.z != null ? m.z.origin.y : 0;
                 float sup = SupportInfo(m.z, m.p, gy, out var host, out var hc, out float hhw, out float hhd);
                 if (m.p.y > sup + 0.01f) { badMound++; continue; }

@@ -372,8 +372,48 @@ namespace Monster.Game
                 Bx(lo, new Vector3(x, yp + 0.059f, zf - 0.012f), new Vector3(0.019f, 0.008f, 0.012f), dark);
                 Bx(lo, new Vector3(x, yp + 0.0545f, zf - 0.012f), new Vector3(0.015f, 0.0016f, 0.009f), lamp);
             }
+            // 12-18 性能守门：将钟楼上下两段 200+ 精雕小零件按材质原地合批为 ~10 个 Mesh（跳过 TextMeshPro），大幅降低 1-1 SetPass
+            CombineByMaterial(lo);
+            CombineByMaterial(up);
             Breakable(view, builder, c.y, (lo, 6, new Color(0.55f, 0.42f, 0.36f), 0.9f), (up, 4, new Color(0.6f, 0.57f, 0.5f), 0.7f));
             return true;
+        }
+
+        static void CombineByMaterial(Transform root)
+        {
+            var groups = new Dictionary<Material, List<CombineInstance>>();
+            var kill = new List<GameObject>();
+            var inv = root.worldToLocalMatrix;
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+            {
+                if (!mf.sharedMesh || mf.GetComponent<TextMeshPro>()) continue;
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (!mr || !mr.sharedMaterial) continue;
+                if (!groups.TryGetValue(mr.sharedMaterial, out var list)) groups[mr.sharedMaterial] = list = new List<CombineInstance>();
+                list.Add(new CombineInstance { mesh = mf.sharedMesh, transform = inv * mf.transform.localToWorldMatrix });
+                kill.Add(mf.gameObject);
+            }
+            foreach (var kv in groups)
+            {
+                if (kv.Value.Count <= 1) continue;
+                var mesh = new Mesh { name = root.name + "_merged" };
+                mesh.CombineMeshes(kv.Value.ToArray(), true, true);
+                mesh.RecalculateBounds();
+                var go = new GameObject("Merged_" + kv.Key.name); go.transform.SetParent(root, false);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = kv.Key;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            foreach (var kv in groups)
+            {
+                if (kv.Value.Count <= 1) continue;
+                foreach (var g in kill)
+                {
+                    if (!g) continue;
+                    var mr = g.GetComponent<MeshRenderer>();
+                    if (mr && mr.sharedMaterial == kv.Key) Object.DestroyImmediate(g);
+                }
+            }
         }
 
         // ════════ 1-2 海湾大道：横跨正前方大道的路名龙门架（两根立柱 + 桁架横梁 + 绿底白字反光牌 + 三盏照牌灯）════════
