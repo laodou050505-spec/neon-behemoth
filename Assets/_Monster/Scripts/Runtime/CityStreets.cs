@@ -852,10 +852,21 @@ namespace Monster
             var rv = new GameObject("River"); rv.transform.SetParent(t, false);
             rv.AddComponent<MeshFilter>().sharedMesh = m;
             var rr = rv.AddComponent<MeshRenderer>(); rr.sharedMaterial = mat; rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            // 码头岸壁：沿岸一道石砌岸沿（顶面浅色、立面深色）+ 系缆桩 + 轮胎护舷
-            var quay = PM("#b9b0a2", 0.0016f); var quayDark = PM("#6b625a", 0.0012f);
+            // 码头岸壁：沿岸一道石砌岸沿 + 12-18 补齐铸铁系缆桩、黑色橡胶防撞护舷与高杆码头探照灯塔（静合批零增 DrawCall）
+            var quay = PM("#9c9589", 0.0016f); var quayDark = PM("#524d47", 0.0012f);
             Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb - 0.004f, 0), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.006f, 0.008f), "QuayEdge", Face(z, Vector2.up));
             Part(t, CityMeshes.Box(), quayDark, z.Point(z.w / 2, wb + 0.0008f, -0.002f), new Vector3(riverStrip ? z.w : sea ? z.w + 40 : z.w + 0.06f, 0.0075f, 0.0016f), "QuayWall", Face(z, Vector2.up));
+            if (docks && !riverStrip)
+            {
+                var iron = PM("#2b2e34", 0.001f); var floodLit = CityMaterials.Glow("#ffe8b8", 2.2f);
+                for (float ax = 0.24f; ax < z.w - 0.14f; ax += 0.50f)
+                {
+                    if (!Free(z, ax, wb - 0.016f, 0.012f, 0.012f)) continue;
+                    Part(t, CityMeshes.Cylinder(6), iron, z.Point(ax, wb - 0.015f, 0.006f), new Vector3(0.005f, 0.16f, 0.005f), "MastPole");
+                    Part(t, CityMeshes.Box(), iron, z.Point(ax, wb - 0.015f, 0.164f), new Vector3(0.026f, 0.006f, 0.007f), "MastBar", Face(z, Vector2.up));
+                    Part(t, CityMeshes.Box(), floodLit, z.Point(ax, wb - 0.012f, 0.160f), new Vector3(0.021f, 0.0045f, 0.004f), "MastLamp", Face(z, Vector2.up));
+                }
+            }
             if (farShore)
             {   // 对岸岸沿：和这边同一种石砌岸沿（顶面在对岸陆地那侧、立面朝海）
                 Part(t, CityMeshes.Box(), quay, z.Point(z.w / 2, wb + wid + 0.004f, 0), new Vector3(z.w + 80, 0.006f, 0.008f), "FarQuayEdge", Face(z, Vector2.up));
@@ -987,7 +998,8 @@ namespace Monster
         // ───────── 车 ─────────
         // 所有车共用一个材质：颜色从 16×1 的色板贴图取（每个部件的 UV 指向色板上一个像素），车灯在色板的自发光图里，夜里亮。
         // 一辆车 = 一个网格 + 一个材质 = 一次绘制，几百辆车也扛得住。
-        static readonly string[] CarColors = { "#f4f4f2", "#1e1f24", "#d2333a", "#2fb5a8", "#f2c53a", "#ff6fb0", "#a9b3bd", "#2f6fd6", "#7a3fbf" };
+        // 12-18 写实都市车漆 & 海运做旧集装箱色板（彻底去除荧光芭比粉/亮紫/薄荷青玩具色）
+        static readonly string[] CarColors = { "#dfe3e8", "#23262c", "#963034", "#2c5a52", "#d6a42b", "#4e5662", "#8e96a0", "#274b78", "#614c3e" };
         const int PGlass = 9, PTyre = 10, PHead = 11, PTail = 12, PTaxi = 13, PTrim = 14, PChrome = 15;
         Material carMat;
 

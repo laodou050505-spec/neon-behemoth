@@ -375,8 +375,35 @@ namespace Monster.Game
             // 12-18 性能守门：将钟楼上下两段 200+ 精雕小零件按材质原地合批为 ~10 个 Mesh（跳过 TextMeshPro），大幅降低 1-1 SetPass
             CombineByMaterial(lo);
             CombineByMaterial(up);
+            // 12-18 同步美化 1-1 正中状态牌下方的光秃灰水泥广场 (4,6)（欧式石砖拼花 + 四角绿篱花坛 + 中央小石钵喷泉 + 复古木铁长椅，避开立牌两柱）
+            BuildClockCenterPlaza(t, stone, stoneL, stoneD, M("#366b3c"), M("#5c422c"), M("#3b88a8"));
             Breakable(view, builder, c.y, (lo, 6, new Color(0.55f, 0.42f, 0.36f), 0.9f), (up, 4, new Color(0.6f, 0.57f, 0.5f), 0.7f));
             return true;
+        }
+
+        static void BuildClockCenterPlaza(Transform parent, Material stone, Material stoneL, Material stoneD, Material hedge, Material wood, Material water)
+        {
+            var pz = Group(parent, "ClockCenterPlaza");
+            pz.SetPositionAndRotation(W(0, 1.20f, 0), Q);
+            // 石砖拼花台座 + 十字浅色步道
+            Bx(pz, new Vector3(0, 0.0025f, 0), new Vector3(0.35f, 0.005f, 0.35f), stoneD);
+            Bx(pz, new Vector3(0, 0.0055f, 0), new Vector3(0.32f, 0.003f, 0.072f), stoneL);
+            Bx(pz, new Vector3(0, 0.0055f, 0), new Vector3(0.072f, 0.003f, 0.32f), stoneL);
+            // 中央小石钵喷泉（避开左右立牌铁柱）
+            Cy(pz, new Vector3(0, 0.005f, 0), 0.082f, 0.014f, stone, default, 12);
+            Cy(pz, new Vector3(0, 0.017f, 0), 0.068f, 0.003f, water, default, 12);
+            Cy(pz, new Vector3(0, 0.018f, 0), 0.016f, 0.026f, stoneL, default, 8);
+            Cy(pz, new Vector3(0, 0.042f, 0), 0.036f, 0.007f, stone, default, 10, 0.65f);
+            // 四块角落规整绿篱花坛 + 木长椅（避开 x = ±0.095, z = 0 附近的立牌铁柱）
+            foreach (float sx in new[] { -0.115f, 0.115f })
+                foreach (float sz in new[] { -0.115f, 0.115f })
+                {
+                    Bx(pz, new Vector3(sx, 0.009f, sz), new Vector3(0.090f, 0.010f, 0.090f), stone);
+                    Bx(pz, new Vector3(sx, 0.019f, sz), new Vector3(0.072f, 0.014f, 0.072f), hedge);
+                }
+            foreach (float sz in new[] { -0.065f, 0.065f })
+                Bx(pz, new Vector3(0, 0.012f, sz), new Vector3(0.042f, 0.007f, 0.011f), wood);
+            CombineByMaterial(pz);
         }
 
         static void CombineByMaterial(Transform root)

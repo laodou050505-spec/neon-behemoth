@@ -32,8 +32,8 @@ namespace Monster.Game
             var tower = builder.ModuleTower(Style, null, W(X, Y, 0), -F, Sw, TowerH, 9017, out float frontZ, out float topY, "HqTower");
             if (!tower) return null;
             Top = W(X, Y, 0) + Vector3.up * topY;
-            // 大屏的铁框（屏幕本身是单独一块，见 HqScreen）
-            const float SW = 0.27f, SH = 0.3f, S0 = 0.42f; float face = Y - frontZ - 0.004f;
+            // 大屏的铁框（屏幕贴图 hq_corp/hq_alert 为 1024×1024 1:1，严格保持正方形零拉伸变形）
+            const float SW = 0.27f, SH = 0.27f, S0 = 0.435f; float face = Y - frontZ - 0.004f;
             mb.Box(W(X, face - 0.012f, S0 - 0.012f), q, new Vector3(SW + 0.024f, SH + 0.024f, 0.022f), VrElevated.CConcD);
             mb.Box(W(X, face - 0.024f, S0 - 0.03f), q, new Vector3(0.05f, 0.018f, 0.02f), VrElevated.CSteel);   // 底下的检修托架
 
@@ -50,6 +50,10 @@ namespace Monster.Game
             scr.Make(W(X, face - 0.024f, S0 + SH * 0.5f), Quaternion.LookRotation(F, Vector3.up), SW, SH);
             Register(builder, g, z, tower, root.transform.Find("ScreenFrame"), scr.transform, S0 + SH * 0.5f);
             builder.ClearTreesWhere((p, r) => { var v = new Vector2(Vector3.Dot(p - C, R), Vector3.Dot(p - C, F)); return Mathf.Abs(v.x - X) < 0.2f + r && Mathf.Abs(v.y - Y) < 0.2f + r; });
+            // 12-18 地方实景补强：4-1 红砖厂烟囱/储罐/管廊；4-2/5-2 总部中轴水景雕塑广场
+            string lid = VrLevels.Cur != null ? VrLevels.Cur.id : "";
+            if (lid == "4-1") BuildFactoryProps(root.transform, builder, g, q);
+            else if (lid == "4-2" || lid == "5-2") BuildHqPlaza(root.transform, builder, g, q);
             return scr;
         }
 
@@ -87,6 +91,182 @@ namespace Monster.Game
             // 12-18 总部大型能量护盾 + 所有防御塔能量连线（全部塔倒下前保护总部，单塔倒断线削弱，末塔倒 0.65s 预警碎裂）
             if (city.towers.Count > 0)
                 Shield = VrHqShield.Make(tower.parent, g, bd, hs, tower.position, Sw, tops[^1]);
+        }
+
+        /// <summary>4-1 红砖厂工业实景：在总部前 (4,6) 街区左右两翼添建高耸红砖烟囱（冒烟）、银灰储罐群与架空钢制管廊，可破坏、仅增 2 个合并网格</summary>
+        static void BuildFactoryProps(Transform root, CityBuilder builder, GameView view, Quaternion q)
+        {
+            var fac = new GameObject("FactoryProps"); fac.transform.SetParent(root, false);
+            var matBrick = CityMaterials.Solid("#7f3a2c");
+            var matTank = CityMaterials.Solid("#9ea7b2");
+            var smokeTops = new List<Vector3>();
+
+            // 左右两翼工业区（|x| 在 0.11..0.18，y 在 1.05..1.35，完全在 (4,6) 街区内且彻底留空中轴视线）
+            void BuildWing(float sx, float chimH, bool horizontalTanks)
+            {
+                var wing = new GameObject(sx < 0 ? "FactoryWingL" : "FactoryWingR"); wing.transform.SetParent(fac.transform, false);
+                var mbW = new VrElevated.MB();
+                // 1) 红砖大烟囱：石砌方座 + 多节收细红砖筒身 + 三道黑色铁箍 + 顶部烟熏黑口
+                float cx = sx * 0.158f, cy = sx < 0 ? 1.24f : 1.30f;
+                mbW.Box(W(cx, cy, 0f), q, new Vector3(0.056f, 0.045f, 0.056f), VrElevated.CConcD);
+                var chimGo = new GameObject("ChimneyBrick"); chimGo.transform.SetParent(wing.transform, false);
+                chimGo.transform.SetPositionAndRotation(W(cx, cy, 0.045f), Quaternion.identity);
+                chimGo.transform.localScale = new Vector3(0.036f, chimH, 0.036f);
+                chimGo.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(12, 0.62f);
+                var cr = chimGo.AddComponent<MeshRenderer>(); cr.sharedMaterial = matBrick; cr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                for (int ri = 0; ri < 3; ri++)
+                {
+                    float f = 0.25f + ri * 0.28f;
+                    float w = Mathf.Lerp(0.039f, 0.026f, f);
+                    mbW.Box(W(cx, cy, 0.045f + chimH * f), q, new Vector3(w, 0.005f, w), VrElevated.CDark);
+                }
+                mbW.Box(W(cx, cy, 0.045f + chimH - 0.004f), q, new Vector3(0.026f, 0.012f, 0.026f), VrElevated.CDark);
+                smokeTops.Add(W(cx, cy, 0.045f + chimH + 0.014f));
+
+                // 2) 工业储罐群（左翼立式圆罐 2 座 / 右翼卧式压力罐 2 座）
+                float ty0 = 1.07f;
+                if (!horizontalTanks)
+                {
+                    for (int ti = 0; ti < 2; ti++)
+                    {
+                        float tx = sx * (0.115f + ti * 0.055f);
+                        var tk = new GameObject("TankV" + ti); tk.transform.SetParent(wing.transform, false);
+                        tk.transform.SetPositionAndRotation(W(tx, ty0, 0.008f), Quaternion.identity);
+                        tk.transform.localScale = new Vector3(0.044f, 0.088f, 0.044f);
+                        tk.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(12, 1f);
+                        var tr = tk.AddComponent<MeshRenderer>(); tr.sharedMaterial = matTank; tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                        mbW.Box(W(tx, ty0, 0f), q, new Vector3(0.050f, 0.009f, 0.050f), VrElevated.CConcD);
+                        mbW.Box(W(tx, ty0, 0.096f), q, new Vector3(0.042f, 0.004f, 0.042f), VrElevated.CSteel);
+                    }
+                }
+                else
+                {
+                    for (int ti = 0; ti < 2; ti++)
+                    {
+                        float ty = ty0 + ti * 0.068f;
+                        mbW.Box(W(sx * 0.145f, ty, 0f), q, new Vector3(0.072f, 0.014f, 0.020f), VrElevated.CConcD);
+                        mbW.Box(W(sx * 0.145f, ty, 0.014f), q, new Vector3(0.076f, 0.036f, 0.034f), VrElevated.CSteel);
+                        mbW.Box(W(sx * 0.145f, ty, 0.050f), q, new Vector3(0.066f, 0.004f, 0.008f), VrElevated.CDark);
+                    }
+                }
+
+                // 3) 架空工业钢制管廊（双柱钢架 + 三根并排主管道 + 暖光厂区灯）
+                float px = sx * 0.128f;
+                foreach (float py in new[] { 1.07f, 1.18f, 1.29f })
+                {
+                    mbW.Box(W(px - 0.018f, py, 0f), q, new Vector3(0.005f, 0.105f, 0.005f), VrElevated.CDark);
+                    mbW.Box(W(px + 0.018f, py, 0f), q, new Vector3(0.005f, 0.105f, 0.005f), VrElevated.CDark);
+                    mbW.Box(W(px, py, 0.102f), q, new Vector3(0.044f, 0.005f, 0.006f), VrElevated.CDark);
+                }
+                for (int pi = -1; pi <= 1; pi++)
+                    mbW.Beam(W(px + pi * 0.012f, 1.05f, 0.112f), W(px + pi * 0.012f, 1.32f, 0.112f), 0.007f, 0.007f, pi == 0 ? VrElevated.CConc : VrElevated.CSteel);
+                mbW.Box(W(px, 1.18f, 0.098f), q, new Vector3(0.014f, 0.004f, 0.008f), VrElevated.CLamp);
+
+                var mgo = new GameObject("SteelMesh"); mgo.transform.SetParent(wing.transform, false);
+                mgo.AddComponent<MeshFilter>().sharedMesh = mbW.Make("fac_wing_" + (sx < 0 ? "l" : "r"));
+                var mr = mgo.AddComponent<MeshRenderer>(); mr.sharedMaterial = VrElevated.LitMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+
+            BuildWing(-1f, 0.36f, false);
+            BuildWing(1f, 0.31f, true);
+
+            var sm = fac.AddComponent<VrFactorySmoke>();
+            sm.view = view; sm.tops = smokeTops.ToArray();
+
+            if (view)
+            {
+                var br = VrBreakable.Make("FactoryBreak", view, builder, C.y); br.transform.SetParent(fac.transform, true);
+                foreach (Transform ch in fac.transform)
+                {
+                    if (ch == br.transform) continue;
+                    var pc = br.Add(ch.name, ch.GetComponentsInChildren<Renderer>(), 3, new Color(0.56f, 0.38f, 0.32f));
+                    if (pc != null) pc.solid = 0.55f;
+                }
+                br.Done();
+            }
+        }
+
+        /// <summary>4-2 / 5-2 总部正前方 (4,5) 与 (4,6) 中轴广场：石砖拼花台座 + 八边形微光水景池 + 双翼金属地标雕塑 + 绿化树池</summary>
+        static void BuildHqPlaza(Transform root, CityBuilder builder, GameView view, Quaternion q)
+        {
+            var plaza = new GameObject("HqPlaza"); plaza.transform.SetParent(root, false);
+            var mb = new VrElevated.MB();
+            var matGreen = CityMaterials.Solid("#2d6640");
+            var greens = new List<CombineInstance>();
+            void AddGreen(Vector3 p, Vector3 sz) => greens.Add(new CombineInstance { mesh = CityMeshes.Box(), transform = Matrix4x4.TRS(p, q, sz) });
+
+            // 1) (4,5) 中心水景雕塑广场（y = 0.60，完全在街区 [-0.19,0.19]×[0.41,0.79] 内，低矮不挡总部大屏）
+            const float y0 = 0.60f;
+            mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.005f, 0.36f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.005f), q, new Vector3(0.33f, 0.004f, 0.33f), VrElevated.CTile);
+            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.165f, 0.012f, 0.165f), VrElevated.CConc);
+            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.140f, 0.004f, 0.140f), VrElevated.CGlass);
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.146f, 0.002f, 0.005f), VrElevated.CLedCyan);
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.005f, 0.002f, 0.146f), VrElevated.CLedCyan);
+            // 中央现代几何双翼不锈钢地标雕塑（总高 0.168m，绝不挡总部大屏）
+            mb.Box(W(0, y0, 0.018f), q, new Vector3(0.048f, 0.018f, 0.048f), VrElevated.CDark);
+            mb.Beam(W(-0.016f, y0, 0.034f), W(-0.042f, y0, 0.145f), 0.013f, 0.013f, VrElevated.CSteel);
+            mb.Beam(W(0.016f, y0, 0.034f), W(0.042f, y0, 0.145f), 0.013f, 0.013f, VrElevated.CSteel);
+            mb.Beam(W(-0.042f, y0, 0.145f), W(0f, y0, 0.168f), 0.011f, 0.011f, VrElevated.CLedCyan);
+            mb.Beam(W(0.042f, y0, 0.145f), W(0f, y0, 0.168f), 0.011f, 0.011f, VrElevated.CLedCyan);
+            foreach (float sx in new[] { -0.125f, 0.125f })
+                foreach (float sy in new[] { -0.125f, 0.125f })
+                {
+                    mb.Box(W(sx, y0 + sy, 0.009f), q, new Vector3(0.070f, 0.010f, 0.070f), VrElevated.CConcD);
+                    AddGreen(W(sx, y0 + sy, 0.019f), new Vector3(0.056f, 0.014f, 0.056f));
+                    mb.Box(W(sx * 0.70f, y0 + sy * 0.70f, 0.009f), q, new Vector3(0.008f, 0.022f, 0.008f), VrElevated.CDark);
+                    mb.Box(W(sx * 0.70f, y0 + sy * 0.70f, 0.031f), q, new Vector3(0.008f, 0.006f, 0.008f), VrElevated.CLamp);
+                }
+
+            // 2) (4,6) 总部前庭迎宾石砖步道 + 两侧对称树池与地灯（y = 1.20）
+            const float y1 = 1.20f;
+            mb.Box(W(0, y1, 0f), q, new Vector3(0.35f, 0.005f, 0.35f), VrElevated.CConcD);
+            mb.Box(W(0, y1, 0.005f), q, new Vector3(0.14f, 0.004f, 0.34f), VrElevated.CTile);
+            foreach (float sx in new[] { -0.125f, 0.125f })
+            {
+                mb.Box(W(sx, y1, 0.005f), q, new Vector3(0.075f, 0.011f, 0.24f), VrElevated.CConc);
+                AddGreen(W(sx, y1, 0.016f), new Vector3(0.058f, 0.013f, 0.21f));
+                foreach (float dy in new[] { -0.095f, 0.095f })
+                {
+                    mb.Box(W(sx * 0.65f, y1 + dy, 0.009f), q, new Vector3(0.007f, 0.020f, 0.007f), VrElevated.CDark);
+                    mb.Box(W(sx * 0.65f, y1 + dy, 0.029f), q, new Vector3(0.007f, 0.005f, 0.007f), VrElevated.CLedCyan);
+                }
+            }
+
+            var mainGo = new GameObject("PlazaMain"); mainGo.transform.SetParent(plaza.transform, false);
+            mainGo.AddComponent<MeshFilter>().sharedMesh = mb.Make("hq_plaza_main");
+            var mr1 = mainGo.AddComponent<MeshRenderer>(); mr1.sharedMaterial = VrElevated.LitMat; mr1.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            var gm = new Mesh { name = "hq_plaza_green" }; gm.CombineMeshes(greens.ToArray(), true, true); gm.RecalculateBounds();
+            var greenGo = new GameObject("PlazaGreen"); greenGo.transform.SetParent(plaza.transform, false);
+            greenGo.AddComponent<MeshFilter>().sharedMesh = gm;
+            var mr2 = greenGo.AddComponent<MeshRenderer>(); mr2.sharedMaterial = matGreen; mr2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            if (view)
+            {
+                var br = VrBreakable.Make("HqPlazaBreak", view, builder, C.y); br.transform.SetParent(plaza.transform, true);
+                var pc = br.Add("PlazaSculpture", new Renderer[] { mr1, mr2 }, 4, new Color(0.55f, 0.62f, 0.68f));
+                if (pc != null) pc.solid = 0.25f;
+                br.Done();
+            }
+        }
+    }
+
+    /// <summary>4-1 红砖厂烟囱顶部袅袅工业细烟（复用 FxBatch 粒子，0 新增材质）</summary>
+    public class VrFactorySmoke : MonoBehaviour
+    {
+        public GameView view;
+        public Vector3[] tops;
+        float cd;
+        int cur;
+        void Update()
+        {
+            if (!view || view.paused || tops == null || tops.Length == 0) return;
+            cd -= Time.deltaTime;
+            if (cd > 0) return;
+            cd = 0.42f;
+            var p = tops[cur++ % tops.Length];
+            view.AddDust(p + new Vector3(Random.Range(-0.006f, 0.006f), 0.01f, Random.Range(-0.006f, 0.006f)), 0.024f);
         }
     }
 

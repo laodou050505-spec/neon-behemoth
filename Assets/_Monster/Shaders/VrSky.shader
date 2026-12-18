@@ -137,30 +137,12 @@ Shader "Monster/VrSky"
                 float azs = az + _Time.y * 0.0006;                             // 云堆极慢地横移
                 float4 bn = Bank(azs, h, 34.0, 0.075, 0.13, 3.1 + _Seed, saturate(prob * 1.2 + 0.3));
                 float4 bf = Bank(azs * 1.0 + 0.37, h, 52.0, 0.045, 0.07, 9.7 + _Seed, saturate(prob * 1.3 + 0.45));
-                // 头顶散云
-                float2 q = d.xz / (hp + 0.4) * _CloudScale * 2.4;   // 分母大：低处的云不被透视压成扁盘（_CloudStretch 是旧卷云用的，圆团云不拉伸 —— 拉了会变成竖着的花生）
-                q += _Time.y * float2(0.004, 0.0015) + _Seed;
-                float2 cell = floor(q), fq = q - cell, o0 = step(0.5, fq) - 1.0;
-                float best = 9, second = 9;
-                [unroll] for (int cy = 0; cy < 2; cy++) [unroll] for (int cx = 0; cx < 2; cx++)
-                {
-                    float2 g = cell + o0 + float2(cx, cy);
-                    if (H2(g).x > prob) continue;
-                    float2 axis = normalize(H2(g + 5.5) - 0.5 + 1e-4);   // 这一簇的走向
-                    [unroll] for (int k = 0; k < 5; k++)
-                    {
-                        float2 hk = H2(g + k * 7.31 + 0.5);
-                        float along = (k - 2) * 0.13 + (hk.x - 0.5) * 0.06;  // 沿走向排开的五团，中间大两头小
-                        float2 ci = g + 0.5 + axis * along + float2(-axis.y, axis.x) * (hk.y - 0.5) * 0.12;
-                        float dd = length(q - ci) - (0.07 + 0.07 * (1.0 - abs(k - 2) * 0.35) + 0.05 * H2(g + k * 3.7 + 1.9).x);
-                        if (dd < best) { second = best; best = dd; } else second = min(second, dd);
-                    }
-                }
-                best += (N(q * 0.9) - 0.5) * 0.04 - 0.012 * abs(sin(atan2(fq.y - 0.5, fq.x - 0.5) * 7.0 + q.x * 3.0));   // 边上一圈小鼓包
-                float ov = smoothstep(0.01, -0.01, best) * smoothstep(0.16, 0.32, h);
-                float ovDepth = saturate(-best / 0.14);
-                float ovShade = Cel(0.3 + 0.38 * (1.0 - ovDepth) + 0.28 * (exp(-hp * 3.0)) + 0.3 * moonSide * step(-0.025, best));
-                half3 ovCol = lerp(_CloudDark.rgb, _CloudLit.rgb, 0.35 + 0.65 * ovShade);   // 头顶的云不画折线（会画成一圈圈套环），体积靠中间暗、边亮
+                // 12-18 柔和自然头顶夜空云层（多频噪声柔和羽化，彻底去除硬圆饼块）
+                float2 q = d.xz / (hp + 0.45) * _CloudScale * 1.9 + _Time.y * float2(0.003, 0.0012) + _Seed;
+                float cn = N(q * 0.65) * 0.55 + N(q * 1.45 + 0.37) * 0.30 + N(q * 3.1 - 0.21) * 0.15;
+                float ov = smoothstep(0.56 - prob * 0.16, 0.74 - prob * 0.12, cn) * smoothstep(0.14, 0.38, h) * 0.72;
+                float ovShade = smoothstep(0.25, 0.85, cn * 0.7 + exp(-hp * 2.8) * 0.3 + moonSide * 0.2);
+                half3 ovCol = lerp(_CloudDark.rgb, _CloudLit.rgb, 0.25 + 0.65 * ovShade);
                 // 云堆的颜色
                 half3 bnCol = BankCol(bn, h, moonSide);
                 half3 bfCol = lerp(BankCol(bf, h, moonSide), _Horizon.rgb + _Glow.rgb * 0.6 * _Haze, 0.45);

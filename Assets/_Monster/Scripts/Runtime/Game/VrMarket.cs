@@ -27,12 +27,15 @@ namespace Monster.Game
 
         static readonly Color Bulb = new(1f, 0.62f, 0.26f), BulbOff = new(0.2f, 0.15f, 0.1f);
         static readonly Color Dark = new(0.08f, 0.06f, 0.09f), HintC = new(0.55f, 1f, 0.95f);
-        static readonly Color EmisOn = new(1.95f, 1.95f, 1.95f, 1f);
+        static readonly Color EmisOn = new(2.25f, 2.25f, 2.25f, 1f);
 
         GameView view; MonsterGame game; Vector3 C;
-        Material matBox, matBlade, matFrame, matWire, matBulb, matHint;
+        Material matBox, matBlade, matFrame, matWire, matBulb, matHint, matStallTarp;
+        readonly List<Vector3> steamPts = new();
+        float steamCd;
+        int steamCursor;
         Transform sharedHint; MeshRenderer[] sharedHintRs;
-        readonly MaterialPropertyBlock mpb = new();
+        MaterialPropertyBlock mpb; // 不能在 MonoBehaviour 字段初始化器里 new
         int boxCursor, bladeCursor;
 
         public int Count => signs.Count;
@@ -50,7 +53,7 @@ namespace Monster.Game
             m.SetColor("_BaseColor", Color.white);
             m.SetColor("_EmissionColor", EmisOn);
             m.SetFloat("_NightGlow", 1f);
-            m.SetFloat("_Glow", 0.22f);
+            m.SetFloat("_Glow", 0.28f);
             m.SetFloat("_RandomLit", 0f);
             m.SetFloat("_OutlineWidth", 0f);
             m.SetFloat("_RimStrength", 0.08f);
@@ -226,13 +229,156 @@ namespace Monster.Game
             foreach (var st in m.strs) { st.dist = Vector3.Distance(new Vector3(st.mid.x, 0, st.mid.z), new Vector3(c.x, 0, c.z)); m.SetBulbColor(st, lit ? Bulb * 1.3f : BulbOff); if (lit) st.litAt = -99; }
             foreach (var s in m.signs) m.SetPower(s, lit ? 1 : 0);
             if (lit) foreach (var s in m.signs) s.litAt = -99;
+            // 12-18 夜市地面大排档摊棚 + 折叠桌凳 + 暖光小吃推车 + 烤串热气（合并为 2 个静态 Mesh，仅 +2 DrawCall）
+            m.BuildNightStalls(city, boxes, Free, c, u, v, step, rng);
             if (view) view.propSources.Add(m);
-            Debug.Log($"[怪兽][VR] 夜市招牌（2K图集合批版）：{n} 块，灯泡串 {ns} 根");
+            Debug.Log($"[怪兽][VR] 夜市招牌（2K图集合批版）：{n} 块，灯泡串 {ns} 根，烤串热气点 {m.steamPts.Count} 处");
             return m;
+        }
+
+        void BuildNightStalls(CityLayout city, Dictionary<int, (Vector3 mn, Vector3 mx)> boxes, System.Func<Vector3, int, bool> free, Vector3 c, Vector3 u, Vector3 v, float step, System.Random rng)
+        {
+            VrElevated.EnsureMats();
+            var pal = new Texture2D(4, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "stall_tarp_pal" };
+            pal.SetPixel(0, 0, CityMaterials.Hex("#c43830")); // 夜市红棚
+            pal.SetPixel(1, 0, CityMaterials.Hex("#2e68ad")); // 蓝棚
+            pal.SetPixel(2, 0, CityMaterials.Hex("#df7828")); // 暖橙遮阳棚
+            pal.SetPixel(3, 0, CityMaterials.Hex("#dcd0ae")); // 帆布米白棚
+            pal.Apply();
+            matStallTarp = new Material(CityMaterials.Toon) { name = "market_stall_tarp" };
+            matStallTarp.SetTexture("_BaseMap", pal);
+            matStallTarp.SetFloat("_OutlineWidth", 0.0012f);
+
+            var mbFrame = new VrElevated.MB();
+            var tv = new List<Vector3>(); var tn = new List<Vector3>(); var tuv = new List<Vector2>(); var tt = new List<int>();
+            void AddTarpBox(Vector3 p, Quaternion q, Vector3 sz, int colIdx)
+            {
+                var cu = new Vector2((colIdx + 0.5f) / 4f, 0.5f);
+                Vector3 X = q * Vector3.right * (sz.x * 0.5f), Y = q * Vector3.up * sz.y, Z = q * Vector3.forward * (sz.z * 0.5f);
+                Vector3 c0 = p - X - Z, c1 = p + X - Z, c2 = p + X + Z, c3 = p - X + Z;
+                void Q4(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 nn)
+                {
+                    int k = tv.Count;
+                    tv.Add(a); tv.Add(b); tv.Add(c); tv.Add(d);
+                    for (int i = 0; i < 4; i++) { tn.Add(nn); tuv.Add(cu); }
+                    var f = Vector3.Cross(b - a, c - a);
+                    if (Vector3.Dot(f, nn) < 0) { tt.Add(k); tt.Add(k + 2); tt.Add(k + 1); tt.Add(k); tt.Add(k + 3); tt.Add(k + 2); }
+                    else { tt.Add(k); tt.Add(k + 1); tt.Add(k + 2); tt.Add(k); tt.Add(k + 2); tt.Add(k + 3); }
+                }
+                Q4(c0, c1, c2, c3, -Y.normalized); Q4(c0 + Y, c1 + Y, c2 + Y, c3 + Y, Y.normalized);
+                Q4(c0, c1, c1 + Y, c0 + Y, -Z.normalized); Q4(c3, c2, c2 + Y, c3 + Y, Z.normalized);
+                Q4(c0, c3, c3 + Y, c0 + Y, -X.normalized); Q4(c1, c2, c2 + Y, c1 + Y, X.normalized);
+            }
+            void PlaceStall(Vector3 pos, Vector3 ow, float sw, float sd, float sh, int styleIdx, bool withTables, bool addSteam)
+            {
+                var tw = Vector3.Cross(Vector3.up, ow).normalized;
+                var q = Quaternion.LookRotation(ow, Vector3.up);
+                foreach (float sx in new[] { -sw * 0.46f, sw * 0.46f })
+                    foreach (float sz in new[] { -sd * 0.44f, sd * 0.44f })
+                        mbFrame.Box(pos + tw * sx + ow * sz, q, new Vector3(0.0032f, sh, 0.0032f), VrElevated.CDark);
+                // 料理推车台 + 炭火烤炉槽 + 顶上暖白串灯条
+                mbFrame.Box(pos - ow * (sd * 0.14f), q, new Vector3(sw * 0.82f, 0.018f, sd * 0.48f), VrElevated.CSteel);
+                mbFrame.Box(pos - ow * (sd * 0.14f) + Vector3.up * 0.018f, q, new Vector3(sw * 0.74f, 0.003f, sd * 0.40f), VrElevated.CConcD);
+                mbFrame.Box(pos + Vector3.up * (sh - 0.0055f), q, new Vector3(sw * 0.86f, 0.0036f, 0.0045f), VrElevated.CLamp);
+                mbFrame.Box(pos + ow * (sd * 0.44f) + Vector3.up * (sh - 0.004f), q, new Vector3(sw * 0.90f, 0.0032f, 0.0032f), VrElevated.CYellow);
+                // 前倾彩色大排档布蓬（红/蓝/橙/米白）
+                var qRoof = q * Quaternion.Euler(9f, 0, 0);
+                AddTarpBox(pos + Vector3.up * (sh - 0.001f), qRoof, new Vector3(sw + 0.008f, 0.0045f, sd + 0.010f), styleIdx % 4);
+                if (withTables)
+                {
+                    foreach (float tx in new[] { -sw * 0.26f, sw * 0.26f })
+                    {
+                        var tp = pos + tw * tx + ow * (sd * 0.42f);
+                        mbFrame.Box(tp + Vector3.up * 0.012f, q, new Vector3(0.020f, 0.0024f, 0.018f), VrElevated.CTile);
+                        mbFrame.Box(tp, q, new Vector3(0.0038f, 0.012f, 0.0038f), VrElevated.CDark);
+                        foreach (float ds in new[] { -0.013f, 0.013f })
+                            AddTarpBox(tp + tw * ds, q, new Vector3(0.0075f, 0.008f, 0.0075f), (styleIdx + 1) % 2);
+                    }
+                }
+                if (addSteam && steamPts.Count < 12)
+                    steamPts.Add(pos - ow * (sd * 0.14f) + Vector3.up * 0.026f);
+            }
+
+            // A) 1-3 正中状态牌下方的 (4,6) 空广场直接建成「南门夜市中心排档区」（6 座对排彩色帐篷，靠东西边沿 ±0.145 彻底避开立牌双柱 ±0.085）
+            var centerPos = c + v * 1.20f;
+            float gy = c.y;
+            mbFrame.Box(new Vector3(centerPos.x, gy, centerPos.z), Quaternion.LookRotation(v, Vector3.up), new Vector3(0.36f, 0.004f, 0.36f), VrElevated.CConcD);
+            int ci = 0;
+            foreach (float sx in new[] { -0.148f, 0.148f })
+            {
+                var ow = sx < 0 ? u : -u; // 两侧摊位面对中央步道
+                foreach (float dz in new[] { -0.118f, 0f, 0.118f })
+                {
+                    var sp = new Vector3(centerPos.x, gy + 0.004f, centerPos.z) + u * sx + v * dz;
+                    PlaceStall(sp, ow, 0.086f, 0.044f, 0.052f, ci++, false, ci % 2 == 0);
+                }
+            }
+            // 中央步道南北两端放暖光小吃餐桌与红蓝塑料凳（避开中间两根状态牌柱子）
+            foreach (float dz in new[] { -0.11f, 0.11f })
+            {
+                var tp = new Vector3(centerPos.x, gy + 0.004f, centerPos.z) + v * dz;
+                var q0 = Quaternion.LookRotation(v, Vector3.up);
+                mbFrame.Box(tp + Vector3.up * 0.013f, q0, new Vector3(0.036f, 0.003f, 0.026f), VrElevated.CTile);
+                mbFrame.Box(tp, q0, new Vector3(0.005f, 0.013f, 0.005f), VrElevated.CDark);
+                foreach (float dx in new[] { -0.024f, 0.024f })
+                    AddTarpBox(tp + u * dx, q0, new Vector3(0.009f, 0.009f, 0.009f), dz < 0 ? 0 : 1);
+            }
+
+            // B) 沿近两圈临街住宅楼人行道布置大排档摊位
+            int built = 0;
+            foreach (var b in city.buildings)
+            {
+                if (built >= 28 || b.kind != BuildingKind.House || b.h <= 0 || !boxes.TryGetValue(b.id, out var bx)) continue;
+                var (mn, mx) = bx; var cen = (mn + mx) * 0.5f;
+                int ring = Mathf.RoundToInt(Mathf.Max(Mathf.Abs(cen.x), Mathf.Abs(cen.z)) / step);
+                if (ring < 1 || ring > 2) continue;
+                float ground = mn.y;
+                foreach (var o in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+                {
+                    if (built >= 28) break;
+                    var tan = Vector3.Cross(Vector3.up, o);
+                    float e = Mathf.Abs(o.x) * (mx.x - mn.x) * 0.5f + Mathf.Abs(o.z) * (mx.z - mn.z) * 0.5f;
+                    float faceW = Mathf.Abs(tan.x) * (mx.x - mn.x) + Mathf.Abs(tan.z) * (mx.z - mn.z);
+                    if (faceW < 0.068f) continue;
+                    var toP = -new Vector3(cen.x, 0, cen.z).normalized;
+                    if (Vector3.Dot(o, toP) < -0.25f) continue;
+                    if (rng.NextDouble() > 0.85) continue;
+
+                    float along = ((float)rng.NextDouble() - 0.5f) * Mathf.Max(0f, faceW - 0.080f);
+                    var probe = new Vector3(cen.x, ground + 0.025f, cen.z) + o * (e + 0.028f) + tan * along;
+                    if (!free(probe, b.id)) continue;
+
+                    var ow = (u * o.x + v * o.z).normalized;
+                    var pos = c + u * probe.x + v * probe.z; pos.y = ground;
+                    float sw = Mathf.Min(faceW * 0.72f, 0.088f + (float)rng.NextDouble() * 0.020f);
+                    PlaceStall(pos, ow, sw, 0.044f, 0.050f, built + 1, false, built % 3 == 0);
+                    built++;
+                    break;
+                }
+            }
+
+            if (!mbFrame.Empty)
+            {
+                // 顶点已在世界坐标系中构建，必须用 worldPositionStays = true 抵消 builder.root 的 2x 缩放与位移
+                var g1 = new GameObject("NightStallsFrame"); g1.transform.SetParent(transform, true);
+                g1.AddComponent<MeshFilter>().sharedMesh = mbFrame.Make("mkt_stalls_frame");
+                var r1 = g1.AddComponent<MeshRenderer>(); r1.sharedMaterial = VrElevated.LitMat;
+                r1.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r1.receiveShadows = false;
+            }
+            if (tt.Count > 0)
+            {
+                var tm = new Mesh { name = "mkt_stalls_tarp", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                tm.SetVertices(tv); tm.SetNormals(tn); tm.SetUVs(0, tuv); tm.SetTriangles(tt, 0); tm.RecalculateBounds();
+                var g2 = new GameObject("NightStallsTarp"); g2.transform.SetParent(transform, true);
+                g2.AddComponent<MeshFilter>().sharedMesh = tm;
+                var r2 = g2.AddComponent<MeshRenderer>(); r2.sharedMaterial = matStallTarp;
+                r2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r2.receiveShadows = false;
+            }
         }
 
         void InitSharedMaterials()
         {
+            mpb ??= new MaterialPropertyBlock();
             bool en = Loc.En;
             matBox = CreateAtlasMaterial(false, en);
             matBlade = CreateAtlasMaterial(true, en);
@@ -364,6 +510,7 @@ namespace Monster.Game
         {
             s.power = k;
             if (!s.faceR) return;
+            mpb ??= new MaterialPropertyBlock();
             s.faceR.GetPropertyBlock(mpb);
             mpb.SetFloat("_NightGlow", Mathf.Clamp01(k));
             mpb.SetColor("_BaseColor", Color.Lerp(new Color(0.45f, 0.42f, 0.48f, 1f), Color.white, Mathf.Clamp01(k)));
@@ -373,6 +520,7 @@ namespace Monster.Game
         void SetBulbColor(Str st, Color c)
         {
             if (!st.bulbR) return;
+            mpb ??= new MaterialPropertyBlock();
             st.bulbR.GetPropertyBlock(mpb);
             mpb.SetColor("_Color", c);
             st.bulbR.SetPropertyBlock(mpb);
@@ -510,6 +658,17 @@ namespace Monster.Game
                 st.cd -= dt;
                 if (st.cd <= 0 && view) { st.cd = Mathf.Lerp(0.06f, 0.35f, x / 1.6f); view.Sparks(st.tip, x < 0.5f ? 3 : 1, new Color(1f, 0.82f, 0.4f), 0.18f); }
             }
+            // 夜市烤串摊轮流升起淡白热气蒸汽（走共享粒子批次，0 新增 DrawCall）
+            if (steamPts.Count > 0 && view && !view.paused)
+            {
+                steamCd -= dt;
+                if (steamCd <= 0)
+                {
+                    steamCd = 0.36f;
+                    var sp = steamPts[steamCursor++ % steamPts.Count];
+                    view.AddDust(sp + new Vector3(Random.Range(-0.008f, 0.008f), 0.006f, Random.Range(-0.008f, 0.008f)), 0.015f);
+                }
+            }
         }
 
         void OnDestroy()
@@ -521,6 +680,7 @@ namespace Monster.Game
             if (matWire) Destroy(matWire);
             if (matBulb) Destroy(matBulb);
             if (matHint) Destroy(matHint);
+            if (matStallTarp) Destroy(matStallTarp);
         }
     }
 }

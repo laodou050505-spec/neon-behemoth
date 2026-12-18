@@ -132,7 +132,7 @@ namespace Monster.Game
                 var poster = NeonKit.Shape(wanted, "Poster", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2, -0.0015f), pm);
                 poster.localScale = new Vector3(pw, ph, 1); poster.localRotation = Quaternion.Euler(0, 0, -2.5f);
                 var tape = NeonKit.Tex("tape_b");
-                if (tape) { var tm = NeonKit.Mat(Color.white, 3154); tm.mainTexture = tape; var tq = NeonKit.Shape(wanted, "Tape", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2 + ph / 2 - 0.001f, -0.002f), tm); tq.localScale = new Vector3(0.032f, 0.013f, 1); tq.localRotation = Quaternion.Euler(0, 0, 6); }
+                if (tape) { var tm = NeonKit.Mat(Color.white, 3154); tm.mainTexture = tape; float th = 0.012f, tw = th * tape.width / Mathf.Max(1f, tape.height); var tq = NeonKit.Shape(wanted, "Tape", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2 + ph / 2 - 0.001f, -0.002f), tm); tq.localScale = new Vector3(tw, th, 1); tq.localRotation = Quaternion.Euler(0, 0, 6); }
             }
             // 右半区：三行（标题 / 星灯 / 体力条），整组左右居中
             float rx0 = posterR + 0.02f, rx1 = W / 2 - Pad, gx = (rx0 + rx1) / 2;

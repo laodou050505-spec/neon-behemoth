@@ -74,7 +74,14 @@ namespace Monster.Game
         {
             var hb = HeadBlock; if (hb == null || view == null) return null;
             var go = new GameObject("VrBridge"); go.transform.SetParent(builder.root, true); var b = go.AddComponent<VrBridge>(); b.root = go.transform;   // 挂在城市根下：换关时跟着城一起清掉
-            b.view = view; b.signMat = builder.SignMaterial("neonbay"); b.headMat = builder.ModuleMat(Monster.Style.Office);
+            b.view = view; b.signMat = builder.SignMaterial("neonbay");
+            var srcHead = builder.ModuleMat(Monster.Style.Office);
+            if (srcHead)
+            {
+                // 12-18 去发白素模感：克隆桥头堡专属材质并压深岩灰蓝调，凸显建筑窗格与夜景层次
+                b.headMat = new Material(srcHead) { name = "bridge_head_mat" };
+                b.headMat.SetColor("_BaseColor", new Color(0.56f, 0.60f, 0.68f, 1f));
+            }
             foreach (var tr in builder.root.GetComponentsInChildren<Traffic>(true)) if (tr.name == "Boats") b.boats.Add(tr);
             var z = view.game.city.zones[0];
             b.C = z.Center; b.F = VrLevels.Front; b.Lv = -VrLevels.Right;
@@ -215,8 +222,27 @@ namespace Monster.Game
             var hd = headMat ? AtlasModel("bridge_head") : Model("bridge_head", 6);
             if (hd)
             {
-                HeadSign(Place(hd, C + F * fwd0 + Lv * La + Vector3.up * (waterY - C.y + H0 - 8f * S), Lv, "BridgeHeadNear", headMat));
-                HeadSign(Place(hd, C + F * fwd0 + Lv * Lb + Vector3.up * (waterY - C.y + H0 - 8f * S), -Lv, "BridgeHeadFar", headMat));
+                var nearPos = C + F * fwd0 + Lv * La + Vector3.up * (waterY - C.y + H0 - 8f * S);
+                var farPos = C + F * fwd0 + Lv * Lb + Vector3.up * (waterY - C.y + H0 - 8f * S);
+                var nearGo = Place(hd, nearPos, Lv, "BridgeHeadNear", headMat);
+                var farGo = Place(hd, farPos, -Lv, "BridgeHeadFar", headMat);
+                HeadSign(nearGo); HeadSign(farGo);
+                // 12-18 补齐两座桥头堡屋顶机电间、女儿墙压顶与红色航空警示灯（消除光秃大白平顶，合并进桥段零新增 DrawCall）
+                var beacon = CityMaterials.Glow("#ff3838", 2.3f);
+                foreach (var (posH, si) in new[] { (nearPos, 0), (farPos, 4) })
+                {
+                    cur = si;
+                    // bridge_head 较低平顶区在离地约 15.8*S 处
+                    float ry = posH.y + 15.8f * S;
+                    var rp = new Vector3(posH.x, ry, posH.z);
+                    Box(rp - Lv * (1.2f * S), new Vector3(0.085f, 0.024f, 0.105f), concD);                       // 桥控机电房
+                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.024f, new Vector3(0.090f, 0.004f, 0.110f), steel); // 机电房压顶
+                    Box(rp + F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel);          // 空调冷机箱 1
+                    Box(rp - F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel);          // 空调冷机箱 2
+                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.028f, new Vector3(0.004f, 0.042f, 0.004f), steel); // 通讯天线杆
+                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.070f, new Vector3(0.008f, 0.008f, 0.008f), beacon);// 航空警示红灯
+                }
+                cur = 0;
             }
 
             // ── 路灯：两侧护栏内，每 0.32 米一盏（错开），灯臂伸向车道
@@ -585,7 +611,7 @@ namespace Monster.Game
             foreach (var kv in boatHeld) { var c = kv.Key; c.cruise = kv.Value.cruise; c.accel = kv.Value.accel; if (c.stopT > 999) { c.stopAt = -1; c.stopT = 0; } }
             boatHeld.Clear();
         }
-        void OnDestroy() { ReleaseBoats(); }
+        void OnDestroy() { ReleaseBoats(); if (headMat) Destroy(headMat); }
 
         GameObject Place(Mesh m, Vector3 pos, Vector3 facing, string name, Material mat = null)
         {

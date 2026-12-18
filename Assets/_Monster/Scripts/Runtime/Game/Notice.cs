@@ -133,14 +133,14 @@ namespace Monster.Game
         public NoticeItem(Sheet s, string zh, Vector2 pos, float h, float w, Action onPress, float rot = 0)
         {
             this.zh = zh; this.pos = pos; this.w = w; this.h = h; this.onPress = onPress; this.rot = rot;
-            // 11-11 用户：注意排版边距 —— 喷漆圈原来从字左边 5cm 处开始，字离纸边只有 2.5cm，喷漆有一半喷到纸外面悬在空中；改成从字左边 2.2cm 开始
-            spray = s.Img("spray_pink", pos + new Vector2(w * 0.5f - 0.006f, 0), h * 1.9f, rot - 2.5f, null, w + 0.032f);
+            // 11-11 用户：注意排版边距；12-18 严格按贴图原始宽高比缩放，避免喷漆带/箭头/爪痕被拉伸压扁
+            float spW = w + 0.032f;
+            spray = s.Img("spray_pink", pos + new Vector2(w * 0.5f - 0.006f, 0), spW / 4.811f, rot - 2.5f);
             text = s.Text(zh, Ink.Face.Corp, pos, h, Ink.Black, rot);
-            arrow = s.Img("doodle_arrow", pos + new Vector2(-0.045f, 0.002f), h * 0.6f, rot + 8);
-            claw = s.Img("doodle_claw", pos + new Vector2(w * 0.55f, 0), h * 2.2f, rot - 20);
+            arrow = s.Img("doodle_arrow", pos + new Vector2(-0.045f, 0.002f), h * 0.55f, rot + 8);
+            claw = s.Img("doodle_claw", pos + new Vector2(w * 0.55f, 0), h * 2.1f, rot - 20);
+            sprayW = spray.localScale.x; arrowS = arrow.localScale; clawS = claw.localScale;
             spray.localScale = new Vector3(0.0001f, spray.localScale.y, 1); arrow.localScale = Vector3.zero; claw.localScale = Vector3.zero;
-            sprayW = w + 0.032f; arrowS = arrow.localScale; clawS = new Vector3(h * 2.2f, h * 2.2f, 1);
-            arrowS = new Vector3(h * 0.6f * 1.9f, h * 0.6f, 1);
         }
         float sprayW; Vector3 arrowS, clawS;
         public bool Hit(Ray r, Transform page, out float t)

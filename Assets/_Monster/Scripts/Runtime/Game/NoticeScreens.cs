@@ -220,13 +220,13 @@ namespace Monster.Game
             // ── 涂鸦层（右半边：爪印、大字、手写提示；左边留给选项）──
             var graf = NewSheet("Graffiti", 3300);
             rightDeco.Add(graf.Img("claw_print", new Vector2(0.17f, 0.0f), 0.17f, 22, new Color(1, 1, 1, 0.85f)).gameObject);
-            graf.Img("doodle_scribble", new Vector2(XL(subY) + 0.105f, subY), 0.045f, 2, new Color(1, 1, 1, 0.9f), 0.24f);   // 青色乱线划掉公文标题
+            graf.Img("doodle_scribble", new Vector2(XL(subY) + 0.085f, subY), 0.055f, 2, new Color(1, 1, 1, 0.9f));   // 青色乱线划掉公文标题（保持原图比例不拉伸）
             rightDeco.Add(graf.Img("doodle_waves", new Vector2(0.3f, -0.1f), 0.06f, -8).gameObject);
             graf.Img("doodle_x", new Vector2(0.22f, -0.33f), 0.07f, 8);   // 条码上打叉
             graf.Img("doodle_eye", new Vector2(-0.37f, 0.14f), 0.05f, -12);
             graf.Img("doodle_bang", new Vector2(0.37f, 0.16f), 0.09f, 14);
             titleShout = new Shout(graf, "拆！", new Vector2(0.21f, 0.13f), 0.17f, Ink.Pink, 11, 0.24f); shouts.Add(titleShout);
-            mainDeco.Add(graf.Img("doodle_circle", new Vector2(XL(0.105f) + 0.08f, 0.105f), 0.075f, 0, new Color(1, 1, 1, 0.55f), 0.3f).gameObject);
+            mainDeco.Add(graf.Img("doodle_circle", new Vector2(XL(0.105f) + 0.06f, 0.105f), 0.085f, 0, new Color(1, 1, 1, 0.55f)).gameObject);
             graf.Img("doodle_jelly", new Vector2(0.34f, -0.26f), 0.11f, 12);
             // 桌子状态（第一行，没认出时用粉色提醒）；其余三行手写提示往右挪，给左边五个选项让位
             // 右列手写提示：左边的菜单往里挪了 5cm，提示跟着收窄，夹在菜单和右版心线之间（宽 25cm，超了自动缩小），不顶到纸的右边
@@ -251,7 +251,7 @@ namespace Monster.Game
             foreach (var d in rightDeco) d.SetActive(!levels); titleShout?.SetActive(!levels);   // 选关页：右半边让给第二列
         }
         static GameObject Scribble(Sheet paper, float x, float y, int i) =>
-            paper.Img("doodle_scribble", new Vector2(x + 0.05f, y + 0.001f), 0.03f + (i % 3) * 0.003f, 1.6f + (i % 2 == 0 ? 3 : -4), new Color(1, 1, 1, 0.95f), 0.125f + (i % 2) * 0.012f).gameObject;
+            paper.Img("doodle_scribble", new Vector2(x + 0.05f, y + 0.001f), 0.038f + (i % 3) * 0.003f, 1.6f + (i % 2 == 0 ? 3 : -4), new Color(1, 1, 1, 0.95f)).gameObject;
         void ShowPage(List<NoticeItem> on, List<GameObject> deco) { Show(on, deco); Shake(); }
         public void ShowMain() => Show(mainItems, mainDeco);   // 公开：编辑器截图验收要切页
         public void ShowMr() => ShowPage(mrItems, mrDeco);
@@ -406,7 +406,7 @@ namespace Monster.Game
             paper.Text(Loc.F("最长连锁：{0}", game.maxChain), Ink.Face.Corp, new Vector2(ColX, 0.04f), 0.014f, Ink.Gray, -1.5f);
             paper.Text(Loc.F("击毁载具：{0}", game.kills), Ink.Face.Corp, new Vector2(ColX, 0.015f), 0.014f, Ink.Gray, -1.5f);
             paper.Rect(new Vector2(ColX + 0.058f, -0.01f), new Vector2(0.116f, 0.016f), Ink.Black, -2);   // 涂黑的“悬赏金额”
-            paper.Img("doodle_circle", new Vector2(ColX + 0.095f, 0.067f), 0.04f, 0, null, 0.07f);
+            paper.Img("doodle_circle", new Vector2(ColX + 0.095f, 0.067f), 0.046f, 0);
             // 星：手画黄色星星，拿到的弹出来，没拿到的是灰色铅笔线
             for (int i = 0; i < 3; i++)
             {
