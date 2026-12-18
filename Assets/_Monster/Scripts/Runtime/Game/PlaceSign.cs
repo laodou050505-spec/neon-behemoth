@@ -218,7 +218,7 @@ namespace Monster.Game
         }
         void OnDestroy() { foreach (var (m, _, _) in pow) if (m) Destroy(m); }
 
-        // ════════ 1-1 钟楼广场：招牌街区整块铺成小广场，正中一座钟楼（四面钟、钟亭、铜绿尖顶），朝玩家那面底座嵌铜牌 ════════
+        // ════════ 1-1 钟楼广场（12-18 精细升级：三阶石台基 + 四角复古路灯 + 砖石隅石壁柱 + 拱券暖窗 + 精雕浮雕钟盘 + 拱门实体铜钟 + 铜绿棱脊尖顶老虎窗与风向标）════════
         bool Clock(Zone z, CityBuilder builder, GameView view)
         {
             if (z.signBlock.x < 0) return false;
@@ -229,59 +229,148 @@ namespace Monster.Game
             transform.SetPositionAndRotation(c, Quaternion.LookRotation(n, Vector3.up));
             var t = transform;
             var lo = Group(t, "ClockLower"); var up = Group(t, "ClockUpper");
-            Material stone = M("#9a8f7e"), stoneD = M("#6f665a"), brick = M("#7c4034"), copper = M("#4f8a76"), bronze = M("#5a4630"), dark = M("#2a2430");
-            var win = Pow("#251c26", "#ffcf7a", 1.25f); var dial = Pow("#3a3530", "#fff1c8", 1.35f); var lamp = Pow("#2a241c", "#ffd890", 1.6f);
-            // 底座：台阶 + 石基 + 檐口
-            Bx(lo, new Vector3(0, 0.006f, 0), new Vector3(0.27f, 0.012f, 0.27f), stoneD);
-            Bx(lo, new Vector3(0, 0.077f, 0), new Vector3(0.235f, 0.13f, 0.235f), stone);
-            Bx(lo, new Vector3(0, 0.148f, 0), new Vector3(0.25f, 0.012f, 0.25f), stoneD);
-            // 塔身：红砖 + 四角石壁柱 + 每面两道窄窗（夜里亮暖灯）+ 窗台
-            Bx(lo, new Vector3(0, 0.334f, 0), new Vector3(0.15f, 0.36f, 0.15f), brick);
-            foreach (var x in new[] { -0.07f, 0.07f }) foreach (var y in new[] { -0.07f, 0.07f }) Bx(lo, new Vector3(x, 0.334f, y), new Vector3(0.026f, 0.36f, 0.026f), stone);
+            Material stone = M("#a89d8b"), stoneL = M("#bfb5a2"), stoneD = M("#6c6257"), brick = M("#844133"), brickD = M("#632f24");
+            Material copper = M("#478772"), copperD = M("#306152"), bronze = M("#765a34"), gold = M("#b69249"), dark = M("#252028");
+            var win = Pow("#241b24", "#ffd27a", 1.35f); var dial = Pow("#3b342e", "#fff2cc", 1.45f); var lamp = Pow("#2b2318", "#ffdc8a", 1.75f);
+
+            // 1) 三阶广场石台基 + 粗面石砌基座 + 四面拱形大门洞 + 四角欧式复古街灯
+            Bx(lo, new Vector3(0, 0.005f, 0), new Vector3(0.35f, 0.01f, 0.35f), stoneD);
+            Bx(lo, new Vector3(0, 0.015f, 0), new Vector3(0.305f, 0.01f, 0.305f), stone);
+            Bx(lo, new Vector3(0, 0.024f, 0), new Vector3(0.268f, 0.008f, 0.268f), stoneD);
+            Bx(lo, new Vector3(0, 0.094f, 0), new Vector3(0.238f, 0.132f, 0.238f), stone);
+            // 基座水平石砌线脚与转角粗石护柱
+            foreach (float hy in new[] { 0.055f, 0.095f, 0.132f }) Bx(lo, new Vector3(0, hy, 0), new Vector3(0.244f, 0.006f, 0.244f), stoneD);
+            foreach (float sx in new[] { -0.114f, 0.114f }) foreach (float sz in new[] { -0.114f, 0.114f })
+            {
+                Bx(lo, new Vector3(sx, 0.094f, sz), new Vector3(0.026f, 0.134f, 0.026f), stoneL);
+                // 广场台基四角复古铁艺宫灯
+                float lx = sx * 1.42f, lz = sz * 1.42f;
+                Bx(lo, new Vector3(lx, 0.018f, lz), new Vector3(0.018f, 0.016f, 0.018f), stoneD);
+                Cy(lo, new Vector3(lx, 0.026f, lz), 0.005f, 0.068f, dark, default, 8);
+                Bx(lo, new Vector3(lx, 0.102f, lz), new Vector3(0.014f, 0.018f, 0.014f), lamp);
+                var cap = Part(lo, "LampCap", CityMeshes.Pyramid(), dark); cap.localPosition = new Vector3(lx, 0.111f, lz); cap.localScale = new Vector3(0.019f, 0.012f, 0.019f);
+            }
+            // 基座四面拱形门廊 + 飞檐底座
+            for (int f = 0; f < 4; f++)
+            {
+                var fg = Group(lo, "BaseArch" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
+                Bx(fg, new Vector3(0, 0.072f, -0.120f), new Vector3(0.068f, 0.088f, 0.006f), dark);
+                Bx(fg, new Vector3(0, 0.118f, -0.123f), new Vector3(0.084f, 0.012f, 0.010f), stoneL);
+                Bx(fg, new Vector3(0, 0.128f, -0.124f), new Vector3(0.018f, 0.018f, 0.012f), stoneL);   // 拱心石
+                foreach (float sx in new[] { -0.040f, 0.040f }) Bx(fg, new Vector3(sx, 0.072f, -0.122f), new Vector3(0.012f, 0.092f, 0.009f), stoneL);
+            }
+            Bx(lo, new Vector3(0, 0.165f, 0), new Vector3(0.264f, 0.012f, 0.264f), stoneD);
+            Bx(lo, new Vector3(0, 0.176f, 0), new Vector3(0.248f, 0.010f, 0.248f), stoneL);
+
+            // 2) 红砖塔身 + 四角凹凸隅石壁柱（Quoins）+ 拱券双层暖光窗 + 齿饰腰线檐口
+            Bx(lo, new Vector3(0, 0.356f, 0), new Vector3(0.162f, 0.350f, 0.162f), brick);
+            Bx(lo, new Vector3(0, 0.356f, 0), new Vector3(0.166f, 0.012f, 0.166f), brickD);
+            // 隅石交错堆叠（比单根长条有真实石造结构感）
+            for (int qi = 0; qi < 10; qi++)
+            {
+                float qy = 0.198f + qi * 0.034f;
+                float qw = qi % 2 == 0 ? 0.032f : 0.024f;
+                foreach (float sx in new[] { -0.074f, 0.074f }) foreach (float sz in new[] { -0.074f, 0.074f })
+                    Bx(lo, new Vector3(sx, qy, sz), new Vector3(qw, 0.026f, qw), qi % 2 == 0 ? stoneL : stone);
+            }
             for (int f = 0; f < 4; f++)
             {
                 var fg = Group(lo, "Face" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
-                foreach (var x in new[] { -0.03f, 0.03f }) { if (f > 0) Bx(fg, new Vector3(x, 0.41f, -0.0755f), new Vector3(0.014f, 0.09f, 0.003f), win); Bx(fg, new Vector3(x, 0.3f, -0.0755f), new Vector3(0.014f, 0.07f, 0.003f), win); }   // 正面上半是铜牌
-                foreach (var y in new[] { 0.363f, 0.263f }) if (f > 0 || y < 0.3f) Bx(fg, new Vector3(0, y, -0.0765f), new Vector3(0.09f, 0.005f, 0.004f), stoneD);
+                foreach (float x in new[] { -0.032f, 0.032f })
+                {
+                    if (f > 0)
+                    {
+                        Bx(fg, new Vector3(x, 0.430f, -0.082f), new Vector3(0.018f, 0.088f, 0.004f), win);
+                        Bx(fg, new Vector3(x, 0.478f, -0.084f), new Vector3(0.026f, 0.010f, 0.007f), stoneL);   // 窗楣
+                        Bx(fg, new Vector3(x, 0.383f, -0.084f), new Vector3(0.024f, 0.007f, 0.007f), stoneD);   // 窗台
+                    }
+                    Bx(fg, new Vector3(x, 0.285f, -0.082f), new Vector3(0.018f, 0.076f, 0.004f), win);
+                    Bx(fg, new Vector3(x, 0.326f, -0.084f), new Vector3(0.026f, 0.009f, 0.007f), stoneL);
+                    Bx(fg, new Vector3(x, 0.244f, -0.084f), new Vector3(0.024f, 0.007f, 0.007f), stoneD);
+                }
+                // 塔身腰线饰条
+                Bx(fg, new Vector3(0, 0.356f, -0.083f), new Vector3(0.118f, 0.008f, 0.006f), stoneL);
             }
-            Bx(lo, new Vector3(0, 0.52f, 0), new Vector3(0.17f, 0.012f, 0.17f), stoneD);
-            // 钟层：四面大钟（铜框 + 亮表盘 + 12 个刻度 + 时针分针，11:45）
-            Bx(up, new Vector3(0, 0.601f, 0), new Vector3(0.16f, 0.15f, 0.16f), stone);
+            // 钟层下方出挑挑檐 + 一圈齿饰托块（Dentils）
+            Bx(lo, new Vector3(0, 0.538f, 0), new Vector3(0.186f, 0.012f, 0.186f), stoneD);
+            Bx(lo, new Vector3(0, 0.550f, 0), new Vector3(0.200f, 0.012f, 0.200f), stoneL);
+            for (int f = 0; f < 4; f++)
+            {
+                var fg = Group(lo, "Dentil" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
+                for (int di = -3; di <= 3; di++) Bx(fg, new Vector3(di * 0.024f, 0.526f, -0.088f), new Vector3(0.010f, 0.014f, 0.012f), stoneD);
+            }
+
+            // 3) 钟层：石砌方座 + 四角装饰柱 + 四面精致古铜大钟盘（双圈框 + 12 道刻度 + 棱形指针 + 中心铜帽）
+            Bx(up, new Vector3(0, 0.635f, 0), new Vector3(0.172f, 0.162f, 0.172f), stone);
+            foreach (float sx in new[] { -0.082f, 0.082f }) foreach (float sz in new[] { -0.082f, 0.082f })
+                Bx(up, new Vector3(sx, 0.635f, sz), new Vector3(0.022f, 0.166f, 0.022f), stoneL);
             for (int f = 0; f < 4; f++)
             {
                 var fg = Group(up, "Dial" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
-                var o = new Vector3(0, 0.601f, -0.08f);
-                Disc(fg, o, 0.13f, 0.004f, bronze); Disc(fg, o + new Vector3(0, 0, -0.004f), 0.114f, 0.002f, dial);
+                var o = new Vector3(0, 0.635f, -0.086f);
+                Disc(fg, o, 0.146f, 0.005f, bronze, 28);
+                Disc(fg, o + new Vector3(0, 0, -0.0045f), 0.134f, 0.002f, gold, 28);
+                Disc(fg, o + new Vector3(0, 0, -0.0062f), 0.122f, 0.002f, dial, 28);
+                Disc(fg, o + new Vector3(0, 0, -0.0072f), 0.078f, 0.001f, M("#e6d8b3"), 24);
                 for (int i = 0; i < 12; i++)
                 {
-                    float a = i * 30 * Mathf.Deg2Rad; var p = o + new Vector3(Mathf.Sin(a) * 0.047f, Mathf.Cos(a) * 0.047f, -0.0065f);
-                    Bx(fg, p, new Vector3(i % 3 == 0 ? 0.005f : 0.003f, i % 3 == 0 ? 0.013f : 0.008f, 0.0015f), dark, -i * 30);   // 从正面看，绕 z 正转 = 逆时针：刻度沿半径方向要转 −角度
+                    float a = i * 30 * Mathf.Deg2Rad; var p = o + new Vector3(Mathf.Sin(a) * 0.050f, Mathf.Cos(a) * 0.050f, -0.0085f);
+                    Bx(fg, p, new Vector3(i % 3 == 0 ? 0.006f : 0.0032f, i % 3 == 0 ? 0.015f : 0.009f, 0.0016f), dark, -i * 30);
                 }
-                Bx(fg, o + new Vector3(-0.0021f, 0.0159f, -0.0075f), new Vector3(0.006f, 0.032f, 0.0015f), dark, 7.5f);   // 时针（快到 12 点）
-                Bx(fg, o + new Vector3(-0.023f, 0, -0.0085f), new Vector3(0.004f, 0.046f, 0.0015f), dark, 90);            // 分针指 9
-                Disc(fg, o + new Vector3(0, 0, -0.009f), 0.008f, 0.002f, bronze, 10);
+                Bx(fg, o + new Vector3(-0.0024f, 0.017f, -0.0096f), new Vector3(0.0065f, 0.036f, 0.0018f), dark, 7.5f);   // 时针
+                Bx(fg, o + new Vector3(-0.025f, 0, -0.0106f), new Vector3(0.0045f, 0.050f, 0.0018f), dark, 90);          // 分针
+                Disc(fg, o + new Vector3(0, 0, -0.0112f), 0.011f, 0.0028f, gold, 12);
             }
-            Bx(up, new Vector3(0, 0.682f, 0), new Vector3(0.18f, 0.012f, 0.18f), stoneD);
-            // 钟亭：四根角柱 + 亭里一口铜钟 + 檐口
-            foreach (var x in new[] { -0.068f, 0.068f }) foreach (var y in new[] { -0.068f, 0.068f }) Bx(up, new Vector3(x, 0.728f, y), new Vector3(0.028f, 0.08f, 0.028f), stone);
-            Cy(up, new Vector3(0, 0.698f, 0), 0.06f, 0.05f, bronze, default, 12, 0.55f);
-            Bx(up, new Vector3(0, 0.773f, 0), new Vector3(0.18f, 0.01f, 0.18f), stoneD);
-            // 铜绿尖顶 + 尖杆 + 顶珠
-            var roof = Part(up, "Roof", CityMeshes.Pyramid(), copper); roof.localPosition = new Vector3(0, 0.778f, 0); roof.localScale = new Vector3(0.185f, 0.13f, 0.185f);
-            Cy(up, new Vector3(0, 0.9f, 0), 0.006f, 0.05f, bronze, default, 8);
-            var ball = Part(up, "Ball", CityMeshes.Sphere(8, 6), bronze); ball.localPosition = new Vector3(0, 0.915f, 0); ball.localScale = Vector3.one * 0.014f;
-            // 铜牌：挂在朝玩家那面塔身、钟面正下方（底座会被前排楼挡住；这个高度从玩家那儿看得见）—— 深铜框 + 亮铜板 + 四颗铆钉，上面两盏小灯照着
-            const float zf = -0.083f, yp = 0.452f;
-            foreach (var x in new[] { -0.06f, 0.06f }) Bx(lo, new Vector3(x, yp, zf + 0.002f), new Vector3(0.008f, 0.07f, 0.006f), dark);   // 背后两根托架
-            Bx(lo, new Vector3(0, yp, zf - 0.002f), new Vector3(0.205f, 0.092f, 0.004f), M("#4b3a22"));
-            Bx(lo, new Vector3(0, yp, zf - 0.0045f), new Vector3(0.19f, 0.078f, 0.003f), M("#a5823f"));
-            foreach (var x in new[] { -0.088f, 0.088f }) foreach (var y in new[] { yp - 0.033f, yp + 0.033f }) Disc(lo, new Vector3(x, y, zf - 0.006f), 0.006f, 0.0015f, M("#6b5428"), 8);
-            Names(lo, Ink.Face.Serif, new Vector3(0, yp, zf - 0.0068f), 0.042f, 0.013f, 0.007f, new Color(0.33f, 0.25f, 0.12f), new Color(1f, 0.88f, 0.55f), 0.165f);
-            foreach (var x in new[] { -0.06f, 0.06f })
+            Bx(up, new Vector3(0, 0.722f, 0), new Vector3(0.204f, 0.014f, 0.204f), stoneD);
+            Bx(up, new Vector3(0, 0.734f, 0), new Vector3(0.194f, 0.010f, 0.194f), stoneL);
+
+            // 4) 开敞拱门钟亭 + 实体分层铸铜大钟 + 暖光内照
+            foreach (float sx in new[] { -0.072f, 0.072f }) foreach (float sz in new[] { -0.072f, 0.072f })
             {
-                Bx(lo, new Vector3(x, yp + 0.058f, zf - 0.004f), new Vector3(0.003f, 0.003f, 0.01f), dark);
-                Bx(lo, new Vector3(x, yp + 0.058f, zf - 0.012f), new Vector3(0.018f, 0.008f, 0.012f), dark);
-                Bx(lo, new Vector3(x, yp + 0.0535f, zf - 0.012f), new Vector3(0.014f, 0.0015f, 0.009f), lamp);
+                Bx(up, new Vector3(sx, 0.788f, sz), new Vector3(0.028f, 0.098f, 0.028f), stone);
+                Bx(up, new Vector3(sx, 0.834f, sz), new Vector3(0.034f, 0.010f, 0.034f), stoneL);
+            }
+            // 四面拱门顶梁 + 暖光吊灯映出铜钟剪影
+            for (int f = 0; f < 4; f++)
+            {
+                var fg = Group(up, "Belfry" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
+                Bx(fg, new Vector3(0, 0.830f, -0.072f), new Vector3(0.122f, 0.014f, 0.018f), stoneL);
+                Bx(fg, new Vector3(0, 0.746f, -0.074f), new Vector3(0.122f, 0.016f, 0.010f), stoneD);   // 钟室护栏石条
+            }
+            // 实体铸铜大钟（钟梁 + 钟纽 + 钟身 + 钟裙 + 钟锤）
+            Bx(up, new Vector3(0, 0.822f, 0), new Vector3(0.12f, 0.009f, 0.012f), dark);
+            Cy(up, new Vector3(0, 0.752f, 0), 0.074f, 0.016f, bronze, default, 16, 0.84f);
+            Cy(up, new Vector3(0, 0.768f, 0), 0.062f, 0.044f, bronze, default, 16, 0.52f);
+            var clapper = Part(up, "Clapper", CityMeshes.Sphere(8, 6), gold); clapper.localPosition = new Vector3(0, 0.748f, 0); clapper.localScale = Vector3.one * 0.016f;
+            Bx(up, new Vector3(0, 0.844f, 0), new Vector3(0.208f, 0.012f, 0.208f), stoneD);
+
+            // 5) 铜绿四坡棱脊尖顶 + 四面老虎窗 + 避雷针与风向标
+            var roof = Part(up, "Roof", CityMeshes.Pyramid(), copper); roof.localPosition = new Vector3(0, 0.850f, 0); roof.localScale = new Vector3(0.206f, 0.165f, 0.206f);
+            // 四面老虎窗（欧式阁楼小窗）
+            for (int f = 0; f < 4; f++)
+            {
+                var fg = Group(up, "Dormer" + f); fg.localRotation = Quaternion.Euler(0, f * 90, 0);
+                Bx(fg, new Vector3(0, 0.888f, -0.074f), new Vector3(0.032f, 0.036f, 0.024f), copperD);
+                Bx(fg, new Vector3(0, 0.886f, -0.087f), new Vector3(0.018f, 0.022f, 0.003f), win);
+                var dcap = Part(fg, "DormerCap", CityMeshes.Pyramid(), copperD); dcap.localPosition = new Vector3(0, 0.906f, -0.074f); dcap.localScale = new Vector3(0.038f, 0.022f, 0.030f);
+            }
+            Cy(up, new Vector3(0, 1.005f, 0), 0.007f, 0.075f, gold, default, 8);
+            var ball = Part(up, "Ball", CityMeshes.Sphere(8, 6), gold); ball.localPosition = new Vector3(0, 1.022f, 0); ball.localScale = Vector3.one * 0.018f;
+            Bx(up, new Vector3(0.014f, 1.058f, 0), new Vector3(0.044f, 0.005f, 0.003f), gold);       // 铜风向标箭杆
+            Bx(up, new Vector3(-0.010f, 1.058f, 0), new Vector3(0.012f, 0.014f, 0.003f), gold);      // 风向标尾翼
+
+            // 6) 挂在朝玩家面塔身的精铸铜牌 + 双照灯
+            const float zf = -0.090f, yp = 0.448f;
+            foreach (float x in new[] { -0.06f, 0.06f }) Bx(lo, new Vector3(x, yp, zf + 0.003f), new Vector3(0.008f, 0.074f, 0.007f), dark);
+            Bx(lo, new Vector3(0, yp, zf - 0.002f), new Vector3(0.212f, 0.094f, 0.005f), M("#48361f"));
+            Bx(lo, new Vector3(0, yp, zf - 0.0048f), new Vector3(0.196f, 0.080f, 0.003f), M("#a8843f"));
+            foreach (float x in new[] { -0.090f, 0.090f }) foreach (float y in new[] { yp - 0.034f, yp + 0.034f }) Disc(lo, new Vector3(x, y, zf - 0.0064f), 0.0065f, 0.0018f, M("#6b5428"), 8);
+            Names(lo, Ink.Face.Serif, new Vector3(0, yp, zf - 0.0072f), 0.042f, 0.013f, 0.007f, new Color(0.33f, 0.25f, 0.12f), new Color(1f, 0.88f, 0.55f), 0.168f);
+            foreach (float x in new[] { -0.06f, 0.06f })
+            {
+                Bx(lo, new Vector3(x, yp + 0.059f, zf - 0.004f), new Vector3(0.003f, 0.003f, 0.011f), dark);
+                Bx(lo, new Vector3(x, yp + 0.059f, zf - 0.012f), new Vector3(0.019f, 0.008f, 0.012f), dark);
+                Bx(lo, new Vector3(x, yp + 0.0545f, zf - 0.012f), new Vector3(0.015f, 0.0016f, 0.009f), lamp);
             }
             Breakable(view, builder, c.y, (lo, 6, new Color(0.55f, 0.42f, 0.36f), 0.9f), (up, 4, new Color(0.6f, 0.57f, 0.5f), 0.7f));
             return true;

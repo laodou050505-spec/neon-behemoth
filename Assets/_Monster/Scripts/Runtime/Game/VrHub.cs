@@ -26,27 +26,71 @@ namespace Monster.Game
             if (builder == null || view == null) return list;
             if (kind == "interchange")
             {
-                // 低层：正前方 y = 0.9 那条马路上空，离地 0.15，左右伸到地平线
-                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "Low", ctl = new[] { new Vector3(-2.7f, 0.9f, 0.15f), new Vector3(2.7f, 0.9f, 0.15f) },
-                    open = new[] { new VrElevated.Open { a = new Vector2(2.25f, 0.9f), b = new Vector2(2.45f, 0.9f), toward = new Vector2(2.35f, 1.2f) } } }, lit, InClear));
-                // 高层：右手边 x = 0.9 那条马路上空，离地 0.28，前后伸到地平线（在右前方从低层头顶跨过）
-                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec { name = "High", ctl = new[] { new Vector3(0.9f, -2.7f, 0.28f), new Vector3(0.9f, 2.7f, 0.28f) },
-                    open = new[] { new VrElevated.Open { a = new Vector2(0.9f, 1.41f), b = new Vector2(0.9f, 1.6f), toward = new Vector2(1.2f, 1.5f) } } }, lit, InClear));
-                // 匝道：右前方空街区 (6,6) 里一段四分之一圆弧，贴着低层北沿出来、爬升到高层东沿并进去。
-                // 12-17 用户（图 1）：两头原来只是贴着主线停住、主线护栏不断 = 断头路。现在两头各有一段和主线并排等高的并道段（x / y 1.42～1.6，在 x = 1.5 / y = 1.5 两条马路上空），
-                //   这段匝道靠主线那侧、主线靠匝道那侧的护栏都去掉，桥面连成一片；匝道在这段收成楔形，外侧护栏斜着并进主线护栏
-                // 12-17 用户第二次：匝道别扭着 —— 第一版在半径 0.15 的急弯上同时爬 13cm，内侧边几乎原地往上拧，桥面成了麻花。
-                //   现在爬坡只在直线上做、弯道全程水平：低层北沿并道（x 2.25～2.45）→ 贴着低层沿直线缓坡爬到 0.28（x 2.25 → 1.45，空出 (7,6)(8,6) 两块绿地）
-                //   → 半径 0.3 的水平弯转向北 → 贴着高层东沿并道（y 1.41～1.6）
-                const float RY = 0.9f + 0.21f;   // 中线离主线中线 0.21 = 两个半宽，桥面正好挨着
+                // 12-18 五岔路口多层立体大立交（双低层横线 + 双高层纵线 + 东西双大半径丝滑互通匝道，全可拆）：
+                // 1) 北低层：正前方 y = 0.9，离地 0.15，东西两端为双互通匝道留平直并道口
                 list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
                 {
-                    name = "Ramp", cars = false, extendStart = false, extendEnd = false, fillet = 0.3f, filletMax = 1f, taper0 = 0.2f, taper1 = 0.19f,
-                    ctl = new[] { new Vector3(2.45f, RY, 0.15f), new Vector3(2.25f, RY, 0.15f), new Vector3(1.45f, RY, 0.28f), new Vector3(RY, RY, 0.28f), new Vector3(RY, 1.6f, 0.28f) },
+                    name = "Low",
+                    ctl = new[] { new Vector3(-2.7f, 0.9f, 0.15f), new Vector3(2.7f, 0.9f, 0.15f) },
                     open = new[]
                     {
-                        new VrElevated.Open { a = new Vector2(2.23f, RY), b = new Vector2(2.47f, RY), toward = new Vector2(2.35f, 0.9f) },
-                        new VrElevated.Open { a = new Vector2(RY, 1.41f), b = new Vector2(RY, 1.62f), toward = new Vector2(0.9f, 1.5f) },
+                        new VrElevated.Open { a = new Vector2(2.26f, 0.9f), b = new Vector2(2.58f, 0.9f), toward = new Vector2(2.42f, 1.2f) },
+                        new VrElevated.Open { a = new Vector2(-2.58f, 0.9f), b = new Vector2(-2.26f, 0.9f), toward = new Vector2(-2.42f, 1.2f) },
+                    }
+                }, lit, InClear));
+                // 2) 南低层外环：身后 y = -0.9，离地 0.15，左右纵贯，让玩家四周都有立交穿梭
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
+                {
+                    name = "LowS",
+                    ctl = new[] { new Vector3(-2.7f, -0.9f, 0.15f), new Vector3(2.7f, -0.9f, 0.15f) },
+                }, lit, InClear));
+                // 3) 东高层：右手 x = 0.9，离地 0.28，南北纵贯跨过高低层
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
+                {
+                    name = "High",
+                    ctl = new[] { new Vector3(0.9f, -2.7f, 0.28f), new Vector3(0.9f, 2.7f, 0.28f) },
+                    open = new[] { new VrElevated.Open { a = new Vector2(0.9f, 1.50f), b = new Vector2(0.9f, 1.82f), toward = new Vector2(1.2f, 1.65f) } }
+                }, lit, InClear));
+                // 4) 西高层：左手 x = -0.9，离地 0.28，南北纵贯与东高层左右合围
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
+                {
+                    name = "HighW",
+                    ctl = new[] { new Vector3(-0.9f, -2.7f, 0.28f), new Vector3(-0.9f, 2.7f, 0.28f) },
+                    open = new[] { new VrElevated.Open { a = new Vector2(-0.9f, 1.50f), b = new Vector2(-0.9f, 1.82f), toward = new Vector2(-1.2f, 1.65f) } }
+                }, lit, InClear));
+
+                // 5) 东互通匝道：并道段与爬坡段、大半径平弯段严格分离（消除 S 形急扭与灯带断口）
+                const float RY = 0.9f + 0.21f;   // 1.11，正好贴合主线外缘
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
+                {
+                    name = "Ramp", cars = false, extendStart = false, extendEnd = false, fillet = 0.34f, filletMax = 0.92f, taper0 = 0.30f, taper1 = 0.30f,
+                    ctl = new[]
+                    {
+                        new Vector3(2.58f, RY, 0.15f), new Vector3(2.26f, RY, 0.15f),
+                        new Vector3(1.52f, RY, 0.28f), new Vector3(RY, RY, 0.28f),
+                        new Vector3(RY, 1.50f, 0.28f), new Vector3(RY, 1.82f, 0.28f)
+                    },
+                    open = new[]
+                    {
+                        new VrElevated.Open { a = new Vector2(2.24f, RY), b = new Vector2(2.60f, RY), toward = new Vector2(2.42f, 0.9f) },
+                        new VrElevated.Open { a = new Vector2(RY, 1.48f), b = new Vector2(RY, 1.84f), toward = new Vector2(0.9f, 1.65f) },
+                    },
+                }, lit, InClear));
+
+                // 6) 西互通匝道：对称连接北低层西侧与西高层，空街区 (2,6)(1,6)(0,6) 零穿楼
+                list.Add(VrElevated.Build(builder, view, new VrElevated.Spec
+                {
+                    name = "RampW", cars = false, extendStart = false, extendEnd = false, fillet = 0.34f, filletMax = 0.92f, taper0 = 0.30f, taper1 = 0.30f,
+                    ctl = new[]
+                    {
+                        new Vector3(-2.58f, RY, 0.15f), new Vector3(-2.26f, RY, 0.15f),
+                        new Vector3(-1.52f, RY, 0.28f), new Vector3(-RY, RY, 0.28f),
+                        new Vector3(-RY, 1.50f, 0.28f), new Vector3(-RY, 1.82f, 0.28f)
+                    },
+                    open = new[]
+                    {
+                        new VrElevated.Open { a = new Vector2(-2.60f, RY), b = new Vector2(-2.24f, RY), toward = new Vector2(-2.42f, 0.9f) },
+                        new VrElevated.Open { a = new Vector2(-RY, 1.48f), b = new Vector2(-RY, 1.84f), toward = new Vector2(-0.9f, 1.65f) },
                     },
                 }, lit, InClear));
             }
@@ -87,29 +131,80 @@ namespace Monster.Game
         /// <summary>拱上一点：u 0 → 1 从近侧檐口翻到远侧檐口</summary>
         static Vector3 Arch(float x, float u) { float a = Mathf.PI * u; return W(x, YC - Mathf.Cos(a) * (Y1 - Y0) * 0.5f, HS + Mathf.Sin(a) * (HP - HS)); }
         public static bool InHall(Vector2 p, float pad) => p.x > X0 - pad && p.x < X1 + pad && p.y > Y0 - pad && p.y < Y1 + pad;
+        static Texture2D termGlassTex, termGlassEmis;
+        /// <summary>12-18 专用火车总站钢结构玻璃拱顶贴图（彻底告别借用写字楼窗户贴图）：清爽深蓝灰钢化玻璃格 + 冷银铝框 + 柔和天窗内光</summary>
+        static void EnsureTerminalGlass(out Material litGlass, out Material darkGlass, out Material steelMat)
+        {
+            if (!termGlassTex)
+            {
+                const int N = 256;
+                termGlassTex = new Texture2D(N, N, TextureFormat.RGBA32, true) { name = "terminal_roof_glass", wrapMode = TextureWrapMode.Repeat };
+                termGlassEmis = new Texture2D(N, N, TextureFormat.RGBA32, true) { name = "terminal_roof_emis", wrapMode = TextureWrapMode.Repeat };
+                var px = new Color[N * N]; var em = new Color[N * N];
+                for (int y = 0; y < N; y++)
+                    for (int x = 0; x < N; x++)
+                    {
+                        // 4×4 均匀现代玻璃幕墙格 + 细铝框（绝不画办公窗帘/隔层）
+                        int gx = x % 64, gy = y % 64;
+                        bool frame = gx < 4 || gx >= 60 || gy < 4 || gy >= 60;
+                        bool sub = (gx == 32 || gy == 32);
+                        float u = gx / 64f, v = gy / 64f;
+                        if (frame)
+                        {
+                            px[y * N + x] = new Color(0.24f, 0.28f, 0.34f, 1f);
+                            em[y * N + x] = Color.black;
+                        }
+                        else if (sub)
+                        {
+                            px[y * N + x] = new Color(0.18f, 0.22f, 0.28f, 1f);
+                            em[y * N + x] = Color.black;
+                        }
+                        else
+                        {
+                            // 深蓝灰通透钢化玻璃 + 对角微弱天空冷反光
+                            float diag = Mathf.Exp(-Mathf.Pow((u + v - 0.95f) * 3.8f, 2f));
+                            var gCol = Color.Lerp(new Color(0.08f, 0.13f, 0.21f), new Color(0.19f, 0.29f, 0.42f), v * 0.55f + diag * 0.45f);
+                            px[y * N + x] = gCol;
+                            // 站台内透出的柔和暖白光晕（中心稍亮、边缘柔暗，清爽通透）
+                            float inner = (1f - Mathf.Abs(u - 0.5f) * 1.4f) * (1f - Mathf.Abs(v - 0.5f) * 1.4f);
+                            em[y * N + x] = new Color(0.95f, 0.88f, 0.74f) * Mathf.Clamp01(inner * 0.65f);
+                        }
+                    }
+                termGlassTex.SetPixels(px); termGlassTex.Apply(true);
+                termGlassEmis.SetPixels(em); termGlassEmis.Apply(true);
+            }
+            var sh = Shader.Find("Monster/CityToon");
+            litGlass = new Material(sh) { name = "terminal_glass_lit", enableInstancing = true };
+            litGlass.SetTexture("_BaseMap", termGlassTex);
+            litGlass.SetTexture("_EmissionMap", termGlassEmis);
+            litGlass.SetColor("_BaseColor", Color.white);
+            litGlass.SetColor("_EmissionColor", new Color(1.25f, 1.15f, 0.95f, 1f));
+            litGlass.SetFloat("_NightGlow", 0.72f);
+            litGlass.SetFloat("_RandomLit", 0f);
+            litGlass.SetFloat("_OutlineWidth", 0f);
+
+            darkGlass = new Material(litGlass) { name = "terminal_glass_dark" };
+            darkGlass.SetFloat("_NightGlow", 0.14f);
+            darkGlass.SetColor("_BaseColor", new Color(0.75f, 0.82f, 0.92f, 1f));
+
+            steelMat = new Material(sh) { name = "terminal_steel", enableInstancing = true };
+            steelMat.SetColor("_BaseColor", new Color(0.32f, 0.36f, 0.42f, 1f));
+            steelMat.SetFloat("_NightGlow", 0f);
+            steelMat.SetFloat("_OutlineWidth", 0.0018f);
+        }
+
         public static GameObject Build(CityBuilder builder, bool lit)
         {
             var g = Object.FindAnyObjectByType<GameView>(); var z = g && g.game != null && g.game.city.zones.Count > 0 ? g.game.city.zones[0] : null;
             if (z == null) return null;
             C = z.Center; R = VrLevels.Right; F = VrLevels.Front;
             VrElevated.EnsureMats();
-            var mb = new VrElevated.MB(); var led = new VrElevated.MB(); var pal = new VrElevated.MB(); var dk = new VrElevated.MB(); Material hallDark = null;
-            // 12-15 用户：所有楼都要和城里的楼同一种风格 → 大厅借城里 office 模块楼的贴图图集和材质（玻璃窗格夜里随机亮、石材 / 金属 / 混凝土都有纹理），
-            //   不再是纯色色块；只有黄色安全线这种小色块留在色板网格（pal）里
-            var hallMat = builder.ModuleMat(Monster.Style.Office);
-            if (hallMat)
-            {
-                mb.atlas = c => c == VrElevated.CGlass || c == VrElevated.CDark ? new Rect(0.5f, 0.5f, 0.5f, 0.5f)   // 玻璃
-                    : c == VrElevated.CSteel ? new Rect(0.5f, 0f, 0.25f, 0.25f)                                          // 金属
-                    : c == VrElevated.CPaint ? new Rect(0f, 0.4f, 0.25f, 0.1f)                                           // 窗框（白）
-                    : c == VrElevated.CConcD ? new Rect(0f, 0f, 0.5f, 0.4f)                                              // 底座石材
-                    : c == VrElevated.CConc ? new Rect(0.5f, 0.25f, 0.25f, 0.25f)                                        // 屋面混凝土
-                    : new Rect(0.25f, 0.4f, 0.25f, 0.1f);                                                                // 楼板
-                mb.glass = c => c == VrElevated.CGlass;   // 只有拱顶中间那几道透光玻璃会随机亮（夜景别哪儿都亮）
-                dk.atlas = mb.atlas; dk.glass = mb.glass;
-                // 两侧深色玻璃：同一张贴图，但单独一份不亮灯的材质（图集玻璃区本身带自发光，随机号 2 不会熄）
-                hallDark = new Material(hallMat) { name = "terminal_glass_dark" }; hallDark.SetFloat("_NightGlow", 0);
-            }
+            var mb = new VrElevated.MB(); var glassLitMb = new VrElevated.MB(); var led = new VrElevated.MB(); var pal = new VrElevated.MB(); var dk = new VrElevated.MB();
+            // 12-18 彻底替换为专用火车总站钢结构 + 幕墙玻璃拱顶材质（绝不借用写字楼办公窗贴图！）
+            EnsureTerminalGlass(out var hallGlassLit, out var hallDark, out _);
+            // 玻璃面走全幅 [0,1] 贴图平铺；钢柱/钢拱/站台保持多色分层调色板（白漆柱、深灰梁、钢灰拱肋、浅灰站台）
+            glassLitMb.atlas = _ => new Rect(0, 0, 1, 1); glassLitMb.glass = _ => true;
+            dk.atlas = _ => new Rect(0, 0, 1, 1); dk.glass = _ => true;
             var q = Quaternion.LookRotation(F, Vector3.up);   // 本地 x = 右、z = 前
             float[] colX = { -0.68f, -0.52f, -0.08f, 0.08f, 0.52f, 0.68f };   // 马路在 x = ±0.3（±0.1 宽），柱子都躲开
             foreach (float x in colX) foreach (float y in new[] { Y0, Y1 })
@@ -143,22 +238,22 @@ namespace Monster.Game
                     Vector3 a = Arch(ribs[k], u0), b = Arch(ribs[k + 1], u0), c = Arch(ribs[k + 1], u1), d = Arch(ribs[k], u1);
                     var mid = (a + b + c + d) * 0.25f; var nOut = mid - (C + R * Vector3.Dot(mid - C, R) + F * YC + Vector3.up * HS); nOut.Normalize();
                     float lift = 0.003f; a += nOut * lift; b += nOut * lift; c += nOut * lift; d += nOut * lift;
-                    int cell = i >= 5 && i <= 10 && (i % 2 == 1) ? VrElevated.CGlass : VrElevated.CDark;   // 拱顶中间隔一道铺一道透光玻璃（站里的灯从屋顶透出来），两边深色玻璃
-                    (cell == VrElevated.CDark && hallDark ? dk : mb).Quad(a, b, c, d, nOut, cell);
+                    int cell = i >= 5 && i <= 10 && (i % 2 == 1) ? VrElevated.CGlass : VrElevated.CDark;   // 拱顶中央天窗条透出站内柔和暖光，两侧清爽深蓝灰钢化玻璃
+                    (cell == VrElevated.CDark ? dk : glassLitMb).Quad(a, b, c, d, nOut, cell);
                 }
             foreach (var (xa, xb) in Segs(X0, X1))
             {
                 for (int i = 1; i < 8; i++) { float u = i / 8f; mb.Beam(Arch(xa, u), Arch(xb, u), 0.006f, 0.008f, VrElevated.CSteel); }
                 led.Beam(Arch(xa, 0.5f) + Vector3.up * 0.008f, Arch(xb, 0.5f) + Vector3.up * 0.008f, 0.004f, 0.004f, VrElevated.CLedPink);
             }
-            // 山墙：扇形玻璃窗（屋里的灯透出来）+ 放射窗棂 + 横楣；横楣以下敞开（列车进出）
+            // 山墙：扇形玻璃窗（清爽幕墙玻璃分格）+ 放射窗棂 + 横楣；横楣以下敞开（列车进出）
             foreach (float x in new[] { X0, X1 })
             {
                 float sx = x < 0 ? -1 : 1; var ctr = W(x, YC, HS); var nn = R * sx;
                 for (int i = 0; i < NS; i++)
                 {
                     var a = Arch(x, i / (float)NS); var b = Arch(x, (i + 1) / (float)NS);
-                    var fb = i % 2 == 1 && hallDark ? dk : mb;   // 扇形窗按扇区交替：亮扇区整块透出屋里的灯，暗扇区不亮
+                    var fb = i % 2 == 1 ? dk : glassLitMb;
                     int i0 = fb.Vert(ctr, nn, VrElevated.CGlass), i1 = fb.Vert(a, nn, VrElevated.CGlass), i2 = fb.Vert(b, nn, VrElevated.CGlass); fb.Tri(i0, i1, i2, nn);
                     int j0 = fb.Vert(ctr, -nn, VrElevated.CGlass), j1 = fb.Vert(a, -nn, VrElevated.CGlass), j2 = fb.Vert(b, -nn, VrElevated.CGlass); fb.Tri(j0, j1, j2, -nn);
                 }
@@ -195,7 +290,8 @@ namespace Monster.Game
                 var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = mat ? mat : isLed && !lit ? VrElevated.DarkMat : VrElevated.LitMat;
                 if (isLed) Leds.Add(r);
             }
-            Leds.Clear(); Add(mb, "Hall", false, hallMat); Add(pal, "Trim", false); Add(led, "Lights", true);
+            Leds.Clear(); Add(mb, "Hall", false); Add(pal, "Trim", false); Add(led, "Lights", true);
+            if (!glassLitMb.Empty) Add(glassLitMb, "GlassLit", false, hallGlassLit);
             if (!dk.Empty) Add(dk, "GlassDark", false, hallDark);
             MakeBreakable(root, g);
             // 大厅底下的行道树拿掉（站台 0.12m 高，树冠会戳上来）

@@ -280,8 +280,8 @@ namespace Monster.Game
                         wd[i] = Mathf.Sign(Vector3.Dot(lat, tw - p));
                     }
                 float s = S[i];
-                if (spec.taper0 > 0 && s < spec.taper0) wk[i] = Mathf.Clamp01(s / spec.taper0);
-                if (spec.taper1 > 0 && s > Length - spec.taper1) wk[i] = Mathf.Clamp01((Length - s) / spec.taper1);
+                if (spec.taper0 > 0 && s < spec.taper0) { float u = Mathf.Clamp01(s / spec.taper0); wk[i] = u * u * (3f - 2f * u); }
+                if (spec.taper1 > 0 && s > Length - spec.taper1) { float u = Mathf.Clamp01((Length - s) / spec.taper1); wk[i] = u * u * (3f - 2f * u); }
             }
         }
         /// <summary>沿一段点列 P 扫掠截面（每条边硬法线）</summary>
@@ -443,10 +443,23 @@ namespace Monster.Game
                         Sweep(mb, P, new[] { (tc + rr + 0.0007f, 0.0006f, CSteel), (tc + rr + 0.0007f, 0.0024f, CSteel), (tc + rr - 0.0007f, 0.0024f, CSteel), (tc + rr - 0.0007f, 0.0006f, CSteel) }, false);
                 }
             }
-            // 霓虹灯带：护栏外侧（快速路粉、轻轨青）
+            // 霓虹灯带：护栏外侧（快速路粉、轻轨青）；12-18 跳过被并道开口压平的那一侧，外侧顺着平滑斜切无缝连上主线不断开
             int led = spec.kind == "rail" ? CLedCyan : CLedPink;
-            Sweep(mb, P, new[] { (hw + 0.0008f, 0.002f, led), (hw + 0.0008f, 0.0075f, led) }, false);
-            Sweep(mb, P, new[] { (-hw - 0.0008f, 0.0075f, led), (-hw - 0.0008f, 0.002f, led) }, false);
+            LedSweep(mb, P, 1f, new[] { (hw + 0.0008f, 0.002f, led), (hw + 0.0008f, 0.0075f, led) });
+            LedSweep(mb, P, -1f, new[] { (-hw - 0.0008f, 0.0075f, led), (-hw - 0.0008f, 0.002f, led) });
+            // 12-18 并道楔形分流三角区：画白色斜向导流标线（Gore chevron），接缝自然真实
+            if (wd != null && (spec.taper0 > 0 || spec.taper1 > 0))
+            {
+                for (int i = 1; i < n; i += 2)
+                {
+                    if (wd[i] == 0 || wk[i] <= 0.12f || wk[i] >= 0.96f) continue;
+                    var o = P[i]; var T = TanOf(P, i); var L = LatOf(T); var up = Vector3.Cross(T, L).normalized; if (up.y < 0) up = -up;
+                    var pIn = o + L * Warp(i, wd[i] * (hw - 0.012f), 0.0008f).x + up * 0.0008f;
+                    var pOut = o + L * Warp(i, -wd[i] * (hw - 0.025f), 0.0008f).x + up * 0.0008f;
+                    var mid = Vector3.Lerp(pIn, pOut, 0.42f);
+                    mb.Beam(pIn + T * 0.008f, mid - T * 0.008f, 0.004f, 0.0006f, CWhite);
+                }
+            }
             // 路灯 / 接触网：离玩家 12m 以内
             float dist = Vector3.Distance(Flat(P[n / 2]), Flat(C));
             if (dist < 12f)
@@ -496,6 +509,30 @@ namespace Monster.Game
             ledChunks.Add((sp.r, dist));
         }
         static Vector3 Flat(Vector3 p) { p.y = 0; return p; }
+        /// <summary>12-18 护栏外侧灯带分段扫掠：自动跳过开口压平的一侧，避免灯带坠落地面或出现硬断口</summary>
+        void LedSweep(MB mb, List<Vector3> P, float side, (float x, float y, int c)[] prof)
+        {
+            if (wd == null) { Sweep(mb, P, prof, false); return; }
+            float[] d0 = wd, k0 = wk;
+            var seg = new List<Vector3>(); var keep = new List<int>();
+            void Flush()
+            {
+                if (seg.Count < 2) { seg.Clear(); keep.Clear(); return; }
+                wd = new float[keep.Count]; wk = new float[keep.Count];
+                for (int j = 0; j < keep.Count; j++) { wd[j] = d0[keep[j]]; wk[j] = k0[keep[j]]; }
+                Sweep(mb, seg, prof, false);
+                seg.Clear(); keep.Clear();
+            }
+            for (int i = 0; i < P.Count; i++)
+            {
+                bool cut = d0[i] * side > 0.5f;   // 这一侧正好被开成并道口
+                if (!cut) { seg.Add(P[i]); keep.Add(i); }
+                else Flush();
+            }
+            Flush();
+            wd = d0; wk = k0;
+        }
+
         /// <summary>匝道中线白虚线的一截：借用这一截对应截面点的变形（楔形段跟着收）</summary>
         void DashSweep(MB mb, List<Vector3> seg, List<int> idx)
         {

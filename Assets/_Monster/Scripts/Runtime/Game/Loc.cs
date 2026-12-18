@@ -145,7 +145,7 @@ namespace Monster.Game
             ["你又沉回了海底。下一场风暴，还要再等三十年。"] = "You sink back to the seabed. The next storm is thirty years away.",
             ["霓虹动力集团 · 公告"] = "NEON CORP · PUBLIC NOTICE",
             ["Tripo XR 出品"] = "Tripo XR Developers",   // 11-17 用户定的英文署名
-            ["NO.0730 · 霓湾市"] = "NO.0730 · NEON BAY",
+            ["NO.0730 · 霓湾市"] = "NO.0730 · NIWAN CITY",
             ["关于海湾异常生物的紧急通告"] = "Emergency notice: anomalous creature in the bay",
             ["是我！"] = "That's me!",
             ["拆了它！"] = "Wreck it!",
@@ -227,7 +227,7 @@ namespace Monster.Game
             ["四座塔分在四条大街尽头：转过身去找"] = "Four towers wait at the ends of four avenues: turn around to find them",
             ["招牌和灯箱能拔下来扔：砸电站最快"] = "Rip off signs and lightboxes and throw them: fastest way to smash a power station",
             ["集装箱能整只抓起来扔：砸电站最快"] = "Grab whole shipping containers and throw them: fastest way to smash a power station",
-            ["核打击"] = "Nuked", ["集团按下了按钮。白光吞没了霓湾，也吞没了你。"] = "The Corp pushed the button. White light swallowed Neon Bay, and you with it.",
+            ["核打击"] = "Nuked", ["集团按下了按钮。白光吞没了霓湾，也吞没了你。"] = "The Corp pushed the button. White light swallowed Niwan, and you with it.",
             ["破绽！"] = "OPENING!", ["击毁！"] = "DESTROYED!", ["机甲空降！"] = "MECH INCOMING!",
             ["护盾挡住了！先断电"] = "SHIELDED! Cut the power first",
             ["总部护盾！先拆掉防御塔"] = "HQ SHIELD! Destroy all defense towers first",
@@ -254,11 +254,11 @@ namespace Monster.Game
             ["捏一下继续"] = "PINCH TO CONTINUE",
             ["捏一下开始"] = "PINCH TO START",
             // 12-15 VR 场景二～五的关名 / 提示 / 总部大屏
-            ["新港大桥"] = "Xingang Bridge", ["五岔路口"] = "Five-Way Junction", ["北山路"] = "Beishan Road", ["火车东站"] = "East Station",
-            ["红砖厂"] = "Red Brick Works", ["华辰广场"] = "Huachen Plaza", ["西门老街"] = "West Gate Old Street", ["霓湾中心"] = "Neon Bay Center",
+            ["新港大桥"] = "Xingang Bridge", ["五岔路口"] = "Five-Way Junction", ["北山路"] = "Beishan Road", ["霓湾东站"] = "Niwan East Station",
+            ["红砖厂"] = "Red Brick Works", ["华辰广场"] = "Huachen Plaza", ["西门老街"] = "West Gate Old Street", ["霓湾中心"] = "Niwan Center",
             // 12-16：VR 选关排成两列，英文关名去掉每关都有的 “Neon” 前缀（否则长名压进第二列；进关卡片上仍是全名）
-            ["2-2  新港大桥"] = "2-2  Xingang Bridge", ["3-1  五岔路口"] = "3-1  Five-Way Jct.", ["3-2  北山路"] = "3-2  Beishan Road", ["3-3  火车东站"] = "3-3  East Station",
-            ["4-1  红砖厂"] = "4-1  Red Brick Works", ["4-2  华辰广场"] = "4-2  Huachen Plaza", ["5-1  西门老街"] = "5-1  West Gate St.", ["5-2  霓湾中心"] = "5-2  Neon Bay Ctr.",
+            ["2-2  新港大桥"] = "2-2  Xingang Bridge", ["3-1  五岔路口"] = "3-1  Five-Way Jct.", ["3-2  北山路"] = "3-2  Beishan Road", ["3-3  霓湾东站"] = "3-3  Niwan East Stn.",
+            ["4-1  红砖厂"] = "4-1  Red Brick Works", ["4-2  华辰广场"] = "4-2  Huachen Plaza", ["5-1  西门老街"] = "5-1  West Gate St.", ["5-2  霓湾中心"] = "5-2  Niwan Center",
             ["高架一跨一跨都能打断：砸塌了砸到底下的车"] = "Every span of the overpass can break: bring it down on the cars below",
             ["列车能整节抓下来扔；一巴掌拍上去整列脱轨"] = "Grab a whole train car and throw it; one slap derails the whole train",
             ["车队从右前方的高架上下来；穿过总站的列车照样能抓"] = "The convoy comes down the ramp ahead on the right; trains through the terminal can still be grabbed",

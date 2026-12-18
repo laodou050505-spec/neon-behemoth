@@ -67,7 +67,7 @@ namespace Monster
             // 1-1 霓虹广场（教学；12-12 用户：场景名跟着霓虹动力集团走，原名苏醒广场）：近圈两座电站（正前、正右）伸手就拆，两座塔在正前方中圈（左前 / 右前），要扔东西 / 能量波
             new Def
             {
-                id = "1-1", name = "钟楼广场",
+                id = "1-1", name = "钟楼广场", skyline = "oldtown",
                 holes = new[] { new Vector2Int(4, 4) },
                 towers = new[] { new Vector2Int(3, 6), new Vector2Int(5, 6) },
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4) },   // 正前方 / 正右方的近圈街区，电站占离玩家最近的半块（约 0.5m）
@@ -76,7 +76,7 @@ namespace Monster
             // 1-2 霓虹大街（原十字大街）：玩家站在十字路口正中，四座塔在前 / 右 / 后 / 左四条大街尽头的中圈（要转身找），四座电站在近圈四个斜角（各挨着顺时针那座塔）
             new Def
             {
-                id = "1-2", name = "海湾大道",
+                id = "1-2", name = "海湾大道", skyline = "harbor",
                 holes = new[] { new Vector2Int(4, 4) },
                 avenues = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(4, 3), new Vector2Int(3, 4) },   // 近圈正前 / 右 / 后 / 左四块铺成大街：三格宽的十字路口，四条街各通到一座塔
                 towers = new[] { new Vector2Int(4, 6), new Vector2Int(6, 4), new Vector2Int(4, 2), new Vector2Int(2, 4) },
@@ -125,7 +125,8 @@ namespace Monster
             new Def
             {
                 id = "3-1", name = "五岔路口", skyline = "hub",
-                holes = new[] { new Vector2Int(4, 4) }, clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6) },   // 12-17 匝道改成直线缓坡爬升：多空两块绿地
+                holes = new[] { new Vector2Int(4, 4) },
+                clear = new[] { new Vector2Int(6, 6), new Vector2Int(7, 6), new Vector2Int(8, 6), new Vector2Int(2, 6), new Vector2Int(1, 6), new Vector2Int(0, 6) },   // 12-18 东西双互通大匝道绿地空街区
                 towers = new[] { new Vector2Int(3, 7), new Vector2Int(7, 4), new Vector2Int(2, 3), new Vector2Int(4, 2) },   // 不挨着高架线（护盾会擦到桥面）
                 stations = new[] { new Vector2Int(4, 5), new Vector2Int(5, 4), new Vector2Int(3, 4), new Vector2Int(4, 3) },
                 rules = 5, time = "night", seal = 115, armor = 3, tip = "高架一跨一跨都能打断：砸塌了砸到底下的车",
@@ -143,7 +144,7 @@ namespace Monster
             },
             new Def
             {
-                id = "3-3", name = "火车东站", skyline = "hub",
+                id = "3-3", name = "霓湾东站", skyline = "hub",
                 holes = new[] { new Vector2Int(4, 4) },
                 clear = new[] { new Vector2Int(3, 6), new Vector2Int(4, 6), new Vector2Int(5, 6), new Vector2Int(3, 7), new Vector2Int(4, 7), new Vector2Int(5, 7), new Vector2Int(6, 5), new Vector2Int(6, 6), new Vector2Int(6, 7) },
                 towers = new[] { new Vector2Int(1, 4), new Vector2Int(2, 1), new Vector2Int(6, 2), new Vector2Int(7, 4) },
