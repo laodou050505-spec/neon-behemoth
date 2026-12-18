@@ -37,11 +37,21 @@ namespace Monster.Game
             DrawPanicLights(dt);
             panicHeat = Mathf.Max(0, panicHeat - dt * 0.04f);
             if (!Traffic.Halt || game.tut != null) return;   // 开打广播之后才乱；教学关不乱
-            bool flow = false, settling = false;
-            foreach (var tr in Traffics) { if (!tr || tr.name == "Boats" || !tr.isActiveAndEnabled) continue; if (tr.flowing) flow = true; else if (!tr.Settled) settling = true; }
-            JamHorns(dt);
-            if (!flow && !settling) return;
-            if (haltSeen < 0) { haltSeen = game.time; panicNext = game.time + Random.Range(0.6f, 1.2f); }   // 广播一响：先来一起急刹追尾
+            bool settling = false;
+            foreach (var tr in Traffics) { if (!tr || tr.name == "Boats" || !tr.isActiveAndEnabled) continue; if (!tr.Settled) settling = true; }
+            if (settling) JamHorns(dt);
+            if (!settling) return;   // 12-18 战时混乱结束、全城民用车已成弃车：不再制造新行驶事故
+            if (haltSeen < 0)
+            {
+                haltSeen = game.time;
+                // 开场乱完即停窗口（约 4～6 秒）：立刻集中爆发几起追尾、打横与慌乱冲刺，让停下后的街道有真实战时混乱痕迹
+                var c00 = cam0.position; c00.y = CityY();
+                RearEnd(c00, 0.2f, 2.0f, InView);
+                RearEnd(c00, 0.2f, 2.4f, null);
+                TryDitch(c00, 0.25f, 1.8f, InView);
+                Rush(c00, 1.8f, null);
+                panicNext = game.time + Random.Range(0.8f, 1.4f);
+            }
             if (pendKind >= 0)
             {
                 pendCd -= dt;
@@ -53,17 +63,15 @@ namespace Monster.Game
                 }
             }
             if (game.time < panicNext) return;
-            float heat = Mathf.Clamp01(panicHeat + game.stars * 0.1f);
-            panicNext = game.time + (flow ? Mathf.Lerp(9f, 2.8f, heat) * Random.Range(0.8f, 1.25f) : Random.Range(1.0f, 2.0f));
+            panicNext = game.time + Random.Range(0.9f, 1.6f);
             var cam = cam0; var c0 = cam.position; c0.y = CityY();
             bool fresh = game.time - panicAtT < 5f;
-            Vector3 ctr = fresh ? panicAt : c0; float r0 = fresh ? 0 : 0.3f, r1 = fresh ? 0.7f : 1.6f;
+            Vector3 ctr = fresh ? panicAt : c0; float r0 = fresh ? 0 : 0.25f, r1 = fresh ? 0.8f : 1.8f;
             System.Func<Vector3, bool> ok = InView;
             float roll = Random.value;
-            if (!flow) roll *= 0.4f;   // MR 刹停的那几秒：只有追尾
-            if (roll < 0.45f && Traffic.Wrecks < 8) { if (!RearEnd(ctr, r0, r1, ok)) Pend(0, fresh ? c0 : ctr, fresh); }
-            else if (roll < 0.78f && ditched < 10 && ditches.Count < 3) { if (!TryDitch(ctr, r0, r1, ok)) Pend(1, fresh ? c0 : ctr, fresh); }
-            else Rush(ctr, fresh ? 0.6f : 1.2f, ok);
+            if (roll < 0.55f && Traffic.Wrecks < 10) { if (!RearEnd(ctr, r0, r1, ok)) Pend(0, fresh ? c0 : ctr, fresh); }
+            else if (roll < 0.85f && ditched < 6 && ditches.Count < 4) { if (!TryDitch(ctr, r0, r1, ok)) Pend(1, fresh ? c0 : ctr, fresh); }
+            else Rush(ctr, fresh ? 0.7f : 1.4f, ok);
         }
 
         /// <summary>自检用：每辆打横的车的阶段 / 计时 / 回不去车道的原因</summary>
@@ -167,7 +175,7 @@ namespace Monster.Game
             var cand = new List<(Traffic tr, Traffic.Lane L, Traffic.Car c)>();
             foreach (var tr in Traffics)
             {
-                if (!tr || tr.name == "Boats" || !tr.isActiveAndEnabled || !tr.flowing) continue;   // MR 刹停的城里不打横
+                if (!tr || tr.name == "Boats" || !tr.isActiveAndEnabled || tr.Settled) continue;   // 12-18 停稳成弃车后不再新打横
                 foreach (var L in tr.lanes)
                     foreach (var c in L.cars)
                     {
@@ -279,6 +287,7 @@ namespace Monster.Game
                     case 1:
                         if (d.age < 0.5f) d.t.rotation = d.rb * Quaternion.Euler(Mathf.Sin(d.age * 26f) * 3f * (1 - d.age / 0.5f), 0, 0);   // 停下那一下车身点头
                         else if (d.age < 0.6f) d.t.rotation = d.rb;
+                        if (Traffic.Halt) { d.phase = 3; d.obs.holdUntil = Time.time; break; }   // 12-18 战时打横直接弃车在路中，不再摆正开走
                         if (d.age > d.stuck && Mathf.Repeat(d.age, 0.5f) < dt) TryRecover(d);   // 回过神：每半秒试一次能不能回车道
                         if (d.age > d.stuck + 10f || d.obs.rammed) { d.phase = 3; d.obs.holdUntil = Time.time; }   // 12-14 后面的军车等急了硬顶：也当弃车（车身让它顶走）   // 一直回不去：司机弃车跑了，车留在那儿（后面的车把它顶开）
                         break;
@@ -301,7 +310,8 @@ namespace Monster.Game
                         break;
                     }
                     case 3:
-                        if (d.age > 14f && !Traffic.Obstacles.Contains(d.obs)) ditches.RemoveAt(i);   // 被顶开了、双闪也闪完了
+                        // 12-18 战时弃车保留在原地双闪，直到被抓走或顶开清理
+                        if (!Traffic.Halt && d.age > 14f && !Traffic.Obstacles.Contains(d.obs)) ditches.RemoveAt(i);
                         break;
                 }
             }
@@ -336,25 +346,29 @@ namespace Monster.Game
         void DrawPanicLights(float dt)
         {
             float t = Time.time; bool blink = Mathf.Repeat(t * 1.6f, 1) < 0.5f, flash = Mathf.Repeat(t * 4f, 1) < 0.5f;
-            steamCd -= dt; bool steam = steamCd <= 0; if (steam) steamCd = 0.12f;
+            steamCd -= dt; bool steam = steamCd <= 0; if (steam) steamCd = 0.22f;
+            int smokeN = 0;
             foreach (var tr in Traffics)
             {
                 if (!tr || tr.name == "Boats" || !tr.isActiveAndEnabled) continue;
                 foreach (var L in tr.lanes)
                     foreach (var c in L.cars)
                     {
-                        if (c.hidden || !c.t || c.panic == 0 && c.hazard <= 0) continue;
+                        if (c.hidden || !c.t || (c.panic == 0 && c.hazard <= 0 && !c.smoking)) continue;
                         float Lw = c.len * tr.scale;
-                        bool brake = c.panic == Traffic.PBrake || c.panic == Traffic.PWreck && c.panicT < 1.5f || c.panic == Traffic.PTail && c.panicT > 0 && c.v < 0.3f * tr.vmax;
+                        bool brake = !c.abandoned && (c.panic == Traffic.PBrake || c.panic == Traffic.PWreck && c.panicT < 1.5f || c.panic == Traffic.PTail && c.panicT > 0 && c.v < 0.3f * tr.vmax);
                         if (c.hazard > 0 && blink) CarLamps(c.t, Lw, HazardC, true, true);
                         if (brake) CarLamps(c.t, Lw, BrakeC, false, true);
-                        if (c.panic == Traffic.PRush && flash) CarLamps(c.t, Lw, HeadC, true, false);
-                        if (steam && c.panic == Traffic.PWreck && c.mate != null && c.panicT < c.panicDur - 1f)   // 追尾的后车（mate = 被撞的前车）：水箱撞破冒白汽
-                       
-                            puffs.Add(new Puff { pos = c.t.position + c.t.forward * Lw * 0.42f + Vector3.up * Lw * 0.28f, vel = (Vector3.up * 0.5f + Random.insideUnitSphere * 0.15f) * Lw, size = Lw * 0.1f, grow = 1.8f, life = 1.3f, col = new Color(0.88f, 0.89f, 0.9f) });
+                        if (c.panic == Traffic.PRush && !c.abandoned && flash) CarLamps(c.t, Lw, HeadC, true, false);
+                        bool doSmoke = c.smoking || (c.panic == Traffic.PWreck && c.mate != null && c.panicT < c.panicDur - 1f);
+                        if (steam && doSmoke && smokeN < 8 && puffs.Count < 140)   // 追尾 / 损坏弃车持续冒白汽（限上限保性能）
+                        {
+                            smokeN++;
+                            puffs.Add(new Puff { pos = c.t.position + c.t.forward * Lw * 0.42f + Vector3.up * Lw * 0.28f, vel = (Vector3.up * 0.45f + Random.insideUnitSphere * 0.14f) * Lw, size = Lw * 0.11f, grow = 1.8f, life = 1.3f, col = new Color(0.84f, 0.85f, 0.88f) });
+                        }
                     }
             }
-            if (blink) foreach (var d in ditches) if (d.t && (d.phase != 0 || d.age > 0.15f) && !(d.phase == 3 && d.age > 14f)) CarLamps(d.t, d.len, HazardC, true, true);   // 甩出去一瞬间起就打双闪
+            if (blink) foreach (var d in ditches) if (d.t && (d.phase != 0 || d.age > 0.15f) && (Traffic.Halt || !(d.phase == 3 && d.age > 14f))) CarLamps(d.t, d.len, HazardC, true, true);   // 甩出去一瞬间起就打双闪
         }
         /// <summary>车的四个角灯（前两盏 / 后两盏）：亮芯 + 一圈光晕。位置按模型包围盒的四角（公交、轿车长宽比不一样），大小按车宽</summary>
         void CarLamps(Transform t, float L, Color c, bool front, bool back)

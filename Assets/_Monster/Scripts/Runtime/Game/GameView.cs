@@ -95,8 +95,8 @@ namespace Monster.Game
             Perf.Begin("大招"); DrawBreath();
             TickVoice(dt);
             Traffic.Keep = game.tut != null ? 1 : Mathf.Clamp01(1 - 0.2f * game.stars);   // 星级越高普通车越少（开出去的不再回来）
-            // 开战后全城的车陆续停在路上。时机：开场广播 1.5 秒响起，“巨型不明生物已进入市区，全市一级戒备”这句说完（中文约第 8 秒、英文约第 9.5 秒）才开始停
-            if (!Traffic.Halt && game.time > (game.tut != null ? 6f : Loc.En ? 9.5f : 8.3f)) Traffic.Halt = true;
+            // 12-18 战时车流：开场大乱 4～6 秒后全城民用车刹停成弃车（VR 开打后即触发，MR 在开局广播响起后触发）
+            if (!Traffic.Halt && game.time > (VrLevels.On ? 0.6f : game.tut != null ? 5f : 3.5f)) Traffic.Halt = true;
             Perf.Begin("电站等"); UpdateVictory(dt); UpdateQuakes(dt); DrawStations(); UpdateJolts(dt); UpdateStationFx(dt); DrawOrbs(); DrawNuke(); DrawHandGauge(gi); UpdateThreats(dt); hurtFlash = Mathf.Max(0, hurtFlash - Time.deltaTime * 2);
             Perf.Begin("烟"); UpdatePuffs(dt);
             UpdateBursts(dt);

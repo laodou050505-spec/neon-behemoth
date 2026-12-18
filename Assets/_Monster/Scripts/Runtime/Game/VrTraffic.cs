@@ -26,6 +26,9 @@ namespace Monster.Game
         public Material mat;
         /// <summary>进场黑屏时 true（VrEntry 设）：车停在原地照样画</summary>
         public static bool Frozen;
+        /// <summary>12-18 战时远景堵死车龙：开场乱完后城外车流全停住、车灯常亮，不再耗 CPU 模拟移动</summary>
+        public static bool Jammed;
+        float jamT;
         /// <summary>自检用：开进城 / 开出城的车数</summary>
         public static int CarsIn, CarsOut;
         /// <summary>自检用：每帧更新耗时（毫秒，滑动平均）</summary>
@@ -79,7 +82,7 @@ namespace Monster.Game
         /// <summary>owner：街区编号格子（size = 2·NN+1，格子 (i, j) 的中心 = c + R·(i−NN)·P + F·(j−NN)·P）；城区自己是编号 1（里面没有路，路归城里的车流）</summary>
         public void Build(Vector3 c, Vector3 R, Vector3 F, float P, float road, int NN, int[,] owner, Color fog, float far, int seed)
         {
-            center = c; this.R = R; this.F = F; this.P = P; this.NN = NN; fogFar = far; Frozen = false; CarsIn = CarsOut = 0;
+            center = c; this.R = R; this.F = F; this.P = P; this.NN = NN; fogFar = far; Frozen = false; Jammed = false; jamT = 0; CarsIn = CarsOut = 0;
             rnd = new System.Random(seed * 7 + 3);
             // ── 车型：每种挑几种颜色 ──
             var kinds = new List<(int idx, float w)>();
@@ -652,7 +655,9 @@ namespace Monster.Game
         {
             if (lanes.Count == 0) return;
             double tStart = Time.realtimeSinceStartupAsDouble;
-            float dt = Frozen ? 0 : Mathf.Min(Time.deltaTime, 0.1f), now = Time.time;
+            if (Traffic.Halt && !Frozen) { jamT += Mathf.Min(Time.deltaTime, 0.1f); if (jamT > 5.8f) Jammed = true; } else if (!Traffic.Halt) { jamT = 0; Jammed = false; }
+            bool stopNow = Frozen || Jammed;
+            float dt = stopNow ? 0 : Mathf.Min(Time.deltaTime, 0.1f), now = Time.time;
             if ((Time.frameCount & 31) == 0) UpdateCityNeed();
             var cam = Camera.main; Vector3 cp = cam ? cam.transform.position : center, cf = cam ? cam.transform.forward : Vector3.forward;
             float far2 = (fogFar + 2) * (fogFar + 2);
@@ -666,7 +671,7 @@ namespace Monster.Game
             {
                 var cars = L.cars; int n = cars.Count;
                 L.acc += dt;
-                bool step = !Frozen && (L.tier == 0 || ((fr + L.phase) & ((1 << L.tier) - 1)) == 0);
+                bool step = !stopNow && (L.tier == 0 || ((fr + L.phase) & ((1 << L.tier) - 1)) == 0);
                 float sdt = L.acc; if (step) L.acc = 0;
                 for (int k = 0; step && k < n; k++)
                 {
@@ -734,7 +739,8 @@ namespace Monster.Game
                     if (c.tr.on) cap *= c.tr.v;                                                                           // 在弯里：减速拐
                     else if (c.nx != null && (k == 0 || c.nxX >= 0)) cap *= Mathf.Lerp(c.nxv, 1, Mathf.Clamp01((TurnS(L, c) + c.eOff - c.s) / 0.15f));   // 快到进弯点：提前减速
                     float want = cap * Mathf.Clamp01((room - 0.01f) / 0.14f);
-                    c.v = Mathf.MoveTowards(c.v, want, Accel * sdt1);
+                    if (Traffic.Halt && jamT > 1.8f + (c.ph & 7) * 0.38f) want = 0;   // 12-18 战时远景陆续刹停成堵死车龙
+                    c.v = Mathf.MoveTowards(c.v, want, (want < c.v && Traffic.Halt ? Accel * 2.2f : Accel) * sdt1);
                     c.s += Mathf.Min(c.v * sdt1, Mathf.Max(0, room));
                     if (c.tr.on && c.s >= c.tr.end) c.tr.on = false;
                     if (c.ci < L.cross.Length && c.s > L.cross[c.ci].s - StopBack) c.ci++;
@@ -790,7 +796,7 @@ namespace Monster.Game
                     (dd > low2 ? batchLow : batch)[c.mesh].Add(CarMatrix(L, c, p));
                 }
             }
-            if (city != null && !Frozen)
+            if (city != null && !stopNow)
             {
                 float sc = city.scale;
                 foreach (var kv in exits)

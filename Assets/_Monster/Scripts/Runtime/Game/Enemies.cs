@@ -205,7 +205,7 @@ namespace Monster.Game
             var p = e.pos + f * (step + 0.004f * Scale);
             if (city) foreach (var tr in Monster.Traffic.Live)
             {
-                if (!tr || !tr.isActiveAndEnabled || (Monster.Traffic.Halt && !tr.flowing)) continue;
+                if (!tr || !tr.isActiveAndEnabled || Monster.Traffic.Halt) continue;
                 foreach (var L in tr.lanes) foreach (var c in L.cars)
                 {
                     if (c.hidden || !c.t) continue; float hl = c.len * tr.scale * 0.5f;
@@ -214,7 +214,7 @@ namespace Monster.Game
                     if (!Overlap(e.pos, f, A, c.t.position, c.t.forward, B) || (p - c.t.position).sqrMagnitude < (e.pos - c.t.position).sqrMagnitude) return true;   // 新压上 / 已经贴着还往里压
                 }
             }
-            return VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && VrTraffic.Inst.CarHit(e.pos, p, f, A);
+            return VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && !VrTraffic.Jammed && VrTraffic.Inst.CarHit(e.pos, p, f, A);
         }
         static bool Yield(Enemy e, float step, bool corner = false)
         {
@@ -233,8 +233,8 @@ namespace Monster.Game
                 if (corner || selfIn || Arriving(e) && e.waitT > 3f) { if (HitsCar(e, step, e.waitT < 4f)) return true; }   // 12-14 屏障外正开进场的：等 3 秒以后也只看车身真会不会碰上（不在城边一直排着、打不到也进不来）   // 等了 4 秒还过不去（装甲车太长，转弯车头探进对向车道顶着停车线前的车）：城里车不再等，照常开，车头碰上就撞开（EnemyView → RamCars）；远景车一直让
                 else
                 {
-                    foreach (var tr in Monster.Traffic.Live) if (tr && tr.isActiveAndEnabled && !(Monster.Traffic.Halt && !tr.flowing) && tr.CarAhead(e.pos, e.fwd, reach, hw)) return true;
-                    if (VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && VrTraffic.Inst.CarAhead(e.pos, e.fwd, reach, hw)) return true;
+                    foreach (var tr in Monster.Traffic.Live) if (tr && tr.isActiveAndEnabled && !Monster.Traffic.Halt && tr.CarAhead(e.pos, e.fwd, reach, hw)) return true;
+                    if (VrTraffic.Inst && VrTraffic.Inst.isActiveAndEnabled && !VrTraffic.Frozen && !VrTraffic.Jammed && VrTraffic.Inst.CarAhead(e.pos, e.fwd, reach, hw)) return true;
                 }
             }
             // 路面障碍（压扁的车）：警车直接把它撞开（马上顶到路边），等它让出车道

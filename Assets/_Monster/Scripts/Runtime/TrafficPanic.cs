@@ -19,13 +19,13 @@ namespace Monster
         public const byte PRush = 1, PBrake = 2, PTail = 3, PWreck = 4, PLeave = 5;
         /// <summary>撞上那一下：(车流, 前车, 后车, 撞点世界坐标) —— GameView 放火花、扬尘、撞击声</summary>
         public static Action<Traffic, Car, Car, Vector3> Crashed;
-        /// <summary>MR：全城刹停已经停稳（只剩红绿灯在变）</summary>
-        public bool Settled => Halt && !flowing && haltT > HaltSpread + 3.5f;
+        /// <summary>全城民用车刹停已停稳成弃车（VR / MR 统一：乱完就停）</summary>
+        public bool Settled => Halt && haltT > HaltSpread + 3.0f;
 
         /// <summary>车道坐标 s → 世界坐标</summary>
         public Vector3 World(Lane L, float s) => pivot + (L.p0 + L.dir * s - pivot) * scale;
 
-        public static void ClearPanic(Car c) { c.panic = 0; c.panicT = 0; c.mate = null; c.skew = c.skewTo = 0; c.hazard = 0; }
+        public static void ClearPanic(Car c) { c.panic = 0; c.panicT = 0; c.mate = null; c.skew = c.skewTo = 0; c.hazard = 0; c.abandoned = false; c.smoking = false; }
 
         /// <summary>每帧：推进失控计时、到点换状态；返回巡航速度倍数</summary>
         float PanicWant(Car c, float dt)
@@ -35,11 +35,19 @@ namespace Monster
             switch (c.panic)
             {
                 case PRush: if (c.panicT > c.panicDur) ClearPanic(c); return 1.45f;
-                case PBrake: if (c.panicT > c.panicDur) Leave(c, 1.2f, 0); return 1;           // 后车没撞上（被红灯 / 别的车挡了）：缓一缓接着开
-                case PTail: if (c.panicT > c.panicDur) Leave(c, 1.2f, 0); return 1.5f;   // 走神的司机还在踩油门（回头看巨兽）
-                case PWreck: if (c.panicT > c.panicDur) Leave(c, 3.5f, 4f); return 0;
+                case PBrake: if (c.panicT > c.panicDur) { if (Halt) Abandon(c); else Leave(c, 1.2f, 0); } return Halt ? 0 : 1;
+                case PTail: if (c.panicT > c.panicDur) { if (Halt) Abandon(c); else Leave(c, 1.2f, 0); } return 1.5f;   // 走神的司机还在踩油门（回头看巨兽）
+                case PWreck:
+                    if (Halt) { c.hazard = 9999f; c.smoking = true; c.abandoned = true; return 0; }   // 12-18 战时追尾后不再摆正开走：永久停成冒烟双闪弃车
+                    if (c.panicT > c.panicDur) Leave(c, 3.5f, 4f); return 0;
                 case PLeave: if (c.panicT > c.panicDur && Mathf.Abs(c.skew) < 0.01f) ClearPanic(c); else if (c.hazard > 0) c.hazard -= dt; return 0.5f;
-                case PTurn: if (c.panicT > c.panicDur) { c.panic = PRush; c.panicT = 0; c.panicDur = R(3.5f, 5f); c.bold = true; c.v = c.cruise * vmax * 0.35f; } return 0;   // 12-17 掉完头：一脚油门跑
+                case PTurn:
+                    if (c.panicT > c.panicDur)
+                    {
+                        if (Halt && haltT > HaltSpread * 0.7f) { c.panic = PWreck; c.panicT = 0; c.panicDur = 9999f; c.v = 0; c.hazard = 9999f; Abandon(c); return 0; }
+                        c.panic = PRush; c.panicT = 0; c.panicDur = R(2.2f, 3.6f); c.bold = true; c.v = c.cruise * vmax * 0.35f;
+                    }
+                    return 0;   // 12-17 掉完头：一脚油门跑，混乱期过就刹停弃车
             }
             return 1;
         }
@@ -58,8 +66,8 @@ namespace Monster
             float lim = Mathf.Asin(Mathf.Clamp01(0.008f / Mathf.Max(0.01f, c.len))) * Mathf.Rad2Deg;
             float sk = Mathf.Min(7f, lim) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.6f, 1f), sg = R(0, 1) < 0.5f ? -1 : 1;
             float limM = Mathf.Asin(Mathf.Clamp01(0.008f / Mathf.Max(0.01f, m.len))) * Mathf.Rad2Deg;
-            c.panic = PWreck; c.panicT = 0; c.panicDur = R(7f, 11f); c.v = 0; c.skewTo = sk * sg; c.hazard = 1;
-            m.panic = PWreck; m.panicT = 0; m.panicDur = c.panicDur + R(0.3f, 1.2f); m.v = 0; m.skewTo = -sg * Mathf.Min(3.5f, limM) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.5f, 1f); m.hazard = 1; m.mate = null;
+            c.panic = PWreck; c.panicT = 0; c.panicDur = R(7f, 11f); c.v = 0; c.skewTo = sk * sg; c.hazard = Halt ? 9999f : 1; c.smoking = true;
+            m.panic = PWreck; m.panicT = 0; m.panicDur = c.panicDur + R(0.3f, 1.2f); m.v = 0; m.skewTo = -sg * Mathf.Min(3.5f, limM) * Mathf.Clamp01(back / (c.len * 0.1f)) * R(0.5f, 1f); m.hazard = Halt ? 9999f : 1; m.mate = null;
             var at = World(L, m.s - m.len * 0.5f) + Vector3.up * (m.len * scale * 0.12f);
             Crashed?.Invoke(this, m, c, at);
         }

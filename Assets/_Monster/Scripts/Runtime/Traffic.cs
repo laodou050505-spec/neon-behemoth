@@ -32,6 +32,7 @@ namespace Monster
             public Turn tr;                                                                   // 12-13 VR：从城外拐进来 —— 沿真实弯道开进来（见 Turn）
             public float handAt = -1;                                                         // 12-13 VR：开出城时在哪交给远景（车道坐标；转弯的车在进弯处就交接，-1 = 路口中心）
             public byte panic; public float panicT, panicDur, skew, skewTo, hazard; public Car mate; public Vector3 turnP0, turnD0;   // 12-14 灾难失控（见 TrafficPanic.cs）：状态、计时、车身歪的角度、双闪剩余秒数、追尾的另一辆
+            public bool abandoned, smoking;                                                    // 12-18 战时弃车：歪停在原地、常驻双闪、部分车头冒烟
         }
         public class Lane
         {
@@ -126,7 +127,7 @@ namespace Monster
         /// <summary>远景的车开进城：在车道 L 上找一辆藏着的车，换成同一种车型 / 颜色放到 s（设计坐标）。没有空车 / 位置被占 / 已经在疏散 → null</summary>
         public Car Enter(Lane L, Mesh mesh, float len, float s, float v, Turn tr = default)
         {
-            if (Halt && !flowing) return null;
+            if (Halt && haltT > 1.2f) return null;   // 12-18 战时混乱后不再进新车
             Car pick = null;
             foreach (var c in L.cars)
             {
@@ -348,11 +349,36 @@ namespace Monster
 
         float R(float lo, float hi) => lo + (float)rnd.NextDouble() * (hi - lo);
 
-        float haltT; const float HaltSpread = 5.5f;
+        float haltT; const float HaltSpread = 4.6f;   // 12-18 开场 4～6 秒交通大乱后全停成弃车
+        public float HaltElapsed => haltT;
+        void Abandon(Car c)
+        {
+            if (c.abandoned) return;
+            c.abandoned = true; c.stopAt = -1;
+            // 歪停：约半数弃车自然偏歪 4～15°（按车长限制，不穿进邻车 / 建筑）
+            if (Mathf.Abs(c.skewTo) < 0.5f && R(0, 1) < 0.52f)
+            {
+                float lim = Mathf.Asin(Mathf.Clamp01(0.011f / Mathf.Max(0.012f, c.len))) * Mathf.Rad2Deg;
+                c.skewTo = (R(0, 1) < 0.5f ? -1 : 1) * Mathf.Min(15f, lim) * R(0.45f, 1f);
+            }
+            if (c.hazard <= 0 && R(0, 1) < 0.34f) c.hazard = 9999f;   // 约三成弃车常驻双闪
+            if (!c.smoking && (c.panic == PWreck || R(0, 1) < 0.08f)) c.smoking = true;
+        }
         public void Step(float dt)
         {
             time += dt;
-            if (Halt && !flowing) { haltT += dt; if (haltT > HaltSpread + 3.5f) { if (sigUs != null && Time.frameCount % 6 == 0) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); } return; } } else haltT = 0;   // 都停稳了：只让红绿灯接着变
+            if (Halt)
+            {
+                haltT += dt;
+                if (haltT > HaltSpread + 3.0f)
+                {
+                    // 全城民用车已停稳成弃车：不再模拟车流移动，只低频更新红绿灯（省 CPU 保 90 帧）
+                    if (sigUs != null && Time.frameCount % 6 == 0)
+                        for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); }
+                    return;
+                }
+            }
+            else haltT = 0;
             if (sigUs != null) for (int g = 0; g < sigUs.Length; g++) { float tg = time + GroupOffset(g); sigUs[g].SetColor("_Color", Light(true, tg)); sigVs[g].SetColor("_Color", Light(false, tg)); }
             // 12-13 路口占用：哪个方向的车身正压在哪个路口里（1 = 沿 u，2 = 沿 v）—— 横向的车绿灯也要等路口里的车开走
             occ.Clear();
@@ -382,8 +408,8 @@ namespace Monster
                         float tail = float.MaxValue; foreach (var o in L.cars) if (o != c && !o.hidden) tail = Mathf.Min(tail, o.s - o.len * 0.5f);
                         // 11-13 用户：星级越高，普通车越少（城里戒严了）—— 每辆车有个固定的序号，序号超过 Keep 的开出去以后就不再回来；星级降了再陆续回来
                         if (c.rank < 0) c.rank = R(0f, 1f);
-                        // VR 城边进来的车道（enterS）：不自己进场，只等远景的车开进来（Enter）
-                        if ((!Halt || flowing) && !L.closedIn && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3 && !(exchange != null && L.enterS >= 0)) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; }
+                        // VR 城边进来的车道（enterS）：不自己进场，只等远景的车开进来（Enter）；战时 Halt 后不再补新车
+                        if (!Halt && !L.closedIn && c.wait <= 0 && c.rank <= Keep && tail - L.s0 > c.len + Gap * 3 && !(exchange != null && L.enterS >= 0)) { c.hidden = false; c.s = L.s0; c.v = c.cruise * vmax * 0.6f; c.stopAt = -1; c.abandoned = false; c.smoking = false; }
                         else { c.t.localScale = Vector3.zero; continue; }
                     }
                     float limit = float.MaxValue;
@@ -400,7 +426,8 @@ namespace Monster
                         // 12-13 用户：车不能穿过别的车 —— 别堵路口：前车已经慢下来、自己开进去车尾出不了路口（停止线往前 10.5cm 是路口远边），就停在停止线前等
                         // （原来排队排进路口中间，横向变绿后横穿的车直接从它身上开过去）
                         if (go && si < L.stopKeys.Count && occ.TryGetValue(L.stopKeys[si], out int of) && (of & (L.alongU ? 2 : 1)) != 0) go = false;   // 路口里还有横向的车
-                        if (go)
+                        // 12-18 战时慌乱期（Halt）允许少数车直接僵在路口里，像真实交通瘫痪
+                        if (go && !Halt)
                         {
                             float room = float.MaxValue;   // 进去以后最远能开到哪（车身中心）
                             if (front != null && front.v < 0.7f * front.cruise * vmax) room = front.s - (front.len + c.len) * 0.5f - Gap * c.gap;
@@ -479,7 +506,12 @@ namespace Monster
                     else if (c.panic == PTurn) c.v = 0;   // 12-17 掉头：位置由 TurnPose 算，车道坐标不动
                     else if (c.panic == PBrake || c.panic == PWreck) c.v = Mathf.MoveTowards(c.v, 0, vmax * 3.2f * dt);   // 12-14 急刹 / 撞了停在原地
                     else if (c.panic == PTail) c.v = Mathf.Min(Mathf.MoveTowards(c.v, Mathf.Max(c.v, want), c.accel * 2f * dt), Mathf.Max(0, limit - c.s) / Mathf.Max(dt, 1e-4f));   // 12-14 走神：不减速，直到撞上
-                    else if (Halt && !flowing && haltT > c.rank * HaltSpread) { c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.42f + 0.25f * c.gap) * dt); c.stopAt = -1; }   // 轮到它了：1.4～2.2 秒刹停
+                    else if (Halt && haltT > 1.2f + c.rank * (HaltSpread - 1.2f))
+                    {
+                        Abandon(c);
+                        c.v = Mathf.MoveTowards(c.v, 0, vmax * (0.65f + 0.35f * c.gap) * dt);
+                        c.skew = Mathf.MoveTowards(c.skew, c.skewTo, 42f * dt);
+                    }   // 12-18 战时混乱结束：1～1.5 秒刹停歪在原地成弃车
                     else
                     c.v = target < c.v ? target : Mathf.MoveTowards(c.v, target, c.accel * dt);
                     c.s = Mathf.Min(c.s + c.v * dt, Mathf.Max(c.s, limit));

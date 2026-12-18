@@ -42,6 +42,7 @@ namespace Monster.Game
         public class Cable { public Transform t; public MeshRenderer r; public Vector3 top, foot; public int side, span, k; public bool lit, broken; }
         public readonly List<Cable> cables = new();
         class Car { public Transform t; public float L, v; public int dir; }
+        float bridgeHaltT;
         /// <summary>断索的一半：绕锚点甩（角弹簧 + 阻尼）、长度回弹缩短；frozen = 已经跟着桥面掉下去，不再模拟</summary>
         class Half { public Transform t; public Vector3 anchor, dir, w, target; public float len, lenT, flash, age; public bool frozen; public int seg = -1; }
         readonly List<Half> halves = new();
@@ -517,10 +518,12 @@ namespace Monster.Game
             UpdateHalves(dt);
             UpdateCollapse(dt);
             float ring = CarL1 - CarL0, gapA = segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;
-            foreach (var c in cars)
+            if (Traffic.Halt) bridgeHaltT += dt; else bridgeHaltT = 0;
+            for (int ci = 0; ci < cars.Count; ci++)
             {
+                var c = cars[ci];
                 float target = speed;
-                if (cstate == 1 || cstate == 2) target = 0;
+                if (cstate == 1 || cstate == 2 || (Traffic.Halt && bridgeHaltT > 1.8f + (ci % 6) * 0.45f)) target = 0;
                 else
                 {
                     float ahead = 9;

@@ -591,9 +591,11 @@ namespace Monster.Game
             return best;
         }
         readonly List<Car>[] laneCars = { new(), new(), new(), new() };
+        float carHaltT;
         void TickCars(float dt)
         {
             if (cars.Count == 0) return;
+            if (Traffic.Halt) { carHaltT += dt; if (carHaltT > 6.0f) return; } else carHaltT = 0;   // 12-18 战时高架车流乱完刹停成堵死车龙
             float L = Length;
             foreach (var l in laneCars) l.Clear();
             foreach (var c in cars) if (!c.gone) laneCars[c.lane].Add(c);
@@ -608,6 +610,7 @@ namespace Monster.Game
                     if (k > 0) limit = (l[k - 1].s - c.s) * dir - (CarLen(l[k - 1].mesh) + CarLen(c.mesh)) * 0.5f - 0.03f;
                     float g = NextGap(c.s, dir); if (g < float.MaxValue) limit = Mathf.Min(limit, g - 0.05f);
                     float want = limit < 0.01f ? 0 : limit < 0.12f ? cruise * limit / 0.12f : cruise;
+                    if (Traffic.Halt && carHaltT > 1.5f + ((k * 3 + li) % 7) * 0.45f) want = 0;
                     c.v = Mathf.MoveTowards(c.v, want, (want < c.v ? 0.9f : 0.25f) * dt);
                     if (limit < 0.003f) c.v = 0;
                     c.s += c.v * dir * dt;
