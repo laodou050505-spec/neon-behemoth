@@ -34,6 +34,37 @@ namespace Monster.Game
         }
 
         // ───────── 程序网格 ─────────
+        /// <summary>12-18 上半球（y ∈ [0, 0.5]，半径 0.5，底面平整贴地）：瓦砾土丘用，绝不从楼顶往下垂出墙外</summary>
+        public static Mesh Dome()
+        {
+            const int seg = 14, rings = 4;
+            var v = new List<Vector3>(); var t = new List<int>();
+            v.Add(new Vector3(0, 0.5f, 0));   // 顶部顶点 0
+            for (int r = 1; r <= rings; r++)
+            {
+                float phi = (Mathf.PI * 0.5f) * r / rings;   // 0 = 顶，π/2 = 底圈 y=0
+                float y = Mathf.Cos(phi) * 0.5f, rad = Mathf.Sin(phi) * 0.5f;
+                for (int s = 0; s < seg; s++)
+                {
+                    float a = s * Mathf.PI * 2f / seg;
+                    // 轻微不规则起伏，像真实碎石堆而非光滑圆顶
+                    float wob = r == rings ? 1f : 1f + 0.08f * Mathf.Sin(a * 3f + r * 1.7f) + 0.05f * Mathf.Cos(a * 5f - r);
+                    v.Add(new Vector3(Mathf.Cos(a) * rad * wob, y, Mathf.Sin(a) * rad * wob));
+                }
+            }
+            for (int s = 0; s < seg; s++) t.AddRange(new[] { 0, 1 + (s + 1) % seg, 1 + s });
+            for (int r = 0; r < rings - 1; r++)
+            {
+                int a0 = 1 + r * seg, b0 = 1 + (r + 1) * seg;
+                for (int s = 0; s < seg; s++)
+                {
+                    int sn = (s + 1) % seg;
+                    t.AddRange(new[] { a0 + s, a0 + sn, b0 + sn, a0 + s, b0 + sn, b0 + s });
+                }
+            }
+            return Flat(v, t, "fx_dome");
+        }
+
         /// <summary>二十面体细分 1 次（80 面）：块状的烟团 / 火球</summary>
         public static Mesh Blob()
         {

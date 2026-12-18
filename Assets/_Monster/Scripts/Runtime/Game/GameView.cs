@@ -454,9 +454,10 @@ namespace Monster.Game
         {
             if (parts.Count == 0) return;
             float baseY = b.Base.y + b.TopH(b.h);   // 剩下那截楼的真实楼顶
+            BuildingFoot(b, out var bc, out _, out _);
             var pivot = new GameObject("Squash").transform; pivot.SetParent(fxRoot, false);
             var v = builder.View(b.id);
-            pivot.SetPositionAndRotation(new Vector3(b.Base.x, baseY, b.Base.z), v ? v.transform.rotation : Quaternion.identity);
+            pivot.SetPositionAndRotation(new Vector3(bc.x, baseY, bc.z), v ? v.transform.rotation : Quaternion.identity);
             foreach (var t in parts) t.SetParent(pivot, true);
             var ax = Random.insideUnitSphere; ax.y = 0;
             squashes.Add(new Squash { pivot = pivot, rot0 = pivot.rotation, b = b, pile = PileFor(b, parts.Count, baseY), n = parts.Count, tilt = Random.Range(2f, 4f), tiltAxis = ax.sqrMagnitude > 1e-4f ? ax.normalized : Vector3.right });
@@ -511,15 +512,29 @@ namespace Monster.Game
             if (P.rs != null) foreach (var r in P.rs) { if (!r) continue; if (!any) { bb = r.bounds; any = true; } else bb.Encapsulate(r.bounds); }
             return any ? bb : new Bounds(P.t.position, Vector3.zero);
         }
-        /// <summary>某点下方能托住碎块的高度：城区地面（出了城区就是真实地板 0），以及还立着的楼顶</summary>
-        float Support(Zone z, Vector3 p, float floor)
+        /// <summary>12-18 建筑真实占地中心与半宽/半深（用 bodyW/bodyD + bodyOff，不再误用地块尺寸 fw/fd）</summary>
+        public static void BuildingFoot(Building b, out Vector3 center, out float hw, out float hd)
         {
-            float f = FloorAt(z, p, floor);
+            hw = (b.bodyW > 0.001f ? b.bodyW : b.fw) * 0.5f;
+            hd = (b.bodyD > 0.001f ? b.bodyD : b.fd) * 0.5f;
+            center = b.Base + b.zone.v * b.bodyOff;
+        }
+        /// <summary>某点下方能托住碎块的高度：城区地面（出了城区就是真实地板 0），以及还立着的楼体真实屋面</summary>
+        float Support(Zone z, Vector3 p, float floor) => SupportInfo(z, p, floor, out _, out _, out _, out _);
+        float SupportInfo(Zone z, Vector3 p, float floor, out Building host, out Vector3 hc, out float hw, out float hd)
+        {
+            float f = FloorAt(z, p, floor); host = null; hc = default; hw = hd = 0;
+            if (z == null) return f;
             foreach (var b in game.city.buildings)
             {
                 if (b.h <= 0 || b.zone != z) continue;
-                var d = p - b.Base;
-                if (Mathf.Abs(Vector3.Dot(d, z.u)) < b.fw / 2 && Mathf.Abs(Vector3.Dot(d, z.v)) < b.fd / 2) f = Mathf.Max(f, RoofY(b, p));
+                BuildingFoot(b, out var bc, out float bhw, out float bhd);
+                var d = p - bc;
+                if (Mathf.Abs(Vector3.Dot(d, z.u)) < bhw && Mathf.Abs(Vector3.Dot(d, z.v)) < bhd)
+                {
+                    float ry = RoofY(b, p);
+                    if (ry > f) { f = ry; host = b; hc = bc; hw = bhw; hd = bhd; }
+                }
             }
             return f;
         }
@@ -661,15 +676,16 @@ namespace Monster.Game
             return rubMat;
         }
 
-        /// <summary>一栋楼被拍扁时的瓦砾堆：以楼脚为中心，半径 ≈ 占地对角线一半 × 1.15，高 ≈ 塌掉层数（最多 5 层）× 层高 × 0.4</summary>
+        /// <summary>一栋楼被拍扁时的瓦砾堆：按真实楼体占地（bodyW/bodyD + bodyOff）定位，堆在楼顶时严格收窄到真实楼顶 68% 以内绝不超界</summary>
         Pile PileFor(Building b, int storeys, float y)
         {
-            bool up = y > b.zone.origin.y + 0.002f;   // 堆在剩下的楼顶上：比楼顶小一圈，不出楼顶
-            float k = up ? 0.78f : 1.0f;
-            float a = b.fw * 0.5f * k + (up ? 0 : 0.002f), bb = b.fd * 0.5f * k + (up ? 0 : 0.002f);
-            float H = Mathf.Clamp(Mathf.Min(5, storeys) * b.modH * 0.4f, 0.004f, Mathf.Min(a, bb) * (up ? 0.45f : 0.7f));
-            var pile = new Pile { c = new Vector3(b.Base.x, y, b.Base.z), u = b.zone.u, v = b.zone.v, a = a, b = bb, H = H, up = up };
-            AddMound(pile, BuildingTint(b));
+            BuildingFoot(b, out var bc, out float hw, out float hd);
+            bool up = y > b.zone.origin.y + 0.002f;   // 堆在剩下的楼顶上：严格收进真实楼体屋面内，绝不出边缘
+            float k = up ? 0.68f : 0.96f;
+            float a = hw * k + (up ? 0 : 0.002f), bb = hd * k + (up ? 0 : 0.002f);
+            float H = Mathf.Clamp(Mathf.Min(5, storeys) * b.modH * (up ? 0.28f : 0.4f), 0.004f, Mathf.Min(a, bb) * (up ? 0.4f : 0.65f));
+            var pile = new Pile { c = new Vector3(bc.x, y, bc.z), u = b.zone.u, v = b.zone.v, a = a, b = bb, H = H, up = up };
+            if (!up || (a > 0.01f && bb > 0.01f)) AddMound(pile, BuildingTint(b));
             return pile;
         }
 
@@ -677,8 +693,33 @@ namespace Monster.Game
         {
             var c = Color.Lerp(tint, new Color(0.36f, 0.34f, 0.34f), 0.6f) * 0.72f; c.a = 1;   // 比瓦砾暗：只当堆底的阴影和填缝
             var fwd = P.v; fwd.y = 0; if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.forward;
-            // 土丘 = 堆的椭球本身（Blob 直径 1：缩放 = 两倍半轴），中心在堆底 → 露出地面的正好是上半个椭球
-            mounds.Add(new Mound { p = P.c, s = new Vector3(P.a * 2, P.H * 2, P.b * 2), r = Quaternion.LookRotation(fwd.normalized, Vector3.up), c = c, z = NearestZone(P.c), check = 0.3f });
+            // 12-18 土丘改用平底上半球（Dome：y ∈ [0, 0.5]），s.y = P.H * 2 恰好高出支撑面 P.H，绝不再从楼顶垂出下半球！
+            var z = NearestZone(P.c);
+            float gy = z != null ? z.origin.y : 0;
+            Vector3 mp = P.c; float pa = P.a, pb = P.b, pH = P.H;
+            // 二次安全校验：若土丘落点在某栋楼顶上，必须完全收进该楼真实屋面以内，否则直接改落地面
+            float sup = SupportInfo(z, mp, gy, out var host, out var hc, out float hhw, out float hhd);
+            if (sup > gy + 0.003f && host != null)
+            {
+                mp.y = sup;
+                float maxA = hhw * 0.72f, maxB = hhd * 0.72f;
+                pa = Mathf.Min(pa, maxA); pb = Mathf.Min(pb, maxB);
+                pH = Mathf.Min(pH, Mathf.Min(pa, pb) * 0.42f);
+                // 把土丘中心夹进屋面安全区（离屋面四边至少留出自身半轴 + 2mm）
+                var d = mp - hc;
+                float du = Mathf.Clamp(Vector3.Dot(d, z.u), -Mathf.Max(0, hhw - pa - 0.002f), Mathf.Max(0, hhw - pa - 0.002f));
+                float dv = Mathf.Clamp(Vector3.Dot(d, z.v), -Mathf.Max(0, hhd - pb - 0.002f), Mathf.Max(0, hhd - pb - 0.002f));
+                mp = new Vector3(hc.x, sup, hc.z) + z.u * du + z.v * dv;
+                fwd = z.v; fwd.y = 0; if (fwd.sqrMagnitude < 1e-6f) fwd = Vector3.forward;
+                if (pa < 0.008f || pb < 0.008f) return;   // 屋面太窄放不下土丘：只留瓦砾碎块（超出边沿的自动滑落地面）
+            }
+            else
+            {
+                mp.y = gy;
+                float cap = VrLevels.On ? 0.16f : 0.09f;   // 防止倒塌大包围盒产生异常巨大的灰团
+                pa = Mathf.Min(pa, cap); pb = Mathf.Min(pb, cap); pH = Mathf.Min(pH, Mathf.Min(pa, pb) * 0.55f);
+            }
+            mounds.Add(new Mound { p = mp, s = new Vector3(pa * 2, pH * 2, pb * 2), r = Quaternion.LookRotation(fwd.normalized, Vector3.up), c = c, z = z, check = 0.25f });
             if (mounds.Count > MoundMax) mounds.RemoveAt(0);
         }
 
@@ -712,9 +753,23 @@ namespace Monster.Game
             bool offCity = floor0 < 0.001f;
             if (pile == null)
             {
-                float pa = ext.x * 0.9f + 0.003f, pb = ext.z * 0.9f + 0.003f, H = Mathf.Clamp(ext.y * 0.5f, 0.003f, Mathf.Min(pa, pb) * 0.6f);
-                pile = new Pile { c = new Vector3(bb.center.x, floor0, bb.center.z), a = pa, b = pb, H = H };
-                if (b != null) AddMound(pile, tint);
+                // 12-18 侧倒 / 残骸碎裂：先查落点支撑面；若刚好落在某栋矮楼顶上，严格收窄进矮楼真实屋面，不按大包围盒建悬空大土丘
+                float sup0 = SupportInfo(z, bb.center, floor0, out var host0, out var hc0, out float hhw0, out float hhd0);
+                float maxR = VrLevels.On ? 0.14f : 0.08f;
+                float pa = Mathf.Min(ext.x * 0.75f + 0.003f, maxR), pb = Mathf.Min(ext.z * 0.75f + 0.003f, maxR);
+                if (sup0 > floor0 + 0.003f && host0 != null)
+                {
+                    pa = Mathf.Min(pa, hhw0 * 0.65f); pb = Mathf.Min(pb, hhd0 * 0.65f);
+                    float H = Mathf.Clamp(ext.y * 0.25f, 0.003f, Mathf.Min(pa, pb) * 0.38f);
+                    pile = new Pile { c = new Vector3(hc0.x, sup0, hc0.z), u = z.u, v = z.v, a = pa, b = pb, H = H, up = true };
+                    if (b != null && pa > 0.01f && pb > 0.01f) AddMound(pile, tint);
+                }
+                else
+                {
+                    float H = Mathf.Clamp(ext.y * 0.42f, 0.003f, Mathf.Min(pa, pb) * 0.55f);
+                    pile = new Pile { c = new Vector3(bb.center.x, floor0, bb.center.z), u = z != null ? z.u : Vector3.right, v = z != null ? z.v : Vector3.forward, a = pa, b = pb, H = H, up = false };
+                    if (b != null && !offCity) AddMound(pile, tint);
+                }
             }
             // 块的大小按这截楼的平面尺寸（约楼宽的 30%，有大有小）；块数按体积，每截 8～14 块
             float unit = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.3f, 0.0025f, 0.016f);
@@ -789,12 +844,29 @@ namespace Monster.Game
                     }
                     if (r.p.y - r.s.y * 0.5f < pileY && r.v.y < 0)
                     {
+                        // 12-18 边缘滑落检查：若停在楼顶上，四角之一悬在楼顶边缘之外就滑落到地面，绝不悬空挂在屋檐边
+                        float gy = r.z != null ? r.z.origin.y : 0;
+                        if (r.z != null && sup > gy + 0.003f)
+                        {
+                            float pad = Mathf.Max(r.s.x, r.s.z) * 0.48f;
+                            Vector3 slip = Vector3.zero;
+                            foreach (var off in new[] { new Vector3(pad, 0, 0), new Vector3(-pad, 0, 0), new Vector3(0, 0, pad), new Vector3(0, 0, -pad) })
+                                if (Support(r.z, r.p + off, gy) < sup - 0.005f) slip += off;
+                            if (slip.sqrMagnitude > 1e-8f)
+                            {
+                                r.pile = null;
+                                r.v = slip.normalized * 0.09f + Vector3.down * 0.06f;
+                                r.p += slip.normalized * (pad * 0.6f);
+                                goto SkipRest;
+                            }
+                        }
                         // 落定：大致平躺（石板最多歪 18°，碎块随意），底面贴在堆面 / 地面 / 楼顶上
                         r.floor = sup; r.rest = true;
                         if (sup < 0.001f && r.gone <= 0) r.gone = Random.Range(3f, 5f);   // 落在城外真实地板上的（崩飞出城的碎块、火星、树叶）同样躺一会儿就消失
                         r.r = r.chunk ? Random.rotation : Quaternion.Euler(Random.Range(-18f, 18f), Random.Range(0f, 360f), Random.Range(-18f, 18f));
                         r.p.y = pileY + r.s.y * 0.35f;
                     }
+                    SkipRest: ;
                 }
                 // 落定的瓦砾不再动：矩阵算一次存起来（原来 2400 块每帧各重算一次，是“碎块”这一段耗时的大头）
                 if (r.rest && !r.hasM) { r.m = Matrix4x4.TRS(r.p, r.r, r.s); r.hasM = true; }
@@ -809,20 +881,37 @@ namespace Monster.Game
                     if (r.hasM) rubBatches[bi / 1000].AddM(r.m, r.c); else rubBatches[bi / 1000].Add(r.p, r.r, r.s, r.c); bi++;
                 }
             }
-            // 土丘：0.35 秒从地里拱起来（和瓦砾落下同时），之后不动
+            // 土丘：0.35 秒从支撑面拱起来（平底上半球 Dome），之后贴在真实支撑面内
             if (mounds.Count > 0)
             {
-                moundBatch ??= new FxBatch(FxBatch.Blob(), RubMat());
-                foreach (var m in mounds)
+                moundBatch ??= new FxBatch(FxBatch.Dome(), RubMat());
+                for (int mi = mounds.Count - 1; mi >= 0; mi--)
                 {
-                    // 土丘同样：下面的楼没了就往下掉（重力），落到新的支撑面
+                    var m = mounds[mi];
+                    // 土丘同样：下面的楼没了就往下掉（重力），落到新的支撑面；若落在楼顶则复检四边不超界
                     m.check -= dt;
                     if (m.check <= 0 || m.vy != 0)
                     {
-                        m.check = 0.3f;
-                        float sup = m.z != null ? Support(m.z, m.p, m.z.origin.y) : 0;
+                        m.check = 0.25f;
+                        float gy = m.z != null ? m.z.origin.y : 0;
+                        float sup = SupportInfo(m.z, m.p, gy, out var host, out var hc, out float hhw, out float hhd);
+                        if (sup > gy + 0.003f && host != null)
+                        {
+                            // 若下面支撑楼顶比当前土丘窄：直接把土丘收窄进屋面安全区（绝不伸出下面楼房面积）
+                            float maxW = hhw * 1.44f, maxD = hhd * 1.44f;
+                            if (m.s.x > maxW || m.s.z > maxD)
+                            {
+                                m.s.x = Mathf.Min(m.s.x, maxW); m.s.z = Mathf.Min(m.s.z, maxD);
+                                m.s.y = Mathf.Min(m.s.y, Mathf.Min(m.s.x, m.s.z) * 0.42f);
+                            }
+                            float hx = m.s.x * 0.5f, hz = m.s.z * 0.5f;
+                            var d = m.p - hc;
+                            float du = Mathf.Clamp(Vector3.Dot(d, m.z.u), -Mathf.Max(0, hhw - hx - 0.002f), Mathf.Max(0, hhw - hx - 0.002f));
+                            float dv = Mathf.Clamp(Vector3.Dot(d, m.z.v), -Mathf.Max(0, hhd - hz - 0.002f), Mathf.Max(0, hhd - hz - 0.002f));
+                            m.p = new Vector3(hc.x, m.p.y, hc.z) + m.z.u * du + m.z.v * dv;
+                        }
                         if (m.p.y > sup + 0.002f) { m.vy -= 2.6f * dt; m.p.y = Mathf.Max(sup, m.p.y + m.vy * dt); if (m.p.y <= sup) m.vy = 0; }
-                        else m.vy = 0;
+                        else { m.p.y = sup; m.vy = 0; }
                     }
                     m.age += dt; float e = Mathf.Clamp01(m.age / 0.35f); e = 1 - (1 - e) * (1 - e);
                     var sc = new Vector3(m.s.x, m.s.y * e, m.s.z);
@@ -832,6 +921,40 @@ namespace Monster.Game
             }
             foreach (var b in rubBatches) b.Draw();
             foreach (var b in chunkBatches) b.Draw();
+        }
+
+        /// <summary>12-18 瓦砾零悬空/零超界自动巡检（编辑器测试脚本调用）</summary>
+        public string AuditRubble(out int badRub, out int badMound)
+        {
+            badRub = 0; badMound = 0;
+            foreach (var r in rubs)
+            {
+                if (!r.rest) continue;
+                float gy = r.z != null ? r.z.origin.y : 0;
+                float sup = Support(r.z, r.p, gy);
+                float maxPile = r.pile != null ? Mathf.Max(0, r.pile.Surf(r.p)) : 0;
+                if (r.p.y - r.s.y * 0.5f > sup + maxPile + 0.025f) badRub++;
+                else if (r.z != null && sup > gy + 0.003f)
+                {
+                    float pad = Mathf.Max(r.s.x, r.s.z) * 0.42f;
+                    foreach (var off in new[] { new Vector3(pad, 0, 0), new Vector3(-pad, 0, 0), new Vector3(0, 0, pad), new Vector3(0, 0, -pad) })
+                        if (Support(r.z, r.p + off, gy) < sup - 0.006f) { badRub++; break; }
+                }
+            }
+            foreach (var m in mounds)
+            {
+                float gy = m.z != null ? m.z.origin.y : 0;
+                float sup = SupportInfo(m.z, m.p, gy, out var host, out var hc, out float hhw, out float hhd);
+                if (m.p.y > sup + 0.01f) { badMound++; continue; }
+                if (sup > gy + 0.003f && host != null)
+                {
+                    var d = m.p - hc;
+                    float eu = Mathf.Abs(Vector3.Dot(d, m.z.u)) + m.s.x * 0.5f;
+                    float ev = Mathf.Abs(Vector3.Dot(d, m.z.v)) + m.s.z * 0.5f;
+                    if (eu > hhw + 0.003f || ev > hhd + 0.003f) badMound++;
+                }
+            }
+            return $"rubs={rubs.Count} mounds={mounds.Count} badRub={badRub} badMound={badMound}";
         }
 
         // ═══════════ 楼：着火、烧黑、护盾 ═══════════
