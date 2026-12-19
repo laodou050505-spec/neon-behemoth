@@ -17,19 +17,20 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / 'ArtSource' / 'Voice' / 'raw'; OUT = ROOT / 'Assets/_Monster' / 'Resources' / 'Audio'
 ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--lang', default=''); ap.add_argument('--force', action='store_true'); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=0.0)
 a = ap.parse_args()
-# 12-19 最终定稿三角色绝对统一音色方案（中/英双语全套）：
-#   1. 男声（指挥官 cmd + 无线电 radio 共享同一音色与同一条极简有力短指令，仅靠温和滤波区分室外喇叭 vs 对讲机）：
-#      中文 = 深思先生 (voc_reys5un5t4ed)，英文 = Brock (voc_tqhb3hb57zem)
-#   2. 集团女声（corp，强气场冷厉果断）：
-#      中文 = 睿智决策者 (voc_6sw953cf48q3)，英文 = Aurora (voc_m3judp35tt5c)
-#   3. 新闻女主播（news，紧张急迫清晰）：
-#      中文 = 知绘小姐 (voc_rc894j8q2auu)，英文 = Alma (voc_6t4xfzxkq25c)
-# 采用黄金平衡参数：guidance_scale=1.2(集团 1.25) + 极简正向短词，兼顾愤怒底气与绝对一致的人声和语速。
-MALE_ZH, MALE_EN = 'voc_reys5un5t4ed', 'voc_tqhb3hb57zem'
-INS_MALE_ZH, INS_MALE_EN = '严厉愤怒、中气十足、紧凑有力地喊话', 'Stern, slightly angry, forceful and urgent'
+# 12-19 最终定稿四角色配置（中/英双语全套）：
+#   1. 指挥官（cmd）：中文 = 星舰指挥官 (voc_q8d8a99gxa7f，沉稳中年威严铿锵)，英文 = Brock (voc_tqhb3hb57zem)
+#   2. 无线电（radio）：中文 = 深思先生 (voc_reys5un5t4ed，原版男声)，英文 = Brock (voc_tqhb3hb57zem)
+#   3. 集团女声（corp，强气场冷厉果断）：中文 = 睿智决策者 (voc_6sw953cf48q3)，英文 = Aurora (voc_m3judp35tt5c)
+#   4. 新闻女主播（news，紧张急迫清晰）：中文 = 知绘小姐 (voc_rc894j8q2auu)，英文 = Alma (voc_6t4xfzxkq25c)
+MALE_EN = 'voc_tqhb3hb57zem'
+INS_MALE_EN = 'Stern, slightly angry, forceful and urgent'
 ROLES = {
-    'cmd': dict(zh=MALE_ZH, en=MALE_EN, ins_zh=INS_MALE_ZH, ins_en=INS_MALE_EN, guidance=1.2),
-    'radio': dict(zh=MALE_ZH, en=MALE_EN, ins_zh=INS_MALE_ZH, ins_en=INS_MALE_EN, guidance=1.2),
+    'cmd': dict(zh='voc_q8d8a99gxa7f', en=MALE_EN,
+                ins_zh='沉稳威严、铿锵有力、严肃紧迫、吐字干脆地指挥喊话',
+                ins_en=INS_MALE_EN, guidance=1.15),
+    'radio': dict(zh='voc_reys5un5t4ed', en=MALE_EN,
+                  ins_zh='紧张急促、咬字清晰、沉稳有力地无线电调度',
+                  ins_en=INS_MALE_EN, guidance=1.15),
     'corp': dict(zh='voc_6sw953cf48q3', en='voc_m3judp35tt5c',
                  ins_zh='冷厉果断、气场强硬、语速明快紧凑地发出警告',
                  ins_en='Cold, stern, forceful and brisk corporate warning', guidance=1.25),
@@ -108,11 +109,12 @@ def tone(sr, f, dur, decay, harm=((1, 1),), amp=0.5):
     s = sum(g * np.sin(2 * np.pi * f * h * t) for h, g in harm)
     return s * np.exp(-t / decay) * np.minimum(1, t / 0.004) * amp
 def cmd(x, sr):
-    x = norm(presence(band(x, sr, 260, 4200, 4), sr, 2600, 0.30)); x = comp(x, 1.55)
-    y = taps(x, sr, ((0.10, 0.22), (0.21, 0.11)), 0.35)
-    t = np.arange(int(sr * 0.14)) / sr
-    beep = np.sin(2 * np.pi * 1180 * t) * np.minimum(1, t / 0.005) * np.minimum(1, (0.14 - t) / 0.03) * 0.42
-    return norm(np.concatenate([beep, np.zeros(int(sr * 0.08)), y]), 0.86)
+    # 放宽低频到 130Hz 保留成熟男声胸腔浑厚感，轻提中高频不发尖
+    x = norm(presence(band(x, sr, 130, 4800, 4), sr, 2500, 0.14)); x = comp(x, 1.40)
+    y = taps(x, sr, ((0.095, 0.18), (0.20, 0.09)), 0.30)
+    t = np.arange(int(sr * 0.13)) / sr
+    beep = np.sin(2 * np.pi * 1120 * t) * np.minimum(1, t / 0.005) * np.minimum(1, (0.13 - t) / 0.03) * 0.38
+    return norm(np.concatenate([beep, np.zeros(int(sr * 0.07)), y]), 0.86)
 def corp(x, sr):
     x = norm(presence(band(x, sr, 150, 7600, 4), sr, 2800, 0.25)); x = comp(x, 1.40)
     rng = np.random.default_rng(7)   # 干脆利落的大厅短反射
@@ -125,13 +127,14 @@ def corp(x, sr):
     y = np.concatenate([ch * 0.48 / (np.max(np.abs(ch)) or 1), np.zeros(int(sr * 0.03)), norm(y)])
     return norm(y, 0.86)
 def radio(x, sr):
+    # 放宽低频到 200Hz 保留人声自然厚度，只留轻微对讲机轮廓与按键声
     rng = np.random.default_rng(3)
-    x = norm(presence(band(x, sr, 360, 3200, 6), sr, 2200, 0.30)); x = comp(x, 1.85)
-    def burst(d, k): n = int(sr * d); e = np.linspace(1, 0, n) ** 1.5; return band(rng.normal(0, 1, n), sr, 900, 4500) * e * k
-    click = np.zeros(int(sr * 0.012)); click[:30] = np.linspace(0.75, 0, 30)
-    y = np.concatenate([click, burst(0.11, 0.25), np.zeros(int(sr * 0.04)), x, np.zeros(int(sr * 0.05)), burst(0.16, 0.32)])
-    hiss = band(rng.normal(0, 1, len(y)), sr, 1200, 4200) * 0.022
-    return norm(band(y + hiss, sr, 280, 3600, 4), 0.84)
+    x = norm(presence(band(x, sr, 200, 3500, 4), sr, 2200, 0.14)); x = comp(x, 1.55)
+    def burst(d, k): n = int(sr * d); e = np.linspace(1, 0, n) ** 1.5; return band(rng.normal(0, 1, n), sr, 900, 4200) * e * k
+    click = np.zeros(int(sr * 0.012)); click[:30] = np.linspace(0.65, 0, 30)
+    y = np.concatenate([click, burst(0.09, 0.20), np.zeros(int(sr * 0.035)), x, np.zeros(int(sr * 0.045)), burst(0.13, 0.26)])
+    hiss = band(rng.normal(0, 1, len(y)), sr, 1200, 3800) * 0.016
+    return norm(band(y + hiss, sr, 180, 3800, 4), 0.85)
 def news(x, sr):
     x = norm(presence(band(x, sr, 120, 8200, 4), sr, 2800, 0.22)); x = comp(x, 1.25)
     y = taps(x, sr, ((0.012, 0.04), (0.027, 0.02)), 0.08)
