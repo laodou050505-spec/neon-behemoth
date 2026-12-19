@@ -147,12 +147,12 @@ namespace Monster.Game
         {
             var me = I; me.ambOn = on;
             me.amb.clip = me.Clip("amb_city");
-            // 12-19 分场景双轨环境声景：港湾/大桥叠播 amb_tide 海浪、雨夜叠播 amb_rain 细雨、5-1/5-2 叠播 amb_dome 巨型电磁力场嗡鸣
+            // 12-19 分场景双轨环境声景（28s 无缝循环、低音量柔和铺底不抢戏）：港湾叠 amb_tide、雨夜叠 amb_rain、5-1/5-2 叠 amb_dome
             bool isWater = VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water);
             bool isRain = (VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.time == "rain");
             bool isDome = VrLevels.On && VrLevels.Cur != null && (VrLevels.Cur.id == "5-1" || VrLevels.Cur.id == "5-2");
-            me.ambBaseVol = isRain ? 0.22f : isWater ? 0.24f : isDome ? 0.26f : 0.35f;
-            me.amb.pitch = isDome ? 0.92f : isRain ? 0.96f : 1.0f;
+            me.ambBaseVol = isRain ? 0.13f : isWater ? 0.14f : isDome ? 0.15f : 0.19f;
+            me.amb.pitch = isDome ? 0.94f : isRain ? 0.97f : 1.0f;
             me.amb.volume = on ? me.ambBaseVol * SfxVol * WorldDuck : 0;
             if (on && me.amb.clip && !me.amb.isPlaying) me.amb.Play();
             if (!on && me.amb.isPlaying) me.amb.Stop();
@@ -164,7 +164,7 @@ namespace Monster.Game
                 if (subClip)
                 {
                     if (me.amb2.clip != subClip) { me.amb2.Stop(); me.amb2.clip = subClip; }
-                    me.amb2BaseVol = isDome ? 0.30f : isRain ? 0.36f : 0.34f;
+                    me.amb2BaseVol = isDome ? 0.17f : isRain ? 0.21f : 0.19f;
                     me.amb2.pitch = 1.0f;
                     me.amb2.volume = me.amb2BaseVol * SfxVol * WorldDuck;
                     if (!me.amb2.isPlaying) me.amb2.Play();

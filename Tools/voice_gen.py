@@ -15,21 +15,23 @@ import sys, os, json, subprocess, pathlib, wave, urllib.request, argparse, ssl
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / 'ArtSource' / 'Voice' / 'raw'; OUT = ROOT / 'Assets/_Monster' / 'Resources' / 'Audio'
-ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=2.4)
+ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--lang', default=''); ap.add_argument('--force', action='store_true'); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=1.9)
 a = ap.parse_args()
-# 角色 → 音色（中 / 英，两男两女搭配）和战时紧迫感+自然断句语气提示（12-18 用户拍板版）
+# 12-19 三角色绝对统一音色方案（全部男声回归最初 MR 原版深思先生 voc_reys5un5t4ed，集团女声统一香农小姐，新闻主播统一知绘小姐）：
+# 使用简洁纯粹的正向指令 + 稳态 guidance=1.9，彻底杜绝否定词诱发的怪腔/叹气与跨批次音色漂移。
+MALE_ZH = 'voc_reys5un5t4ed'
 ROLES = {
-    'cmd': dict(zh='voc_reys5un5t4ed', en='voc_tqhb3hb57zem',
-                ins_zh='防卫指挥官在战时通过城市大喇叭紧急喊话：成年男声，洪亮严厉、中气十足、充满压迫感。语速紧凑偏快，每句话斩钉截铁，标点处留短暂干脆停顿，严禁叹气、严禁喘息、严禁发出任何呃嗯啊等语气词或拖音',
+    'cmd': dict(zh=MALE_ZH, en='voc_tqhb3hb57zem',
+                ins_zh='防卫指挥官通过城市应急广播朝巨兽喊话：沉稳有力的成年男声，洪亮严厉、语速紧凑利落、吐字干脆、每句斩钉截铁，像真实的战时防空应急广播。',
                 ins_en='A defense commander shouting urgent combat orders through a city loudspeaker: loud, stern, authoritative male voice, brisk urgent pace within each sentence with clear natural pauses between sentences, never slow or monotone'),
     'corp': dict(zh='voc_b86bfwct4cjn', en='voc_b86bfwct4cjn',
-                 ins_zh='大型能源集团危机播报女声：清冷、果断、流畅威严。吐字自然清晰、节奏平稳偏紧，直接开口播报，标点处做利落短停顿，严禁开头或句间出现叹气、吸气声或任何奇怪语气词',
+                 ins_zh='大型能源集团应急大厅播报女声：标准普通话，声音清冷克制、果断威严、咬字清晰流畅，节奏平稳略紧，像真实的机场与集团高危戒严通告。',
                  ins_en='A cool, crisp, authoritative female corporate crisis announcer delivering a high-alert emergency lockdown notice: brisk, tight pace inside each sentence with clean natural pauses between sentences, tense and commanding'),
-    'radio': dict(zh='voc_3wy4nbh42ejs', en='voc_p63pbjfvsuwb',
-                  ins_zh='中年资深前线战术调度员在火线对讲机里急呼：成熟偏沙哑男声，充满战时危机感与焦急情绪，语速偏快而有力，吐字清晰干脆，句与句之间必须有清晰短促的战术停顿间隔，严禁平淡念稿、严禁叹气或奇怪语气词，末尾“完毕”干脆利落',
+    'radio': dict(zh=MALE_ZH, en='voc_p63pbjfvsuwb',
+                  ins_zh='防卫指挥官通过战术无线电对讲机向各单位下达紧急指令：沉稳有力的成年男声，紧凑急促、吐字干脆利落、充满战时紧迫感，末尾完毕干脆收尾。',
                   ins_en='A tense male police tactical radio dispatcher on a live combat channel: fast, urgent, clipped short orders within each phrase, clear brief tactical pauses between sentences, crisp "over" at the end'),
     'news': dict(zh='voc_rc894j8q2auu', en='voc_rc894j8q2auu',
-                 ins_zh='电视台突发灾难直播女主播：标准普通话，音色明亮干脆，语速快而流畅、满含突发险情的紧张与专业紧迫感；每句话内部节奏紧凑不拖音，句号和感叹号处保留标准新闻播报的清晰断句',
+                 ins_zh='电视台突发事件直播新闻女主播：标准普通话新闻播音腔，声音端庄清晰、干脆流畅、语速适中偏快、带着突发险情的专业紧张感，句间停顿自然利落。',
                  ins_en='A sharp, articulate female TV breaking-news anchor reporting a live city disaster: brisk fluent broadcast pace with genuine urgency inside each sentence, clear professional pauses between sentences'),
 }
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem') if os.path.exists('/etc/ssl/cert.pem') else ssl.create_default_context()
@@ -59,8 +61,9 @@ def fresh(k, lang):
     if not (RAW / f'{lang}_{k}.mp3').exists() or not m.exists(): return False
     o = json.loads(m.read_text(encoding='utf-8'))
     return o.get('text') == s['text'] and o.get('voice') == s['voice'] and o.get('ins') == s['ins']
-jobs = [(k, lang) for k in lines for lang in ('zh', 'en') if not only or k in only]
-todo = [(k, lang) for k, lang in jobs if not fresh(k, lang)]
+langs = [x for x in a.lang.split(',') if x] if a.lang else ['zh', 'en']
+jobs = [(k, lang) for k in lines for lang in langs if not only or k in only]
+todo = jobs if a.force else [(k, lang) for k, lang in jobs if not fresh(k, lang)]
 print(f'台词 {len(lines)} 条；本次涉及 {len(jobs)} 句，其中要新请求 {len(todo)} 句，共 {sum(len(lines[k][lang]) for k, lang in todo)} 字符')
 for k, lang in todo: print(f'   {lang}_{k} [{spec(k, lang)["role"]}]')
 if a.dry: sys.exit(0)
@@ -134,6 +137,41 @@ def news(x, sr):
     y = np.concatenate([norm(sting, 0.5), np.zeros(int(sr * 0.08)), norm(y)])
     return norm(y, 0.85)
 FX = dict(cmd=cmd, corp=corp, radio=radio, news=news)
+def clean_pauses(x, sr):
+    # 12-19 温和修整原声首尾多余空白，并把句间超过 0.36s 的异常长停顿平滑收紧到 ~0.24s（不吞字头字尾，保留自然断句）
+    win = max(1, int(sr * 0.015))
+    rms = np.sqrt(np.convolve(x * x, np.ones(win) / win, mode='same'))
+    th = max(0.008, float(np.max(rms)) * 0.032)
+    voiced = rms > th
+    idx = np.where(voiced)[0]
+    if len(idx) == 0: return x
+    pad_l, pad_r = int(sr * 0.035), int(sr * 0.06)
+    s0, s1 = max(0, idx[0] - pad_l), min(len(x), idx[-1] + pad_r)
+    x = x[s0:s1]
+    voiced = voiced[s0:s1]
+    out, i, n = [], 0, len(x)
+    max_gap, keep_gap, xf = int(sr * 0.36), int(sr * 0.24), int(sr * 0.012)
+    while i < n:
+        if voiced[i]:
+            j = i
+            while j < n and voiced[j]: j += 1
+            out.append(x[i:j]); i = j
+        else:
+            j = i
+            while j < n and not voiced[j]: j += 1
+            seg = x[i:j]
+            if len(seg) > max_gap and i > 0 and j < n:
+                h = keep_gap // 2
+                head, tail = seg[:h].copy(), seg[-h:].copy()
+                if xf > 0 and h > xf:
+                    w = np.linspace(1.0, 0.0, xf)
+                    head[-xf:] *= w; tail[:xf] *= (1.0 - w)
+                out.append(np.concatenate([head, tail]))
+            else:
+                out.append(seg)
+            i = j
+    return np.concatenate(out) if out else x
+
 n = 0
 for k, lang in jobs:
     mp3 = RAW / f'{lang}_{k}.mp3'
@@ -141,7 +179,7 @@ for k, lang in jobs:
     tmp = RAW / (mp3.stem + '.tmp.wav')
     subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@24000', '-c', '1', str(mp3), str(tmp)], check=True)
     with wave.open(str(tmp)) as w: sr = w.getframerate(); x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
-    tmp.unlink(); y = FX[spec(k, lang)['role']](x, sr)
+    tmp.unlink(); x = clean_pauses(x, sr); y = FX[spec(k, lang)['role']](x, sr)
     with wave.open(str(OUT / f'vo_{lang}_{k}.wav'), 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((y * 32767).astype(np.int16).tobytes())
     n += 1
 print(f'已处理 {n} 条 → {OUT}')
