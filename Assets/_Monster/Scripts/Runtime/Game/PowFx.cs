@@ -25,6 +25,7 @@ namespace Monster.Game
             ["uproot"] = (new[] { "拔！", "起！" }, new[] { "YOINK!", "HEAVE!" }, new Color(0.35f, 0.95f, 1f)),
             ["clang"] = (new[] { "铛！", "哐！" }, new[] { "CLANG!", "CLONK!" }, new Color(1f, 0.86f, 0.22f)),
             ["zap"] = (new[] { "滋——", "通电！" }, new[] { "BZZT!", "ZAP!" }, new Color(0.35f, 0.95f, 1f)),
+            ["tear"] = (new[] { "撕！", "裂！" }, new[] { "RIP!", "TEAR!" }, new Color(1f, 0.36f, 0.72f)),
         };
 
         public void Show(string kind, Vector3 at)

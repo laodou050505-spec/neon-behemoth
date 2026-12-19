@@ -48,6 +48,7 @@ namespace Monster.Game
             // 天顶 / 地平线 / 云保留约六成五（房间透出三成多，像傍晚关了大灯的屋子），脚下方向只留三成五（地板、家具看得清，走动安心）。
             // 颜色不变：还是深蓝紫的天、地平线一线晚霞，只是变薄；城市灯火仍是最亮的
             if (mood != null) { mood.ApplySky(mat); sunDir = mood.MoonDir(sunDir); }   // 场景之间一眼看得出不同，画风不变
+            ApplySceneRim(mood);
             foreach (var n in Names)
             {
                 if (n == "_Sun") continue;
@@ -78,7 +79,27 @@ namespace Monster.Game
             var mood = VrMood.For(scene); if (mood == null || !mat) return;
             var sh = Shader.Find("Monster/VrSky"); if (sh && mat.shader != sh) mat.shader = sh;
             mood.ApplySky(mat); mat.SetVector("_SunDir", mood.MoonDir(sunDir)); mat.SetFloat("_Stars", mood.stars); stars0 = mood.stars;
+            ApplySceneRim(mood);
             var noise = Resources.Load<Texture2D>("UI/cloud_noise"); if (noise) mat.SetTexture("_Cloud", noise);
+        }
+        /// <summary>12-19 按关卡氛围设置楼体边缘轮廓光颜色（_SceneRimColor），让夜景建筑棱角在暗夜天幕下切出清晰立体剪影</summary>
+        static void ApplySceneRim(VrMood mood)
+        {
+            Color rim = new(0.85f, 0.72f, 0.96f, 0.65f);
+            if (mood != null)
+            {
+                rim = VrMood.Scene switch
+                {
+                    2 => new Color(0.45f, 0.90f, 1.00f, 0.85f),   // 港湾：海雾冷青月边
+                    3 => new Color(1.00f, 0.74f, 0.48f, 0.82f),   // 枢纽：低云琥珀钠灯边
+                    4 => new Color(0.56f, 0.78f, 1.00f, 0.85f),   // 总部：冷钢蓝探照光边
+                    5 => new Color(0.86f, 0.54f, 1.00f, 0.88f),   // 天穹：霓虹紫穹顶边
+                    _ => VrLevels.Cur != null && VrLevels.Cur.market
+                         ? new Color(1.00f, 0.64f, 0.74f, 0.82f)  // 夜市：暖粉灯火边
+                         : new Color(0.98f, 0.66f, 0.76f, 0.78f), // 黄昏：晚霞玫瑰边
+                };
+            }
+            Shader.SetGlobalColor("_SceneRimColor", rim);
         }
         void OnDestroy() { if (quad) Destroy(quad.gameObject); }
         void LateUpdate()

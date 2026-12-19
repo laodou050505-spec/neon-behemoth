@@ -26,12 +26,10 @@ namespace Monster.Game
             float vrTop = 0;
             if (VrLevels.On)
             {
-                // 12-10 VR：城市围着玩家一圈，城区的边在 3 米外 —— 暂停台立在玩家脚边广场的左前方，
-                // 一根柱子把它托到腰的高度（不用弯腰去按），离身体 0.3m 左右，伸手就到
+                // 12-19 实物化街角工业配电箱/控制台：告别突兀的路口紫色细棍，改为贴近废墟街角的低矮带散热百叶工业机柜，平时暗雅融入街景、靠近或注视时亮起柔光
                 var hd = Camera.main ? Camera.main.transform.position : zone.Center;
-                // 12-10：脚下街区成了塌楼、四周的路照常通车 —— 暂停台挪进废墟街区里面（城区中心左前方各 0.15m，VrRuin 在这里让出位置），不再立在路口上
                 var foot = zone.Center + zone.v * VrRuin.PostV - zone.u * VrRuin.PostU;
-                vrTop = Mathf.Clamp(hd.y - 0.72f - zone.origin.y, 0.35f, 0.75f);
+                vrTop = Mathf.Clamp(hd.y - 0.82f - zone.origin.y, 0.28f, 0.56f);
                 root.position = foot + Vector3.up * vrTop;
             }
             else if (pad.HasValue) root.position = pad.Value;
@@ -64,18 +62,29 @@ namespace Monster.Game
             root.rotation = Quaternion.LookRotation(-zone.v, Vector3.up);   // 本地 −z 朝玩家
             if (VrLevels.On) root.rotation = Quaternion.LookRotation(zone.v, Vector3.up);   // VR 的城区 v 朝玩家前方（MR 是朝玩家）
             float zc = -(0.0005f + D * 0.5f);
-            var dark = CityMaterials.Solid("#231f30"); var rim = CityMaterials.Solid("#6a6f88");
+            var dark = CityMaterials.Solid("#262a34"); var rim = CityMaterials.Solid("#586073"); var louver = CityMaterials.Solid("#1a1d24"); var warn = CityMaterials.Solid("#c48a28");
             if (vrTop > 0)
             {
-                Part(CityMeshes.Box(), dark, new Vector3(0, -vrTop, zc), new Vector3(0.03f, vrTop, 0.03f));   // 立柱
-                Part(CityMeshes.Box(), rim, new Vector3(0, -vrTop, zc), new Vector3(0.07f, 0.006f, 0.07f));   // 柱脚
+                // 街角实体变电配电箱结构：底座水泥基台 + 机柜主体 + 正面三道散热百叶 + 角钢护条 + 底部极克制工业警示线
+                float cw0 = WX * 0.94f, cd0 = D * 1.12f;
+                Part(CityMeshes.Box(), rim, new Vector3(0, -vrTop, zc), new Vector3(cw0 + 0.018f, 0.014f, cd0 + 0.018f));
+                Part(CityMeshes.Box(), dark, new Vector3(0, -vrTop + 0.014f, zc), new Vector3(cw0, vrTop - 0.014f, cd0));
+                Part(CityMeshes.Box(), warn, new Vector3(0, -vrTop + 0.024f, zc), new Vector3(cw0 + 0.002f, 0.008f, cd0 + 0.002f));
+                for (int lv = 0; lv < 3; lv++)
+                {
+                    float ly = -vrTop * (0.28f + lv * 0.14f);
+                    Part(CityMeshes.Box(), louver, new Vector3(0, ly, zc - cd0 * 0.505f), new Vector3(cw0 * 0.68f, 0.007f, 0.003f));
+                    Part(CityMeshes.Box(), louver, new Vector3(0, ly, zc + cd0 * 0.505f), new Vector3(cw0 * 0.68f, 0.007f, 0.003f));
+                }
+                foreach (float sx in new[] { -1f, 1f })
+                    Part(CityMeshes.Box(), rim, new Vector3(sx * cw0 * 0.5f, -vrTop + 0.014f, zc), new Vector3(0.004f, vrTop - 0.014f, cd0 + 0.004f));
             }
             Part(CityMeshes.Box(), dark, new Vector3(0, 0, zc), new Vector3(WX, H0, D));
             Part(CityMeshes.Box(), rim, new Vector3(0, H0, zc), new Vector3(WX - 0.008f, 0.002f, D - 0.007f));
-            capM = new Material(CityMaterials.Glow("#ff4fb8", 1.2f)) { name = "pauseCap" };
+            capM = new Material(CityMaterials.Glow("#647896", 0.55f)) { name = "pauseCap" };
             capY = H0 + 0.002f;
             cap = Part(CityMeshes.Box(), capM, new Vector3(0, capY, zc), new Vector3(WX - 0.016f, 0.007f, D - 0.013f));
-            var white = CityMaterials.Glow("#ffffff", 1.6f);
+            var white = CityMaterials.Glow("#dce8ff", 0.85f);
             foreach (float sx in new[] { -1f, 1f }) Part(CityMeshes.Box(), white, new Vector3(sx * 0.0055f, capY + 0.007f, zc), new Vector3(0.005f, 0.0012f, (D - 0.013f) * 0.6f)).SetParent(cap, true);
             topL = new Vector3(0, capY + 0.008f, zc);
             // 长按进度：底座顶面朝玩家那条边上一排 8 格小灯
@@ -128,9 +137,17 @@ namespace Monster.Game
             bool press = hold >= LongPress;
             int lit = Mathf.Clamp(Mathf.FloorToInt(hold / LongPress * 8 + 0.0001f), 0, 8);
             if (lit != litN) { if (lit > litN && litN >= 0) MonsterAudio.Play("ui_page", top, 0.25f, 0.9f + lit * 0.06f); litN = lit; for (int k = 0; k < cells.Count; k++) cells[k].sharedMaterial = k < lit ? cellOn : cellOff; }
-            near = Mathf.MoveTowards(near, best < 0.1f ? 1 : 0, Time.deltaTime * 6);
-            capM.SetColor("_Color", Color.Lerp(new Color(1f, 0.31f, 0.72f) * 1.2f, new Color(1f, 0.42f, 0.78f) * 1.6f, near));
-            cap.localPosition = new Vector3(cap.localPosition.x, capY + 0.0015f * near - 0.0045f * Mathf.Clamp01(hold / LongPress), cap.localPosition.z);
+            // 平时低饱和融入街景，手靠近（<22cm）或注视落在暂停台附近时平滑点亮柔和青粉提示光
+            bool gazing = false;
+            if (live && Camera.main)
+            {
+                var ct = Camera.main.transform;
+                var toBtn = top - ct.position;
+                if (toBtn.sqrMagnitude < 1.5f * 1.5f && Vector3.Dot(ct.forward, toBtn.normalized) > 0.96f) gazing = true;
+            }
+            near = Mathf.MoveTowards(near, (best < 0.22f || gazing || hold > 0.01f) ? 1 : 0, Time.deltaTime * 6);
+            capM.SetColor("_Color", Color.Lerp(new Color(0.24f, 0.28f, 0.36f) * 0.55f, new Color(0.42f, 0.92f, 1.0f) * 1.35f, near));
+            cap.localPosition = new Vector3(cap.localPosition.x, capY + 0.0018f * near - 0.0045f * Mathf.Clamp01(hold / LongPress), cap.localPosition.z);
             if (press && cd <= 0 && game.held.Count == 0) { cd = 1.2f; hold = 0; MonsterAudio.Play("ui_press", top, 0.9f); menu?.OpenFromButton(); game.tut?.PauseLearned(); }
         }
     }

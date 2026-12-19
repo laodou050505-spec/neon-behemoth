@@ -181,10 +181,10 @@ namespace Monster.Game
             }
             r.smr.GetPropertyBlock(mpb);
             int idx = r.right ? 1 : 0;
-            // 满怒时双掌随节拍自然脉动发光；连拆高热或拔楼蓄力时爪纹升温，实物化反馈不弹塑料 UI
-            float heatBoost = game != null ? Mathf.Clamp01((game.stars - 1) * 0.08f) : 0f;
+            // 满怒时双掌随节拍自然脉动发光；连拆花式高热（styleHeat）或拔楼蓄力时爪纹升温，实物化反馈不弹塑料 UI
+            float heatBoost = game != null ? Mathf.Clamp01((game.stars - 1) * 0.08f + game.styleHeat * 0.58f) : 0f;
             float fullPulse = rage >= 0.99f ? (0.45f + 0.55f * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f))) : 0f;
-            float f = Mathf.Clamp01(flash[idx] * flash[idx] + strain[idx] * 0.65f + fullPulse * 0.55f + heatBoost * 0.25f);
+            float f = Mathf.Clamp01(flash[idx] * flash[idx] + strain[idx] * 0.65f + fullPulse * 0.55f + heatBoost * 0.42f);
             mpb.SetFloat("_Rage", rage); mpb.SetFloat("_Hp", hp); mpb.SetFloat("_Hurt", hurt);
             mpb.SetFloat("_Flash", f);
             if (ghost) mpb.SetFloat("_Alpha", ghostAlpha);

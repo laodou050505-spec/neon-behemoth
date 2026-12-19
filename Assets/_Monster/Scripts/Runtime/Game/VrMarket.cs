@@ -388,7 +388,7 @@ namespace Monster.Game
             matWire = new Material(CityMaterials.GlowShader) { name = "market_wire", enableInstancing = true };
             matWire.SetColor("_Color", new Color(0.05f, 0.045f, 0.06f));
             matBulb = new Material(CityMaterials.GlowShader) { name = "market_bulb", enableInstancing = true };
-            matBulb.SetColor("_Color", BulbOff);
+            matBulb.SetColor("_Color", Bulb * 1.25f);
             matHint = new Material(CityMaterials.GlowShader) { name = "market_hint" };
             matHint.SetColor("_Color", HintC);
 
@@ -510,6 +510,8 @@ namespace Monster.Game
         {
             s.power = k;
             if (!s.faceR) return;
+            // 12-19 SRP Batcher 稳 90 帧优化：满电常态直接清空 PropertyBlock 回归共享材质合批，压降 1-3 夜市 SetPass
+            if (k >= 0.99f) { s.faceR.SetPropertyBlock(null); return; }
             mpb ??= new MaterialPropertyBlock();
             s.faceR.GetPropertyBlock(mpb);
             mpb.SetFloat("_NightGlow", Mathf.Clamp01(k));
@@ -517,9 +519,10 @@ namespace Monster.Game
             s.faceR.SetPropertyBlock(mpb);
         }
 
-        void SetBulbColor(Str st, Color c)
+        void SetBulbColor(Str st, Color c, bool useSharedLit = false)
         {
             if (!st.bulbR) return;
+            if (useSharedLit) { st.bulbR.SetPropertyBlock(null); return; }
             mpb ??= new MaterialPropertyBlock();
             st.bulbR.GetPropertyBlock(mpb);
             mpb.SetColor("_Color", c);
@@ -579,9 +582,23 @@ namespace Monster.Game
             matHint.SetColor("_Color", HintC * pk);
         }
 
+        float introHintT; bool introHintDone;
         void Update()
         {
             float now = Time.time, dt = Time.deltaTime;
+            // 12-19 开局环境可供性微提示：开场 2.4~4.2 秒让离玩家最近的一块已通电招牌轻晃并滋滋冒火星，自然引导玩家伸手扯下来扔
+            Sign introSign = null;
+            if (!introHintDone && MonsterMR.CityShown)
+            {
+                introHintT += dt;
+                if (introHintT > 2.4f && introHintT < 4.2f)
+                {
+                    float bestD = 99f;
+                    foreach (var s0 in signs)
+                        if (!s0.gone && s0.t && s0.dist < bestD) { bestD = s0.dist; introSign = s0; }
+                }
+                else if (introHintT >= 4.2f) introHintDone = true;
+            }
             Sign activeHint = null;
             for (int i = 0; i < signs.Count; i++)
             {
@@ -611,8 +628,8 @@ namespace Monster.Game
                     if (view) { view.Sparks(s.mount, 8, new Color(1f, 0.8f, 0.35f), 0.25f); s.t.SetParent(null, true); view.AddWreck(s.t, s.o * 0.12f + Vector3.up * 0.05f); }
                     continue;
                 }
-                bool hinted = false;
-                if (game != null) foreach (var gh in game.grabHint.Values) if (gh.hasProp && (gh.prop - s.c0).sqrMagnitude < 1e-6f) { hinted = true; break; }
+                bool hinted = (s == introSign);
+                if (!hinted && game != null) foreach (var gh in game.grabHint.Values) if (gh.hasProp && (gh.prop - s.c0).sqrMagnitude < 1e-6f) { hinted = true; break; }
                 s.hintK = Mathf.MoveTowards(s.hintK, hinted ? 1f : 0f, dt / 0.12f);
                 if (s.hintK > 0)
                 {
@@ -648,8 +665,10 @@ namespace Monster.Game
                 if (st.litAt >= 0)
                 {
                     float x = now - st.litAt;
-                    SetBulbColor(st, x < 0.3f ? ((x < 0.06f || x > 0.18f) ? Bulb * 1.3f : BulbOff) : Bulb * (1.25f + 0.1f * Mathf.Sin(now * 3f + i)));
+                    if (x < 0.32f) SetBulbColor(st, (x < 0.06f || x > 0.18f) ? Bulb * 1.3f : BulbOff);
+                    else if (x < 0.45f) SetBulbColor(st, Bulb * 1.25f, true);
                 }
+                else if (st.litAt == -1) { st.litAt = -2; SetBulbColor(st, BulbOff); }
             }
             for (int i = stubs.Count - 1; i >= 0; i--)
             {

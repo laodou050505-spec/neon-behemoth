@@ -73,30 +73,38 @@ Shader "Monster/CityWater"
                 // 浪纹（城市比例：一格 6cm）
                 float w = wavelets(float2(x * 16, y * _Wid * 16 * 3), t, 0.35) + wavelets(float2(x * 23 + 3.7, y * _Wid * 23 * 3), t, -0.2) * 0.7;
                 c = lerp(c, _Foam.rgb * (1 - _Night * 0.7), saturate(w) * 0.55);
-                // 岸边浪花带
-                float edge = 0.05 + 0.025 * sin(x * 70 + t * 2.2) + 0.015 * sin(x * 31 - t * 1.3);
+                // 岸边浪花带（双层呼吸潮汐浪沫，夜景带微弱冷青月光辉）
+                float edge = 0.045 + 0.022 * sin(x * 70 + t * 2.2) + 0.014 * sin(x * 31 - t * 1.3);
                 float foam = smoothstep(edge, edge - 0.012, yb);
-                c = lerp(c, _Foam.rgb * (1 - _Night * 0.6), foam * (1 - _Flood));
+                float edge2 = edge + 0.032 + 0.018 * sin(x * 52 - t * 1.8);
+                float foam2 = (1.0 - smoothstep(0.0, 0.012, abs(yb - edge2))) * 0.45 * (0.55 + 0.45 * sin(x * 24 + t * 2.6));
+                c = lerp(c, _Foam.rgb * (1 - _Night * 0.52), saturate(foam + foam2) * (1 - _Flood));
                 // 闪光点
                 float2 g = floor(float2(x * 160, y * _Wid * 160)); float tw = h1(g + floor(t * 2.5));
                 c += step(0.997, tw) * 0.5 * (1 - _Night);
                 // 影子
                 Light m = GetMainLight(TransformWorldToShadowCoord(i.posWS));
                 c *= lerp(0.6, 1, m.shadowAttenuation);
-                // 夜晚：压暗 + 竖向倒影条
+                // 夜晚：压暗 + 随水波横向碎动的自然霓虹倒影
                 {
                     // 夜晚的样子按 _Night 平滑混进去（结局天亮时从 1 慢慢降到 0，不跳变）
-                    half3 nt = c * lerp(0.22, 0.09, _Sea) + lerp(half3(0.0, 0.01, 0.05), half3(0.004, 0.008, 0.026), _Sea);   // 夜里水面压暗偏蓝（VR 的海周围是黑夜不是真实房间，再暗一半）
-                    float col = floor(x * 26);
+                    half3 nt = c * lerp(0.22, 0.09, _Sea) + lerp(half3(0.0, 0.01, 0.05), half3(0.004, 0.008, 0.026), _Sea);
+                    // 12-19 碎波倒影升级：双频水波把柱状倒影撕碎成随浪横向摇曳的短横碎光，离岸越远越碎越淡，消除直条感
+                    float distFade = smoothstep(lerp(0.78, 0.48, _Sea), 0.02, yb);
+                    float waveRip = (vnoise(float2(x * 18 + t * 0.5, y * _Wid * 24 - t * 1.4)) - 0.5) * 1.25
+                                  + (vnoise(float2(x * 46 - t * 0.9, y * _Wid * 62 + t * 2.1)) - 0.5) * 0.65;
+                    float xShift = x * 20.0 + waveRip * (0.45 + yb * 1.4);
+                    float col = floor(xShift);
                     float r = h1(float2(col, 1));
-                    float wob = (vnoise(float2(x * 44, y * 34 - t * 2.2)) - 0.5) * 0.42;
-                    // 12-18 港湾夜景霓虹倒影精修：双层冷暖碎波倒影条（暖金/霓虹粉/电青），岸边清晰远处自然融雾不过曝
-                    float stripe = step(0.70, r) * smoothstep(0.24, 0.0, abs(frac(x * 26 + wob) - 0.5)) * smoothstep(lerp(0.82, 0.42, _Sea), 0.04, yb);
-                    half3 nc = r < 0.79 ? half3(1, 0.72, 0.36) : (r < 0.90 ? half3(1, 0.32, 0.72) : half3(0.26, 0.94, 1));
-                    float shimmer = 0.55 + 0.45 * smoothstep(0.35, 0.65, frac(y * _Wid * 85 + wob * 3.4 - t * 0.6));
-                    nt += nc * stripe * lerp(0.58, 0.44, _Sea) * shimmer * _Stripes * BlackoutK(i.posWS);
-                    // 细微冷青海面月波高光点
-                    nt += half3(0.35, 0.72, 0.92) * saturate(w) * 0.14 * smoothstep(0.95, 0.15, yb);
+                    float core = smoothstep(0.32, 0.0, abs(frac(xShift) - 0.5));
+                    // 沿水面径向按短波浪切片，形成一片片错落闪烁的水面横纹反光
+                    float chop1 = smoothstep(0.30, 0.72, vnoise(float2(x * 12 + waveRip * 0.5, y * _Wid * 36 - t * 1.15)));
+                    float chop2 = smoothstep(0.38, 0.78, frac(y * _Wid * 48 + waveRip * 1.8 - t * 0.85));
+                    float stripe = step(0.64, r) * core * lerp(0.35, 1.0, chop1 * 0.7 + chop2 * 0.55) * distFade;
+                    half3 nc = r < 0.76 ? half3(1.0, 0.72, 0.36) : (r < 0.89 ? half3(1.0, 0.32, 0.74) : half3(0.24, 0.92, 1.0));
+                    nt += nc * stripe * lerp(0.55, 0.46, _Sea) * _Stripes * BlackoutK(i.posWS);
+                    // 岸边冷青潮汐白沫微光 + 远海月波细碎高光
+                    nt += half3(0.32, 0.74, 0.90) * (saturate(w) * 0.16 * smoothstep(0.95, 0.12, yb) + saturate(foam + foam2) * 0.24 * (1 - _Flood));
                     c = lerp(c, nt, saturate(_Night));
                 }
                 // 渐隐：两端 10cm、对岸 8cm

@@ -13,6 +13,7 @@ Shader "Monster/SealShield"
         _HexScale ("蜂窝密度", Float) = 9
         _Alpha ("整体透明度", Range(0, 1)) = 1
         _Hit ("受击闪光", Range(0, 1)) = 0
+        _HitPos ("受击点（世界）", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -20,7 +21,7 @@ Shader "Monster/SealShield"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         CBUFFER_START(UnityPerMaterial)
-            half4 _Color; float _GroundY, _HexScale, _Alpha, _Hit;
+            half4 _Color; float _GroundY, _HexScale, _Alpha, _Hit; float4 _HitPos;
         CBUFFER_END
         struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
         struct V { float4 positionCS : SV_POSITION; float3 posOS : TEXCOORD0; float3 posWS : TEXCOORD1; float3 nWS : TEXCOORD2; UNITY_VERTEX_OUTPUT_STEREO };
@@ -59,14 +60,21 @@ Shader "Monster/SealShield"
             float scan = 0;
             float y01 = i.posOS.y + 0.5;
             for (int k = 0; k < 2; k++) { float c = frac(t * 0.24 + k * 0.5); scan += smoothstep(0.045, 0, abs(y01 - c)); }
-            // 12-18 去“白鸡蛋壳”：正面中心极高通透（看清楼体与总部大屏），能量网集中在轮廓菲涅尔边缘、扫光带、接地环与受击波纹
-            float edgeK = pow(fres, 2.6);
-            float hexVis = saturate(0.08 + smoothstep(0.32, 0.82, fres) * 0.92 + scan * 0.55 + _Hit * 0.9);
+            // 12-19 护盾受击点扩散涟漪 + 高通透菲涅尔膜：平时清晰透出塔身，受击时从命中点高速荡开六边形闪白波纹
+            float ripple = 0;
+            if (_Hit > 0.01 && _HitPos.w > 0.5)
+            {
+                float dist = distance(i.posWS, _HitPos.xyz);
+                float waveR = (1.0 - _Hit) * 0.72;
+                ripple = (1.0 - smoothstep(0.0, 0.11, abs(dist - waveR))) * _Hit;
+            }
+            float edgeK = pow(fres, 2.8);
+            float hexVis = saturate(0.05 + smoothstep(0.38, 0.85, fres) * 0.92 + scan * 0.5 + _Hit * 0.65 + ripple * 1.4);
             float ground = smoothstep(0.016, 0, i.posWS.y - _GroundY);               // 贴地能量环
-            float a = (0.012 + line_ * 0.24 * hexVis + blink * 0.16 * hexVis + scan * 0.18 * (0.25 + line_) + edgeK * 0.88 + ground * 0.85) * (0.88 + 0.12 * sin(t * 2.2));
-            a = lerp(a, 0.92, _Hit * 0.65);
-            a *= back > 0.5 ? 0.24 : 1.0;
-            half3 c = _Color.rgb * (0.72 + line_ * 0.65 * hexVis + edgeK * 1.15 + scan * 0.5 + ground * 0.95) + _Hit * half3(0.85, 0.95, 1.0);
+            float a = (0.008 + line_ * 0.22 * hexVis + blink * 0.15 * hexVis + scan * 0.16 * (0.25 + line_) + edgeK * 0.82 + ground * 0.85 + ripple * (0.45 + line_ * 0.65)) * (0.88 + 0.12 * sin(t * 2.2));
+            a = lerp(a, 0.92, saturate(_Hit * 0.45 + ripple * 0.7));
+            a *= back > 0.5 ? 0.20 : 1.0;
+            half3 c = _Color.rgb * (0.72 + line_ * 0.65 * hexVis + edgeK * 1.15 + scan * 0.5 + ground * 0.95) + saturate(_Hit * 0.55 + ripple * 1.1) * half3(0.88, 0.96, 1.0);
             return half4(c, saturate(a * _Alpha));
         }
         ENDHLSL

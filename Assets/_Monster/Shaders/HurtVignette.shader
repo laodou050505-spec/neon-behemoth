@@ -68,11 +68,14 @@ Shader "Monster/HurtVignette"
                 //   ① 半透明红晕：从 20°～30° 往外慢慢变红（最多三成半不透明）—— 不挡东西，但整个视野外圈都带着红；
                 //   ② 泼漆 / 碎玻璃贴图：从 31°～38° 往外露出来（贴图铺在 ±60° 上，头显里看到的是它往里伸的尖和滴痕）；
                 //   ③ 最外圈（43° 以外）实心红，托住贴图。
-                // 被打的一侧 amt 额外 +0.45：那一侧更红、更往里压
-                float side = smoothstep(1.3, 0.2, AngDiff(ang, _Angle)) * saturate(_Hit);
-                float amt = saturate(_FrameAmt + side * 0.45);
+                // 被打的一侧 amt 额外 +0.45，并在 r≈0.56 处加一道柔和定向受击红弧（绝不晃头显镜头，一眼锁定背后冷枪方位）
+                float dHitA = AngDiff(ang, _Angle);
+                float side = smoothstep(1.3, 0.2, dHitA) * saturate(_Hit);
+                float hitArc = smoothstep(0.11, 0.015, abs(r - 0.56)) * smoothstep(0.68, 0.12, dHitA) * saturate(_Hit);
+                float amt = saturate(_FrameAmt + side * 0.48);
                 half3 red = half3(0.9, 0.05, 0.14);
                 Over(col, a, red, smoothstep(lerp(0.95, 0.58, amt), 1.55, r) * saturate(amt * 1.8) * 0.36);
+                Over(col, a, half3(1.0, 0.16, 0.22), hitArc * 0.52);
                 half3 ft = SAMPLE_TEXTURE2D(_Frame, sampler_Frame, saturate(p / 2.75 * 0.5 + 0.5)).rgb;
                 float fa = saturate(max(ft.r, max(ft.g, ft.b)) * 1.8);
                 float reveal = smoothstep(lerp(1.28, 0.96, amt), lerp(1.6, 1.28, amt), r);

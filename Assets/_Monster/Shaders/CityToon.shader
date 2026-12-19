@@ -80,6 +80,7 @@ Shader "Monster/CityToon"
             }
 
             float _Flash; float4 _FlashL;   // 12-17 闪电（全局量）：亮度 0～1；xyz = 指向闪电的方向
+            float _StreetGroundY; float4 _SceneRimColor;   // 12-19 夜景底亮顶暗参考地面高度 & 关卡氛围轮廓光
             float4 _Blackout;   // 结局“熄灯”：全局量，xyz = 圆心（世界坐标），w = 半径；离圆心比半径近的灯灭掉（w = 0 时全亮）
             int _OutageN; float4 _Outage[8];   // 12-18 停电连锁：最多 8 处局部停电区（xyz = 圆心，w = 半径），零额外 DrawCall
             half BlackoutK(float3 p)
@@ -113,10 +114,12 @@ Shader "Monster/CityToon"
                 half3 band = lerp(_ShadowTint.rgb, lerp(_MidTint.rgb, half3(1,1,1), hi), mid);
                 half3 light = main.color * band + SampleSH(n) * 0.35;
                 half3 col = tex.rgb * light;
-                // 边缘光：亮部一侧淡淡的粉色轮廓
+                // 边缘光：全角度克制棱角轮廓光，夜景叠入关卡氛围色让楼群剪影更立体
                 float3 viewDir = normalize(GetWorldSpaceViewDir(i.positionWS));
-                float rim = pow(1 - saturate(dot(n, viewDir)), 4) * hi;
-                col += _RimColor.rgb * rim * _RimStrength;
+                float rimRaw = pow(1 - saturate(dot(n, viewDir)), 3.2);
+                float rim = rimRaw * lerp(0.45, 1.0, hi);
+                half3 rimCol = lerp(_RimColor.rgb, _SceneRimColor.rgb, saturate(_NightGlow * _SceneRimColor.a));
+                col += rimCol * rim * (_RimStrength + _NightGlow * 0.14);
                 col += tex.rgb * half3(0.7, 0.76, 1.0) * _Flash * (0.2 + 0.8 * saturate(dot(n, _FlashL.xyz) * 0.6 + 0.4));   // 12-17 闪电
                 // 烧焦：压暗偏褐黑
                 col = lerp(col, col * half3(0.18, 0.14, 0.13), _Burn * 0.85);
@@ -129,11 +132,19 @@ Shader "Monster/CityToon"
                     float crack = (1.0 - smoothstep(0.0, 0.09 + _Damage * 0.08, cr1)) * 0.75 + (1.0 - smoothstep(0.0, 0.06, cr2)) * 0.35;
                     col = lerp(col, col * half3(0.22, 0.2, 0.24), saturate(crack * _Damage + _Damage * 0.22));
                 }
-                // 12-18 夜景真实高级感：楼身适度压暗去饱和，让视觉亮度聚焦在街面店招、路灯光斑、车灯流与总部大屏
+                // 12-19 夜景真实高级感：楼底吃街面暖橙/霓虹反光（停电同灭），中高层顺高度渐暗去饱和，彻底去灰盒子感
+                half bk = BlackoutK(i.positionWS);
                 if (_NightGlow > 0.1 && _RandomLit > 0.5)
                 {
                     half luma = dot(col, half3(0.299, 0.587, 0.114));
-                    col = lerp(col, lerp(half3(luma, luma, luma) * half3(0.86, 0.88, 1.04), col, 0.78) * 0.74, _NightGlow);
+                    float hAbove = max(0.0, i.positionWS.y - _StreetGroundY);
+                    float highDark = lerp(0.84, 0.64, smoothstep(0.08, 0.48, hAbove));
+                    col = lerp(col, lerp(half3(luma, luma, luma) * half3(0.82, 0.86, 1.08), col, 0.76) * highDark, _NightGlow);
+                    // 街面漫反射抬亮：距地面 0~22cm 的楼底吃一层柔和街灯光晕（楼块随机冷暖微调）
+                    float lowK = (1.0 - smoothstep(0.0, 0.24, hAbove)) * saturate(1.0 - abs(n.y) * 0.65) * bk * (1.0 - _Burn);
+                    float stHash = frac(sin(dot(floor(i.positionWS.xz * 2.2), float2(41.3, 289.1))) * 43758.5453);
+                    half3 streetBounce = stHash < 0.55 ? half3(0.32, 0.19, 0.10) : (stHash < 0.82 ? half3(0.24, 0.11, 0.24) : half3(0.08, 0.22, 0.28));
+                    col += tex.rgb * streetBounce * lowK * _NightGlow * 0.68;
                 }
                 // 窗灯 / 霓虹
                 half3 em = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, i.uv).rgb * _EmissionColor.rgb * _NightGlow;
@@ -155,7 +166,6 @@ Shader "Monster/CityToon"
                     }
                 }
                 // 结局：熄灯以后（BlackoutK = 0），窗灯按 _Relight 一格一格重新亮起来（只有窗灯：集团的霓虹不再亮）
-                half bk = BlackoutK(i.positionWS);
                 em *= max(bk, RelightK(i.positionWS));
                 em += tex.rgb * _Glow * bk * (1 - _Damage * 0.75);
                 col += em * (1 - _Burn);

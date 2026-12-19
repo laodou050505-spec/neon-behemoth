@@ -939,12 +939,24 @@ namespace Monster.Game
             {
                 if (tr.derailed)
                 {
-                    if (tr.derailT >= 0 && tr.derailT < 0.5f)
+                    if (tr.derailT >= 0 && tr.derailT < 0.85f)
                     {
-                        tr.derailT += dt; float u = Mathf.Clamp01(tr.derailT / 0.5f);
-                        tr.s = Wrap(tr.s + tr.dir * tr.v * dt); tr.v = Mathf.MoveTowards(tr.v, 0, 1.2f * dt);   // 急刹滑一小段
-                        foreach (var c in tr.cars) { c.roll = Mathf.Lerp(0, (c.idx % 2 == 0 ? 1 : -1) * (6 + c.idx * 3), u * u); c.yaw = Mathf.Lerp(0, (c.idx - 1) * 7f, u); }
+                        tr.derailT += dt; float u = Mathf.Clamp01(tr.derailT / 0.85f);
+                        tr.s = Wrap(tr.s + tr.dir * tr.v * dt); tr.v = Mathf.MoveTowards(tr.v, 0, 0.92f * dt);   // 脱轨保龄球惯性前冲
+                        foreach (var c in tr.cars) { c.roll = Mathf.Lerp(0, (c.idx % 2 == 0 ? 1 : -1) * (12 + c.idx * 5), u * u); c.yaw = Mathf.Lerp(0, (c.idx - 1) * 11f, u); }
                         if (Random.value < dt * 20 && view) foreach (var c in tr.cars) if (c.t && !c.taken && !c.fallen) view.Sparks(c.t.position, 2, new Color(1f, 0.8f, 0.4f), 0.15f);
+                        // 12-19 列车脱轨保龄球连锁：冲出瞬间波及沿途建筑与敌车，撞出巨型火花
+                        if (tr.v > 0.22f && game != null && tr.cars.Count > 0 && tr.cars[0].t && !tr.cars[0].taken)
+                        {
+                            var headP = tr.cars[0].t.position;
+                            if (Random.value < dt * 8f) game.ChainArea(headP, 0.22f, tr.cars[0].t.forward, 1);
+                            for (int ei = 0; ei < game.enemies.Count; ei++)
+                            {
+                                var e = game.enemies[ei];
+                                if (!e.dead && e.state == EState.Move && Vector3.Distance(e.pos, headP) < 0.24f)
+                                    game.HitEnemy(e, tr.cars[0].t.forward * 1.4f, "thrown");
+                            }
+                        }
                         PoseTrain(tr);
                     }
                     else if (Random.value < dt * 1.5f && view) foreach (var c in tr.cars) if (c.t && !c.taken && !c.fallen) { view.FxSmoke(c.t.position + Vector3.up * 0.05f, Vector3.up * 0.03f, 0.02f, 1.4f, new Color(0.5f, 0.48f, 0.55f)); break; }
@@ -971,9 +983,11 @@ namespace Monster.Game
         {
             if (tr.derailed) return;
             tr.derailed = true; tr.derailT = 0;
+            // 玩家一巴掌拍脱轨时赋予惯性前冲初速，让整列轻轨像巨型保龄球一样滑行撞塌沿途建筑与敌车
+            if (loud) tr.v = Mathf.Max(tr.v, 0.72f);
             MonsterAudio.Play("sfx_skid", at, 0.7f, 0.75f);
-            if (loud) { MonsterAudio.Play("sfx_clang", at, 0.6f, 0.9f); if (view) { view.Sparks(at, 10, new Color(1f, 0.8f, 0.4f), 0.3f); view.Pow("crash", at + Vector3.up * 0.05f); } }
-            if (game != null) game.AddRage(Cfg.RageMax * 0.04f);
+            if (loud) { MonsterAudio.Play("sfx_clang", at, 0.6f, 0.9f); if (view) { view.Sparks(at, 12, new Color(1f, 0.8f, 0.4f), 0.34f); view.Pow("crash", at + Vector3.up * 0.05f); view.Shake(0.32f); } }
+            if (game != null) game.AddRage(Cfg.RageMax * 0.05f);
         }
         TrainCar CarAt(Vector3 p, float r, out Train owner)
         {

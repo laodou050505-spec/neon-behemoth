@@ -47,6 +47,7 @@ namespace Monster.Game
             var mat = new Material(Shader.Find("Monster/FxPuff")) { enableInstancing = true, name = "fx" }; fxMat = mat;
             blobs = new FxBatch(FxBatch.Blob(), mat); cones = new FxBatch(FxBatch.Cone(), mat); boxes = new FxBatch(FxBatch.Box(), mat); rings = new FxBatch(FxBatch.Ring(), mat);
             fxRoot = new GameObject("GameFx").transform; fxRoot.SetParent(b.root, false);
+            if (g.city != null && g.city.zones.Count > 0) Shader.SetGlobalFloat("_StreetGroundY", g.city.zones[0].origin.y);
             SuppressCarLights = false;
             pow = gameObject.GetComponent<PowFx>() ?? gameObject.AddComponent<PowFx>();   // 漫画拟声大字
             g.PeekProp = PeekProp;   // 12-09：抓取吸附预选（只看不摘）
@@ -84,9 +85,9 @@ namespace Monster.Game
             else if (slowMoT > 0) { slowMoT -= realDt; dt = realDt * 0.36f; }
             else hitStopCd -= realDt;
             Perf.Begin("输入"); var gi = input && input.Active ? input.Read() : simInput?.Invoke();
-            // 12-18 动态音乐强度（按星级与核弹倒计时平滑推高）+ 巨兽大幅度挥臂破空呼啸风声
+            // 12-19 动态音乐强度（按星级、花式连拆热力与核弹倒计时平滑推高）+ 巨兽大幅度挥臂破空呼啸风声
             float nukeBoost = game.nukeT > 0.01f ? 0.35f : 0f;
-            MonsterAudio.Intensity = Mathf.Clamp01((game.stars - 1) * 0.22f + nukeBoost);
+            MonsterAudio.Intensity = Mathf.Clamp01((game.stars - 1) * 0.20f + game.styleHeat * 0.26f + nukeBoost);
             if (VrLevels.On && gi?.hands != null && Time.time > whooshCd)
             {
                 foreach (var h in gi.hands)
@@ -145,7 +146,9 @@ namespace Monster.Game
                 case "collapse": if (ev.cause != "shot" && ev.cause != "uproot" && ev.from - ev.to >= 2) HitStop(ev.from - ev.to >= 4 ? 0.08f : 0.06f); break;
                 case "impact": if (ev.kind != "shell") HitStop(0.06f); break;
                 case "clap": if (ev.n > 0) HitStop(0.06f); break;
-                case "parry": if (ev.kind == "missile") HitStop(0.05f); break;
+                case "parry": HitStop(0.045f); break;
+                case "tear_split": HitStop(0.065f); break;
+                case "weapon_sweep": HitStop(0.04f); break;
             }
         }
 
@@ -185,13 +188,32 @@ namespace Monster.Game
                     if (ev.pos.HasValue)
                     {
                         var pp = ev.pos.Value;
+                        bool caught = ev.cause == "catch";
                         pow?.Show("smack", pp + Vector3.up * 0.03f);
-                        // 12-18 徒手拍弹掌心灼烧：橙白高能闪光 + 冲击气浪环 + 一缕青烟 + 巨兽爪纹骤亮
-                        Sparks(pp, 14, new Color(1f, 0.72f, 0.25f), 0.36f);
-                        rings.Add(pp, Quaternion.identity, Vector3.one * 0.055f, new Color(1f, 0.75f, 0.3f, 0.9f), 1);
+                        // 12-19 徒手接弹/拍弹高光：接弹爆青白蓄能抓握环+金属清脆音，拍飞爆橙白灼烧冲击环+青烟
+                        var colRing = caught ? new Color(0.35f, 0.96f, 1f, 0.95f) : new Color(1f, 0.75f, 0.3f, 0.9f);
+                        var colSpk = caught ? new Color(0.45f, 0.95f, 1f) : new Color(1f, 0.72f, 0.25f);
+                        Sparks(pp, caught ? 18 : 14, colSpk, 0.38f);
+                        rings.Add(pp, Quaternion.identity, Vector3.one * (caught ? 0.068f : 0.055f), colRing, 1);
+                        if (caught) { rings.Add(pp, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.055f, new Color(1f, 1f, 1f, 0.85f), 1); MonsterAudio.Play("sfx_clang", pp, 0.9f, 1.35f); }
                         FxSmoke(pp, Vector3.up * 0.045f, 0.022f, 0.85f, new Color(0.72f, 0.76f, 0.82f));
                         handView?.Surge("both", 1f);
                     }
+                    break;
+                case "weapon_sweep":
+                    if (ev.pos.HasValue)
+                    {
+                        var wp = ev.pos.Value;
+                        pow?.Show("smash", wp + Vector3.up * 0.05f);
+                        Sparks(wp, 16, new Color(1f, 0.78f, 0.32f), 0.42f);
+                        rings.Add(wp, Quaternion.LookRotation(ev.dir ?? Vector3.forward), Vector3.one * 0.095f, new Color(1f, 0.82f, 0.45f, 0.85f), 1);
+                        MonsterAudio.Play("sfx_smash", wp, 0.95f, Random.Range(0.72f, 0.88f));
+                        handView?.Surge("both", 0.9f);
+                        Shake(0.28f);
+                    }
+                    break;
+                case "tear_split":
+                    OnTearSplit(ev);
                     break;
                 case "tower_down":
                     {
@@ -227,19 +249,25 @@ namespace Monster.Game
                         AddDust(ip, 0.03f * Mathf.Max(1, ev.n));
                         if (ev.kind != "shell") AddCrater(ip, 0.045f * game.S * Mathf.Clamp(ev.n, 1, 3), true);
                         // 12-18 拔起整栋大楼砸地次生冲击：巨型环形冲击气浪 + 掀翻压扁大范围周边街车 + 附近玻璃碎屑闪光
-                        if (ev.kind == "chunk")
+                        if (ev.kind == "chunk" || ev.cause == "heli_crash")
                         {
                             float blastR = Mathf.Clamp(0.14f + ev.n * 0.035f, 0.18f, 0.38f) * game.S;
-                            rings.Add(ip + Vector3.up * 0.012f, Quaternion.Euler(90f, 0, 0), Vector3.one * blastR, new Color(0.95f, 0.86f, 0.72f, 0.85f), 1);
+                            rings.Add(ip + Vector3.up * 0.012f, Quaternion.Euler(90f, 0, 0), Vector3.one * blastR, ev.cause == "heli_crash" ? new Color(1f, 0.52f, 0.18f, 0.9f) : new Color(0.95f, 0.86f, 0.72f, 0.85f), 1);
                             FlattenCars(ip, blastR * 0.95f, 6, false);
                             EmitMaterialDebris(ip + Vector3.up * 0.03f, Style.Glass, Vector3.up, 10);
+                            if (ev.cause == "heli_crash") { pow?.Show("boom", ip + Vector3.up * 0.08f); Sparks(ip, 20, new Color(1f, 0.62f, 0.2f), 0.45f); }
                             Shake(Mathf.Clamp(0.24f + ev.n * 0.04f, 0.25f, 0.48f));
                         }
                     }
                     break;
                 case "shield_hit": case "shield_break":
                     {
-                        var sh = Shield(ev.id); if (sh) sh.sharedMaterial.SetFloat("_Hit", 1);
+                        var sh = Shield(ev.id);
+                        if (sh)
+                        {
+                            sh.sharedMaterial.SetFloat("_Hit", 1);
+                            if (ev.pos.HasValue) sh.sharedMaterial.SetVector("_HitPos", new Vector4(ev.pos.Value.x, ev.pos.Value.y, ev.pos.Value.z, 1));
+                        }
                         // 12-18 总部护盾被击中：震闪迸火花，弹不刷屏提示“先拆掉防御塔”
                         if (ev.cause == "hq_shield" || (VrHq.Hq != null && ev.id == VrHq.Hq.id))
                         {
@@ -294,7 +322,22 @@ namespace Monster.Game
                 case "fizzle": if (ev.pos.HasValue) { AddDust(ev.pos.Value, 0.018f); blobs.Add(ev.pos.Value, 0.02f, new Color(1f, 0.9f, 0.6f, 0.8f), 1); } break;
                 case "leave": onLeave?.Invoke(ev.id); break;
                 case "mech_warn" when ev.pos.HasValue: pow?.ShowText(Loc.T("机甲空降！"), game.headPos + cam0.forward * 0.6f + cam0.up * 0.07f, new Color(1f, 0.3f, 0.4f), 1.6f, 18, 2.6f, true); MonsterAudio.Play("sfx_star_up", null, 0.8f, 0.7f); break;
-                case "mech_fall": case "mech_land": case "mech_charge": case "mech_fizzle": case "mech_block": case "mech_stagger": case "mech_break": case "mech_slam": onEnemyEvent?.Invoke(ev); break;
+                case "mech_block":
+                    onEnemyEvent?.Invoke(ev);
+                    if (ev.pos.HasValue)
+                    {
+                        var mp = ev.pos.Value + Vector3.up * 0.05f;
+                        rings.Add(mp, Quaternion.identity, Vector3.one * 0.085f, new Color(0.35f, 0.88f, 1f, 0.88f), 1);
+                        Sparks(mp, 12, new Color(0.55f, 0.95f, 1f), 0.32f);
+                        MonsterAudio.Play("sfx_clang", mp, 0.85f, 0.78f);
+                        if (Time.time > mechBlockTold)
+                        {
+                            mechBlockTold = Time.time + 4.5f;
+                            pow?.ShowText(Loc.T("架盾！双手砸地或砸楼破防"), mp + Vector3.up * 0.09f, new Color(0.45f, 0.95f, 1f), 1.4f, 13, 1.7f, true);
+                        }
+                    }
+                    break;
+                case "mech_fall": case "mech_land": case "mech_charge": case "mech_fizzle": case "mech_stagger": case "mech_break": case "mech_slam": onEnemyEvent?.Invoke(ev); break;
                 case "mech_hurt":
                     onEnemyEvent?.Invoke(ev);
                     if (ev.pos.HasValue)
@@ -322,7 +365,7 @@ namespace Monster.Game
         //   0.9s～ 追兵一辆接一辆撤走（飞的掉头飞远，地上的被一道光柱吊走）；牌子上的核打击倒计时换成“封印解除”、通缉星一颗颗熄灭；
         //   5.4s  结束，结算纸弹出来。
         public System.Action<int> onLeave;   // 追兵撤离（EnemyView 接：不变成残骸，而是飞走 / 被吊走）
-        float winFx = -1; Vector3 winAt; bool winVo; float beamBlockTold;
+        float winFx = -1; Vector3 winAt; bool winVo; float beamBlockTold, mechBlockTold;
         public Vector3 WinAt => winFx >= 0 ? winAt : game.city.zones[0].Center;   // 最后一座塔的位置（结局的熄灯从这里往外扩）
         public System.Func<Vector3, bool> powerOff;                              // 结局：这个位置已经断电了吗（电站的护盾罩跟着碎掉）
         static readonly Color SealCyan = new(0.35f, 1f, 0.95f), SealPink = new(1f, 0.45f, 0.8f);
@@ -1252,6 +1295,7 @@ namespace Monster.Game
         // 立着的电站：头顶一排护甲灯（还剩几格亮几盏，黄色；刚被打的那盏闪一下白）。
         // 被拆掉、正在重启的电站：废墟上一圈倒计时光环（塔的颜色，一格一格灭；最后 5 秒变红、慢闪）+ 中间一根越来越高的光柱（快好了）。
         readonly Dictionary<int, float> armorFlash = new();
+        readonly Dictionary<int, Vector3> armorHitPos = new();
         void DrawStations()
         {
             float t = Time.time; int max = Mathf.Max(1, game.level.armor);
@@ -1275,6 +1319,7 @@ namespace Monster.Game
                             sh.t.localScale = DomeScale(st) * Mathf.Lerp(0.6f, 1, e);
                             sh.m.SetFloat("_Crack", max > 1 ? 1 - (st.armor - 1) / (float)(max - 1) : 0);
                             sh.m.SetFloat("_Hit", Mathf.Clamp01(armorFlash.GetValueOrDefault(st.id)));
+                            if (armorHitPos.TryGetValue(st.id, out var ahp)) sh.m.SetVector("_HitPos", new Vector4(ahp.x, ahp.y, ahp.z, 1));
                             sh.m.SetFloat("_Fade", e);
                         }
                     }
@@ -1680,6 +1725,7 @@ namespace Monster.Game
             var b = B(game, ev.id); if (b == null) return;
             armorFlash[b.id] = 1;
             var p = ev.pos ?? MonsterGame.TopOf(b);
+            armorHitPos[b.id] = p;
             MonsterAudio.Play("sfx_clang", p, 0.9f);
             pow?.Show("clang", p + Vector3.up * 0.05f);
             // 火星：十几颗黄白小方块朝四周溅开
@@ -1802,6 +1848,19 @@ namespace Monster.Game
                         float p2 = (0.65f + 0.35f * e.charge) * (0.82f + 0.18f * Mathf.Sin(now * 32f));
                         blobs.Add(core, (0.032f + 0.022f * e.charge) * p2, new Color(1f, 0.24f, 0.62f, 0.9f), 1);
                     }
+                    // 12-19 武装直升机盘旋斜向聚光灯锁定光锥（低透明度不刺眼，增强猎杀压迫感）
+                    else if (e.type == "heli")
+                    {
+                        var aimPos = game.headPos + Vector3.down * 0.28f;
+                        var toP = aimPos - e.pos; float dist = toP.magnitude;
+                        if (dist > 0.18f && dist < 2.2f)
+                        {
+                            float len = Mathf.Min(dist * 0.82f, 0.95f);
+                            var dir = toP / dist;
+                            var tip = e.pos - Vector3.up * 0.015f;
+                            cones.Add(tip + dir * len, Quaternion.FromToRotation(Vector3.up, -dir), new Vector3(len * 0.24f, len, len * 0.24f), new Color(0.82f, 0.92f, 1f, 0.085f), 0.7f);
+                        }
+                    }
                 }
             }
             foreach (var p in game.projectiles)
@@ -1810,6 +1869,13 @@ namespace Monster.Game
                 // 来袭的呼啸（11-12）：飞到离头 0.6m 以内、还在靠近时响一声，3D 播放 —— 背后 / 侧面来的也听得出方向
                 if (!p.warned && p.heldBy == null && Vector3.Distance(p.pos, game.headPos) < 0.6f && Vector3.Dot(p.vel, game.headPos - p.pos) > 0)
                 { p.warned = true; MonsterAudio.Play("sfx_incoming", p.pos, p.kind == "bullet" ? 0.85f : 1f, p.kind == "bullet" ? 1.5f : p.kind == "missile" ? 0.85f : 1.1f); }
+                // 12-19 被手捏住的导弹持续在指尖滋滋冒蓝白蓄能电火花与收缩光环
+                if (p.heldBy != null && p.superCharged)
+                {
+                    float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 28f);
+                    rings.Add(p.pos, Quaternion.Euler(Time.time * 240f, Time.time * 160f, 0), Vector3.one * (0.032f * pulse), new Color(0.35f, 0.95f, 1f, 0.9f), 1);
+                    if (Random.value < Time.deltaTime * 18f) Sparks(p.pos, 2, new Color(0.55f, 0.96f, 1f), 0.14f);
+                }
                 switch (p.kind)
                 {
                     case "bullet":
@@ -2060,6 +2126,41 @@ namespace Monster.Game
             pow?.Show("uproot", grp.position + Vector3.up * 0.05f);
         }
 
+        /// <summary>12-19 双手生撕高楼：将原 Uprooted 组的楼层子物体无损拆给左手和右手各拎半截</summary>
+        void OnTearSplit(Ev ev)
+        {
+            var sp = game.LastSplit;
+            if (sp.oldSlab == null || sp.leftSlab == null || sp.rightSlab == null) return;
+            if (!carried.TryGetValue(sp.oldSlab, out var grp) || !grp) return;
+            carried.Remove(sp.oldSlab);
+            shapeCache.Remove(grp);
+            int total = grp.childCount;
+            int splitAt = Mathf.Clamp(Mathf.RoundToInt(ev.n), 1, Mathf.Max(1, total - 1));
+            var grpR = new GameObject("UprootedSplitR").transform; grpR.SetParent(fxRoot, false);
+            grpR.SetPositionAndRotation(grp.position, grp.rotation);
+            var moveList = new List<Transform>();
+            for (int i = splitAt; i < total; i++) moveList.Add(grp.GetChild(i));
+            foreach (var c in moveList) c.SetParent(grpR, true);
+            // 将右半截子层局部高度归零对齐，避免抓握偏移
+            if (grpR.childCount > 0)
+            {
+                float minY = float.MaxValue;
+                for (int i = 0; i < grpR.childCount; i++) minY = Mathf.Min(minY, grpR.GetChild(i).localPosition.y);
+                if (minY > 0.001f && minY < 10f)
+                    for (int i = 0; i < grpR.childCount; i++) grpR.GetChild(i).localPosition -= Vector3.up * minY;
+            }
+            carried[sp.leftSlab] = grp;
+            carried[sp.rightSlab] = grpR;
+            var mp = ev.pos ?? grp.position;
+            pow?.Show("tear", mp + Vector3.up * 0.06f);
+            Sparks(mp, 24, new Color(1f, 0.72f, 0.28f), 0.45f);
+            rings.Add(mp, Quaternion.identity, Vector3.one * 0.11f, new Color(1f, 0.36f, 0.72f, 0.92f), 1);
+            AddDust(mp, 0.065f);
+            MonsterAudio.Play("sfx_clang", mp, 0.95f, 0.58f);
+            handView?.Surge("both", 1f);
+            Shake(0.32f);
+        }
+
         // ═══════════ 捏起来的民用车 / 树（11-11）：从场景里摘下来复制一份，跟手 → 飞 → 落地变残骸碎掉 ═══════════
         readonly Dictionary<object, Transform> props = new();
         /// <summary>
@@ -2083,24 +2184,44 @@ namespace Monster.Game
         {
             foreach (var kv in game.grabHint)
             {
-                var gh = kv.Value; if (!gh.hasProp) continue;
+                var gh = kv.Value;
+                float k = Mathf.Clamp01((game.time - gh.since) / 0.12f) * (0.82f + 0.18f * Mathf.Sin(Time.time * 14f));
+                // 1) 可拔大楼外圈柔和青白描边预览（无需漂浮箭头，一眼知道合手可拔起）
+                if (gh.building != null && gh.building.h > 0 && builder != null)
+                {
+                    var bv = builder.View(gh.building.id);
+                    if (bv && bv.storeys != null)
+                    {
+                        int lim = Mathf.Min(gh.building.h, bv.storeys.Length);
+                        for (int si = 0; si < lim; si++)
+                        {
+                            var st = bv.storeys[si]; if (!st) continue;
+                            var mf = st.GetComponent<MeshFilter>(); var mr = st.GetComponent<MeshRenderer>();
+                            if (!mf || !mf.sharedMesh || !mr || !mr.sharedMaterial) continue;
+                            if (!hintMats.TryGetValue(mr.sharedMaterial, out var hm)) { hm = new Material(mr.sharedMaterial) { name = mr.sharedMaterial.name + "_hint" }; hintMats[mr.sharedMaterial] = hm; }
+                            hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.45f, 0.96f, 1f), k));
+                            hm.SetFloat("_OutlineWidth", Mathf.Lerp(0.0012f, 0.0068f, k));
+                            Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = st.gameObject.layer }, mf.sharedMesh, 0, st.localToWorldMatrix);
+                        }
+                    }
+                    continue;
+                }
+                if (!gh.hasProp) continue;
                 bool drawn = false;
                 foreach (var tr in Traffics)
-                    if (tr && tr.Peek(gh.prop, 0.012f, out var mesh, out var mat, out var m))
+                    if (tr && tr.Peek(gh.prop, 0.014f, out var mesh, out var mat, out var m))
                     {
                         drawn = true;
                         if (!hintMats.TryGetValue(mat, out var hm)) { hm = new Material(mat) { name = mat.name + "_hint" }; hintMats[mat] = hm; }
-                        float k = Mathf.Clamp01((game.time - gh.since) / 0.1f) * (0.8f + 0.2f * Mathf.Sin(Time.time * 18));
                         hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.55f, 1f, 0.95f), k));
                         hm.SetFloat("_OutlineWidth", Mathf.Lerp(0.0011f, 0.0078f, k));
                         Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = tr.gameObject.layer }, mesh, 0, m);
                         break;
                     }
                 // 停着的 / 压扁的车（StaticCars）：同样的描边
-                if (!drawn && staticCars != null && staticCars.PeekMesh(gh.prop, 0.012f, out var sm, out var smat, out var sxm))
+                if (!drawn && staticCars != null && staticCars.PeekMesh(gh.prop, 0.014f, out var sm, out var smat, out var sxm))
                 {
                     if (!hintMats.TryGetValue(smat, out var hm)) { hm = new Material(smat) { name = smat.name + "_hint" }; hintMats[smat] = hm; }
-                    float k = Mathf.Clamp01((game.time - gh.since) / 0.1f) * (0.8f + 0.2f * Mathf.Sin(Time.time * 18));
                     hm.SetColor("_OutlineColor", Color.Lerp(new Color(0.13f, 0.08f, 0.18f), new Color(0.55f, 1f, 0.95f), k));
                     hm.SetFloat("_OutlineWidth", Mathf.Lerp(0.0011f, 0.0078f, k));
                     Graphics.RenderMesh(new RenderParams(hm) { shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, layer = builder.root.gameObject.layer }, sm, 0, sxm);

@@ -32,8 +32,8 @@ namespace Monster.Game
         float AngleOf(Vector3 world)
         {
             var l = cam.transform.InverseTransformPoint(world);
-            // 在身后：按左右放到下半圈（“后面”）
-            return l.z > 0.05f ? Mathf.Atan2(l.y, l.x) : Mathf.Atan2(-0.7f, l.x >= 0 ? 1 : -1);
+            // 精确区分正后 / 左后 / 右后偷袭方向（不再只给固定 ±45°）
+            return l.z > 0.05f ? Mathf.Atan2(l.y, l.x) : Mathf.Atan2(-0.65f, Mathf.Clamp(l.x * 2.4f, -1f, 1f));
         }
         /// <summary>挨打：from = 伤害来的位置（世界坐标）</summary>
         public void Hit(Vector3 from, float dmg)
@@ -67,7 +67,7 @@ namespace Monster.Game
             if (!mat || game == null) return;
             float dt = Time.unscaledDeltaTime;
             float hp = Mathf.Clamp01(game.hp / Cfg.HpMax);
-            hit = Mathf.Max(0, hit - dt * 1.0f); kick = Mathf.Max(0, kick - dt * 0.75f); white = Mathf.Max(0, white - dt * 0.7f);
+            hit = Mathf.Max(0, hit - dt * 0.8f); kick = Mathf.Max(0, kick - dt * 0.75f); white = Mathf.Max(0, white - dt * 0.7f);
             // 11-13 用户：低血量的画面不是“被打了才亮一下”，而是按剩余血量一直在、逐渐加深 ——
             //   九成血以下开始出现一点点红框，血越少红框往里压得越深、四周越暗（连续变化，平滑跟随，不跳变）；三成以下再加一点慢呼吸（1.2Hz）。
             //   挨打本身只在来袭的那一侧额外重一下（指方向用，0.9 秒退掉），整圈只轻微加一点。

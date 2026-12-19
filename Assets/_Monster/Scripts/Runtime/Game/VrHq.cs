@@ -180,7 +180,30 @@ namespace Monster.Game
                 {
                     if (ch == br.transform) continue;
                     var pc = br.Add(ch.name, ch.GetComponentsInChildren<Renderer>(), 3, new Color(0.56f, 0.38f, 0.32f));
-                    if (pc != null) pc.solid = 0.55f;
+                    if (pc != null)
+                    {
+                        pc.solid = 0.55f;
+                        var wingCenter = pc.box.center;
+                        pc.onBreak = () =>
+                        {
+                            // 12-19 4-1 红砖厂骨牌奇观：红砖烟囱轰然倒塌，沿外侧砸穿邻近厚甲电站与周边建筑
+                            if (view && view.game != null)
+                            {
+                                var dir = pc.hitDir.sqrMagnitude > 0.01f ? pc.hitDir.normalized : (wingCenter - C).normalized;
+                                dir.y = 0; if (dir.sqrMagnitude > 1e-4f) dir.Normalize();
+                                var landP = wingCenter + dir * 0.34f;
+                                view.game.ChainArea(landP, 0.38f, dir, 1);
+                                view.game.Blast(landP, 0.32f, 0, "chimney_fall");
+                                foreach (var st in view.game.city.stations)
+                                {
+                                    if (st.h > 0 && Vector3.Distance(st.Base, landP) < 0.65f)
+                                        view.game.ToppleAt(st, 0, dir, "chimney_fall");
+                                }
+                                view.Sparks(landP + Vector3.up * 0.04f, 18, new Color(1f, 0.65f, 0.25f), 0.42f);
+                                view.Shake(0.45f);
+                            }
+                        };
+                    }
                 }
                 br.Done();
             }

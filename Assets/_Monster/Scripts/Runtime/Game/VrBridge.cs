@@ -537,10 +537,36 @@ namespace Monster.Game
         void PoseSeg(Seg s) { if (s.axis != Vector3.zero) s.pivot.rotation = Quaternion.AngleAxis(s.ang, s.axis); }
 
         // ───── 车流：跟车（前车太近 / 前面是断口就刹），塌桥预警时全体急刹 ─────
+        float cableHintT; bool cableHintDone;
         void Update()
         {
             if (segs == null) return;   // 12-15 换场景那一帧还没搭好
             float dt = Time.deltaTime;
+            // 12-19 开局环境可供性微提示：开场 2.4~4.5 秒让离玩家最近的 2 根斜拉索闪过亮白电光+细微火花，不用文字也能本能想到打断拉索
+            if (!cableHintDone && cstate == 0 && MonsterMR.CityShown)
+            {
+                cableHintT += dt;
+                if (cableHintT > 2.4f && cableHintT < 4.5f)
+                {
+                    int pulseIdx = (int)((cableHintT - 2.4f) * 3.5f) % 2;
+                    int shown = 0;
+                    foreach (var cb in cables)
+                    {
+                        if (cb.broken || cb.span != 1 || cb.k > 1) continue;
+                        bool litNow = shown == pulseIdx;
+                        cb.r.sharedMaterial = litNow ? cableFlash : (cb.lit ? cableOn : cableOff);
+                        if (litNow && view && Random.value < dt * 9f)
+                            view.Sparks(Vector3.Lerp(cb.foot, cb.top, Mathf.Repeat(cableHintT * 1.8f, 1f)), 2, new Color(0.55f, 0.96f, 1f), 0.08f);
+                        shown++;
+                        if (shown >= 2) break;
+                    }
+                }
+                else if (cableHintT >= 4.5f)
+                {
+                    cableHintDone = true;
+                    foreach (var cb in cables) if (!cb.broken && cb.span == 1 && cb.k <= 1) cb.r.sharedMaterial = cb.lit ? cableOn : cableOff;
+                }
+            }
             UpdateHalves(dt);
             UpdateCollapse(dt);
             float ring = CarL1 - CarL0, gapA = segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;

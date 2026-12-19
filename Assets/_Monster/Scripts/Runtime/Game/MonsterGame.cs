@@ -8,10 +8,10 @@ using UnityEngine;
 
 namespace Monster.Game
 {
-    public class Projectile { public string kind; public Vector3 pos, vel, target; public float dmg, age; public int from; public bool passed, warned, init; public string heldBy; public Building skip; }   // heldBy：被哪只手捏住（导弹 / 炮弹可以捏住扔回去）
-    public class Flying { public string kind, etype; public Vector3 pos, vel, spin; public float age; public int refId = -1; public bool thrown; public Slab chunk; public object prop; }
+    public class Projectile { public string kind; public Vector3 pos, vel, target; public float dmg, age; public int from; public bool passed, warned, init, superCharged; public string heldBy; public Building skip; }   // heldBy：被哪只手捏住（导弹 / 炮弹可以捏住蓄能再扔回去）
+    public class Flying { public string kind, etype; public Vector3 pos, vel, spin; public float age; public int refId = -1; public bool thrown, superCharged; public Slab chunk; public object prop; }
     public class Slab { public int mods, from; public float modH, foot, fw, fd; public Style style; public int seed; }
-    public class Held { public bool wrap; public float span0, grabY = -1; public string kind; public Enemy enemy; public Slab chunk; public string etype; public Vector3 pos; public bool hasPos; public Projectile proj; public object prop; }
+    public class Held { public bool wrap; public float span0, tearSpan0, grabY = -1, sweepCd; public string kind; public Enemy enemy; public Slab chunk; public string etype; public Vector3 pos; public bool hasPos; public Projectile proj; public object prop; }
 
     public class HandIn { public string side; public bool present, pinch, grip, open = true; public Vector3 pos, vel, palm, palmN, wrist, fwd; public Vector3[] pts; public int nPts; public float pinchD = 9, scale = 1; public bool coasting, opened = true; }   // 12-09：scale 手的大小（手掌长 ÷ 8.8cm），opened 这一帧手是张开的（至少没蜷起来），coasting 追踪丢了、正按速度往前推   // pinchD：拇指尖到食指尖的距离（快捏上了 = 正在去抓，不当成拍）   // palmN：手心朝外的法线   // pts：接触用的点（掌心 + 五个指尖 + 食指中节）
     public class GameInput { public bool hasHead; public Vector3 headPos, headFwd; public bool hasGaze, eyeGaze = true; public Ray gaze; public List<HandIn> hands; }   // eyeGaze=false：眼动拿不到，gaze 是头部朝向
@@ -27,6 +27,8 @@ namespace Monster.Game
         /// <summary>12-09 节奏：拆掉一座封印塔后的喘息（秒）。期间不出新兵、场上追兵停火，结束前 1.6 秒预警，结束时才升星、增援</summary>
         public float lullT; bool lullWarned, lullCounter; public const float Lull = 6f; float mechAt = -99, noRageUntil;
         public int chain, maxChain, destroyed, kills; public float chainT, time;
+        /// <summary>12-19 花式连拆热力（0~1）：4 秒内连续衔接不同动作（拍/扔/接弹/横扫/生撕/合掌/砸地）持续升温，推动双爪灼亮与配乐燃度</summary>
+        public float styleHeat; string lastStyle; float styleT;
         public string result;   // null / win / seal / hp
         // 11-13 用户：胜利不能一下子就结束、要有过程；封印塔必须全没了才算赢（不能手里还拿着最后一座 / 还剩半座）。
         // 所有塔都倒了 → 最后一座的残骸不在手里、也不在空中飞 → 再等 WinSettle 秒（倒塌动画放完）→ winT 从 0 开始计：
@@ -72,7 +74,23 @@ namespace Monster.Game
         }
 
         public SideGoals goals;   // 12-09：每关 2～3 个小目标（教学关没有）
-        public void Emit(Ev e) { events.Add(e); tut?.OnEvent(e); if (e.type != "goal_step" && e.type != "goal_done") goals?.OnEvent(e); }
+        public void Emit(Ev e)
+        {
+            // 花式连拆热度计分（区分动作种类，鼓励玩家花式连招）
+            if (e.type is "collapse" or "impact" or "parry" or "weapon_sweep" or "tear_split" or "clap" or "quake")
+            {
+                string tag = e.type == "collapse" ? (e.cause ?? "smash") : e.type;
+                if (tag != "shot" && tag != "uproot")
+                {
+                    styleT = 4.2f;
+                    float add = tag != lastStyle ? 0.34f : 0.08f;
+                    lastStyle = tag;
+                    styleHeat = Mathf.Clamp01(styleHeat + add);
+                    if (add > 0.2f && styleHeat > 0.55f) AddRage(Cfg.RagePerMod * 1.4f);
+                }
+            }
+            events.Add(e); tut?.OnEvent(e); if (e.type != "goal_step" && e.type != "goal_done") goals?.OnEvent(e);
+        }
         public void Later(float t, Action fn) => pending.Add((t, fn));
         public List<Ev> DrainEvents() { var e = new List<Ev>(events); events.Clear(); return e; }
 
@@ -100,6 +118,8 @@ namespace Monster.Game
             // 塔全倒了：倒计时停住；核弹已经在路上的话当场失去引导（表现层：熄火、在空中解体）
             if (towersDown && nukeT >= 0 && !nukeOff) { nukeOff = true; nukeT = -1; Emit(new Ev { type = "nuke_abort" }); }
             if (chainT > 0) { chainT -= dt; if (chainT <= 0) chain = 0; }
+            if (styleT > 0) { styleT -= dt; if (styleT <= 0) lastStyle = null; }
+            else if (styleHeat > 0) styleHeat = Mathf.Max(0f, styleHeat - dt * 0.35f);
             // 通缉：躲风头（8 秒不拆降一星，更高星级的追兵撤退）
             idle += dt;
             if (tut == null && idle >= Cfg.WantedDecayT && stars > level.stars)
@@ -638,10 +658,13 @@ namespace Monster.Game
                 if (e.dropT > 0 || e.air || e.hop > 0) return false;
                 idle = 0;
                 var flat = new Vector3(vel.x, 0, vel.z);
-                if (e.guard > 0 && cause != "thrown") { e.knock = flat * 0.6f; Emit(new Ev { type = "mech_block", id = e.id }); return false; }
-                e.hp -= cause == "thrown" ? 1 : 2;
-                if (cause == "thrown") { e.stagger = Mathf.Max(e.stagger, 2.5f); Emit(new Ev { type = "mech_stagger", id = e.id }); }
-                Emit(new Ev { type = "mech_hurt", id = e.id, hp = e.hp });
+                // 12-19 机甲拆招博弈：正面架盾硬顶单手轻拍，需用扔物 / 双手砸地 / 拎楼重扫 / 蓄能导弹破防出大破绽
+                bool breaksGuard = cause == "thrown" || cause == "quake" || cause == "weapon_sweep" || cause == "super_missile" || cause == "breath";
+                if (e.guard > 0 && !breaksGuard) { e.knock = flat * 0.6f; Emit(new Ev { type = "mech_block", id = e.id, pos = e.pos }); return false; }
+                if (e.guard > 0 && breaksGuard) { e.guard = 0; e.stagger = Mathf.Max(e.stagger, 2.8f); Emit(new Ev { type = "mech_stagger", id = e.id, pos = e.pos }); }
+                e.hp -= (cause == "thrown" || cause == "quake") ? 1 : 2;
+                if (cause == "thrown") { e.stagger = Mathf.Max(e.stagger, 2.5f); Emit(new Ev { type = "mech_stagger", id = e.id, pos = e.pos }); }
+                Emit(new Ev { type = "mech_hurt", id = e.id, pos = e.pos, hp = e.hp });
                 if (e.hp <= 0) KillMech(e, cause);
                 return true;
             }
@@ -721,17 +744,81 @@ namespace Monster.Game
             }
         }
 
+        /// <summary>12-19 双手生撕高楼时的旧/左/右楼块映射，供表现层无损拆分子层网格</summary>
+        public (Slab oldSlab, Slab leftSlab, Slab rightSlab) LastSplit;
         readonly Dictionary<string, float> pinchStart = new();
-        /// <summary>捏住飞来的导弹 / 炮弹（算挡下了一发），松手时顺着手甩出去</summary>
+        /// <summary>捏住飞来的导弹 / 炮弹（算挡下了一发），赋予蓄能标记，松手反砸爆伤翻倍</summary>
         public bool GrabProjectile(string holder, Vector3 at)
         {
             if (held.ContainsKey(holder)) return false;
-            var p = projectiles.FirstOrDefault(q => q.heldBy == null && q.kind != "bullet" && Vector3.Distance(q.pos, at) < Cfg.GrabR * 1.2f);
+            var p = projectiles.FirstOrDefault(q => q.heldBy == null && q.kind != "bullet" && Vector3.Distance(q.pos, at) < Cfg.GrabR * 1.35f);
             if (p == null) return false;
-            p.heldBy = holder; p.pos = at;
+            p.heldBy = holder; p.pos = at; p.superCharged = true;
             held[holder] = new Held { kind = "missile", proj = p, pos = at, hasPos = true };
-            Emit(new Ev { type = "parry", pos = at, kind = p.kind });
+            Emit(new Ev { type = "parry", pos = at, kind = p.kind, cause = "catch" });
             Emit(new Ev { type = "grab", id = -1, pos = at, kind = "missile" });
+            return true;
+        }
+
+        /// <summary>12-19 手持重物（大楼/集装箱/敌车）快速横扫：直接当巨型武器抽翻沿途建筑、敌军载具与街景</summary>
+        void SwingHeldWeapon(string holder, Held hd, Vector3 pos, Vector3 vel)
+        {
+            if (hd.sweepCd > time) return;
+            float r = hd.kind == "chunk" ? 0.13f * S : (hd.kind == "enemy" && hd.etype == "mech" ? 0.11f * S : 0.082f * S);
+            int hits = 0;
+            Vector3 hitPos = pos;
+            // 1) 横扫沿途大楼（跳过自身来源与带盾目标）
+            foreach (var b in city.buildings)
+            {
+                if (b.h <= 0 || b.hitCd > 0 || (hd.chunk != null && b.id == hd.chunk.from)) continue;
+                if (!InsideBuilding(b, pos, r)) continue;
+                if (HasShield(b))
+                {
+                    if (b.bounceCd < time)
+                    {
+                        b.bounceCd = time + 0.55f;
+                        Emit(new Ev { type = "shield_hit", id = b.id, pos = pos, cause = b.hqShield ? "hq_shield" : "shield" });
+                    }
+                    continue;
+                }
+                if (SmashBuilding(b, pos, vel * 1.25f)) { hits++; hitPos = b.Base + Vector3.up * Mathf.Clamp(pos.y - b.Base.y, 0.02f, b.TopH(b.h)); }
+            }
+            // 2) 横扫沿途敌军（含机甲破防重创）
+            for (int ei = 0, en = enemies.Count; ei < en && ei < enemies.Count; ei++) if (enemies[ei] is Enemy e)
+            {
+                if (e.dead || e.state != EState.Move || (hd.enemy != null && e.id == hd.enemy.id) || e.hitCd > time) continue;
+                if (Vector3.Distance(e.pos, pos) < Enemies.R(e) + r)
+                {
+                    e.hitCd = time + 0.28f;
+                    if (e.type == "mech") { e.guard = 0; e.stagger = Mathf.Max(e.stagger, 1.4f); }
+                    HitEnemy(e, vel * 1.35f, "weapon_sweep");
+                    hits++; hitPos = e.pos;
+                }
+            }
+            // 3) 顺手扫飞街道车辆/集装箱
+            if (AreaHit != null && hd.kind == "chunk") AreaHit(pos, r * 1.1f, 2, 0, null);
+            if (hits > 0)
+            {
+                hd.sweepCd = time + 0.18f;
+                idle = 0;
+                Emit(new Ev { type = "weapon_sweep", pos = hitPos, dir = vel.normalized, n = hits, kind = hd.kind });
+            }
+        }
+
+        /// <summary>12-19 双手生撕高楼变双持：把双手合抱的 >=2 层大楼沿中腰扯断，左手右手各拎半截继续抡砸</summary>
+        bool TryTearHeldBuilding(Held hb, HandIn L, HandIn R)
+        {
+            var old = hb.chunk;
+            if (old == null || old.mods < 2) return false;
+            int nL = old.mods / 2, nR = old.mods - nL;
+            var cL = new Slab { mods = nL, from = old.from, modH = old.modH, foot = old.foot, fw = old.fw, fd = old.fd, style = old.style, seed = old.seed };
+            var cR = new Slab { mods = nR, from = old.from, modH = old.modH, foot = old.foot, fw = old.fw, fd = old.fd, style = old.style, seed = old.seed + 7 };
+            held.Remove("both");
+            held["left"] = new Held { kind = "chunk", chunk = cL, pos = L.pos, hasPos = true, grabY = cL.modH * nL * 0.5f };
+            held["right"] = new Held { kind = "chunk", chunk = cR, pos = R.pos, hasPos = true, grabY = cR.modH * nR * 0.5f };
+            LastSplit = (old, cL, cR);
+            idle = 0; AddRage(Cfg.RagePerVehicle * 1.5f);
+            Emit(new Ev { type = "tear_split", id = old.from, pos = (L.palm + R.palm) * 0.5f, n = nL });
             return true;
         }
 
@@ -762,7 +849,7 @@ namespace Monster.Game
                     v = Vector3.Lerp(vel, bv, 0.55f);
                 }
             }
-            if (h.kind == "missile") { projectiles.Remove(h.proj); flying.Add(new Flying { kind = "shell", pos = pos, vel = v * 1.2f, thrown = true }); Emit(new Ev { type = "throw", id = -1 }); return; }
+            if (h.kind == "missile") { bool sc = h.proj != null && h.proj.superCharged; projectiles.Remove(h.proj); flying.Add(new Flying { kind = "shell", pos = pos, vel = v * (sc ? 1.38f : 1.2f), thrown = true, superCharged = sc }); Emit(new Ev { type = "throw", id = -1, cause = sc ? "super_missile" : null }); return; }
             if (h.kind == "enemy" && h.enemy.type == "mech")
             {
                 // 机甲不会被一下扔死：它自己飞出去 / 掉下去，落地掉血（见 Enemies.TickMech 的 air 段）
@@ -834,11 +921,22 @@ namespace Monster.Game
                 if (hb == null && he == null && !ground && f.pos.y < 0) ground = true;
                 if (hb == null && he == null && !ground) { if (f.age > 5) flying.RemoveAt(i); continue; }
                 flying.RemoveAt(i);
-                float power = f.kind == "chunk" ? 1.6f : 1;
-                if (hb != null) ImpactBuilding(hb, f);
-                if (he != null) HitEnemy(he, f.vel, "thrown");
-                if (f.thrown || f.kind != "vehicle" || f.vel.magnitude > 1) Blast(f.pos, (f.kind == "shell" ? 0.06f : Cfg.BlastVehicle) * power, 0, "impact");
-                Emit(new Ev { type = "impact", pos = f.pos, kind = f.kind, n = power });
+                bool heliCrash = f.kind == "wreck" && hb != null;
+                float power = f.kind == "chunk" ? 1.6f : (f.superCharged ? 1.85f : (heliCrash ? 1.75f : 1f));
+                if (hb != null)
+                {
+                    ImpactBuilding(hb, f);
+                    // 徒手蓄能导弹或拍飞直升机撞楼：触发二次剧烈爆燃拆楼并奖大量怒气
+                    if ((f.superCharged || heliCrash) && hb.h > 0 && !HasShield(hb)) ImpactBuilding(hb, f);
+                    if (heliCrash) AddRage(Cfg.RagePerVehicle * 2.0f);
+                }
+                if (he != null)
+                {
+                    HitEnemy(he, f.vel, f.superCharged ? "super_missile" : "thrown");
+                    if (f.superCharged && !he.dead && he.type == "mech") { he.guard = 0; HitEnemy(he, f.vel, "super_missile"); }
+                }
+                if (f.thrown || heliCrash || f.kind != "vehicle" || f.vel.magnitude > 1) Blast(f.pos, (f.kind == "shell" ? (f.superCharged ? 0.095f : 0.06f) : (heliCrash ? 0.11f : Cfg.BlastVehicle)) * power, 0, f.superCharged ? "super_impact" : (heliCrash ? "heli_crash" : "impact"));
+                Emit(new Ev { type = "impact", pos = f.pos, kind = f.kind, n = power, cause = f.superCharged ? "super_missile" : (heliCrash ? "heli_crash" : null) });
             }
         }
 
@@ -1055,6 +1153,25 @@ namespace Monster.Game
                         var hb = held["both"];
                         var mid = other != null ? ((hb.wrap ? h.palm : h.pos) + (hb.wrap ? other.palm : other.pos)) * 0.5f : h.pos;
                         HoldAt("both", mid);
+                        if (other != null)
+                        {
+                            float curSpan = Vector3.Distance(h.palm, other.palm);
+                            if (hb.tearSpan0 <= 0.001f) hb.tearSpan0 = curSpan;
+                            // 12-19 双手生撕高楼变双持：双手抱住 >=2 层高楼向两侧猛拉，直接扯成左右各半截武器
+                            if (hb.kind == "chunk" && hb.chunk != null && hb.chunk.mods >= 2 && curSpan > hb.tearSpan0 + 0.14f)
+                            {
+                                var across = other.palm - h.palm;
+                                float pullSpd = across.sqrMagnitude > 1e-6f ? Vector3.Dot(other.vel - h.vel, across.normalized) : 0f;
+                                if (pullSpd > 0.92f)
+                                {
+                                    HandIn Lh = h.side == "left" ? h : other, Rh = h.side == "right" ? h : other;
+                                    if (TryTearHeldBuilding(hb, Lh, Rh)) continue;
+                                }
+                            }
+                            // 12-19 双手抡楼当巨棒横扫沿途大楼与敌车
+                            var avgVel = (h.vel + other.vel) * 0.5f;
+                            if (avgVel.magnitude >= 0.85f) SwingHeldWeapon("both", hb, mid, avgVel);
+                        }
                         // 双手夹着（环握）：两只手掌分开超过抓的时候 6cm 才算松手；捏 / 握着的：任一只手松开就算
                         if (hb.wrap && other != null) hb.span0 = Mathf.Min(hb.span0, Vector3.Distance(h.palm, other.palm));
                         bool let = hb.wrap ? other == null || Vector3.Distance(h.palm, other.palm) > hb.span0 + 0.06f
@@ -1064,7 +1181,10 @@ namespace Monster.Game
                     else
                     {
                         var hd = held[id];
-                        HoldAt(id, hd.wrap ? WrapMid(h) : h.pos);
+                        var curP = hd.wrap ? WrapMid(h) : h.pos;
+                        HoldAt(id, curP);
+                        // 12-19 单手拎着大楼/集装箱/敌车挥舞当武器横扫千军
+                        if (hd.kind != "missile" && h.vel.magnitude >= 0.88f) SwingHeldWeapon(id, hd, curP, h.vel);
                         // 环握着的楼：手张开（拇指离四指比抓的时候多 3.5cm）才松手 —— 楼比拳头宽，不能要求握成拳
                         // （松手看“比握得最紧的时候张开了多少”：抓的时候手张得大、手小的人，按绝对张开量会松不开）
                         if (hd.wrap) hd.span0 = Mathf.Min(hd.span0, WrapSpan(h));
@@ -1185,8 +1305,9 @@ namespace Monster.Game
         // ═══════════ 抓取吸附（12-09 改版）═══════════
         // 手正在合拢（拇指食指靠近，或刚张开过又开始蜷）时，在 AssistR（11cm）内找最近的可抓目标，记成这只手的“预选”：
         // 表现层给它套一圈亮描边（EnemyView / GameView 读 grabHint），手一合上就抓它 —— 不用精确对准 GrabR（7.5cm）里面。
-        public const float AssistR = 0.11f;
-        public class GrabHint { public Enemy enemy; public Vector3 prop; public bool hasProp; public float since; }
+        // 12-19 伸手预选外圈轮廓描边 + 轻微磁吸宽容（扩大到 14.5cm，支持敌车 / 民用车与集装箱 / 可拔高楼）
+        public const float AssistR = 0.145f;
+        public class GrabHint { public Enemy enemy; public Building building; public Vector3 prop; public bool hasProp; public float since; }
         public readonly Dictionary<string, GrabHint> grabHint = new();
         readonly Dictionary<string, float> openAt = new();
         readonly Dictionary<string, bool> grabOk = new();
@@ -1196,14 +1317,26 @@ namespace Monster.Game
         void UpdateGrabHint(HandIn h)
         {
             var id = h.side;
-            bool reaching = h.pinchD < 0.085f * h.scale || (!h.opened && time - openAt.GetValueOrDefault(id, -9) < 0.6f);
-            if (!reaching || held.ContainsKey(id) || held.ContainsKey("both") || h.vel.magnitude > 1.2f) { ClearHint(id); return; }
+            // 手张开慢速伸近物件、或拇指食指开始合拢时即给出干净外圈轮廓描边预览（高速挥拍时不干扰视线）
+            bool reaching = h.vel.magnitude < 0.95f && (h.opened || h.pinchD < 0.105f * h.scale || time - openAt.GetValueOrDefault(id, -9) < 0.6f);
+            if (!reaching || held.ContainsKey(id) || held.ContainsKey("both")) { ClearHint(id); return; }
             var e = NearestEnemy(h.pos, AssistR);
             Vector3? pp = e == null ? PeekProp?.Invoke(h.pos, AssistR) : null;
-            if (e == null && pp == null) { ClearHint(id); return; }
+            Building hb = null;
+            if (e == null && pp == null)
+            {
+                float bd = 9f;
+                foreach (var b in city.buildings)
+                {
+                    if (!CanLift(b) || b.kind == BuildingKind.Station || h.pos.y > TopOf(b).y + 0.02f || h.pos.y < b.Base.y - 0.02f || !InsideBuilding(b, h.pos, 0.055f)) continue;
+                    var d = h.pos - b.Base; d.y = 0;
+                    if (d.magnitude < bd) { bd = d.magnitude; hb = b; }
+                }
+            }
+            if (e == null && pp == null && hb == null) { ClearHint(id); return; }
             if (!grabHint.TryGetValue(id, out var gh)) grabHint[id] = gh = new GrabHint { since = time };
-            if (gh.enemy != e || (pp.HasValue && (!gh.hasProp || (gh.prop - pp.Value).sqrMagnitude > 1e-4f))) gh.since = time;
-            gh.enemy = e; gh.hasProp = pp.HasValue; gh.prop = pp.GetValueOrDefault();
+            if (gh.enemy != e || gh.building != hb || (pp.HasValue && (!gh.hasProp || (gh.prop - pp.Value).sqrMagnitude > 1e-4f))) gh.since = time;
+            gh.enemy = e; gh.building = hb; gh.hasProp = pp.HasValue; gh.prop = pp.GetValueOrDefault();
         }
 
         bool TryGrab(HandIn h, List<HandIn> live)

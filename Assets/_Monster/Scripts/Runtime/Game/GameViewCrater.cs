@@ -307,7 +307,9 @@ namespace Monster.Game
         class StumpRec
         {
             public int bId = -1;
-            public bool isCutCap;
+            public bool isCutCap, isStation;
+            public Vector3 emitPos;
+            public float smokeCd, sparkCd;
             public readonly List<(Matrix4x4 m, Color c)> blocks = new();
             public readonly List<Matrix4x4> rebars = new();
         }
@@ -326,7 +328,7 @@ namespace Monster.Game
             var rot = Quaternion.LookRotation(b.zone.v, Vector3.up);
             var baseCol = Color.Lerp(BuildingTint(b), new Color(0.32f, 0.30f, 0.32f), 0.72f);
             var darkCol = new Color(0.18f, 0.17f, 0.20f, 1f);
-            var rec = new StumpRec { bId = b.id, isCutCap = true };
+            var rec = new StumpRec { bId = b.id, isCutCap = true, isStation = b.kind == BuildingKind.Station, emitPos = new Vector3(bc.x, topY + 0.01f, bc.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.6f, 2.2f) };
             var rng = new System.Random(b.id * 131 + toStoreys * 17);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
             // 焦灰断层顶板（严丝合缝略内收 4%，不悬空）
@@ -366,7 +368,7 @@ namespace Monster.Game
             var baseCol = Color.Lerp(BuildingTint(b), new Color(0.38f, 0.36f, 0.37f), 0.68f);
             var darkCol = Color.Lerp(baseCol, new Color(0.18f, 0.17f, 0.19f), 0.42f);
             var lightCol = Color.Lerp(baseCol, new Color(0.62f, 0.59f, 0.56f), 0.35f);
-            var rec = new StumpRec { bId = b.id, isCutCap = false };
+            var rec = new StumpRec { bId = b.id, isCutCap = false, isStation = b.kind == BuildingKind.Station, emitPos = new Vector3(bc.x, gy + sh * 0.7f, bc.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.4f, 1.8f) };
             var rng = new System.Random(b.id * 97 + 13);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
 
@@ -671,6 +673,34 @@ namespace Monster.Game
                 }
                 stumpBatch.Draw();
                 rebarBatch.Draw();
+                // 12-19 战损余波：最近 10 处断楼残桩/被毁电站持续冒出极轻暗灰细烟 + 偶发蓝色短路电弧（复用合批零 DrawCall 增幅）
+                int emitStart = Mathf.Max(0, stumps.Count - 10);
+                for (int si = emitStart; si < stumps.Count; si++)
+                {
+                    var s = stumps[si];
+                    s.smokeCd -= dt;
+                    if (s.smokeCd <= 0 && puffs.Count < 145)
+                    {
+                        s.smokeCd = s.isStation ? Random.Range(0.32f, 0.58f) : Random.Range(0.55f, 1.05f);
+                        float sc = (VrLevels.On ? 0.020f : 0.011f) * (s.isStation ? 1.15f : 0.9f);
+                        puffs.Add(new Puff
+                        {
+                            pos = s.emitPos + new Vector3(Random.Range(-0.018f, 0.018f), 0.004f, Random.Range(-0.018f, 0.018f)),
+                            vel = new Vector3(Random.Range(-0.012f, 0.012f) + 0.014f, Random.Range(0.042f, 0.075f), Random.Range(-0.012f, 0.012f)),
+                            size = sc, grow = 2.0f, life = 1.45f,
+                            col = rain ? new Color(0.42f, 0.45f, 0.52f) : new Color(0.19f, 0.18f, 0.22f)
+                        });
+                    }
+                    s.sparkCd -= dt;
+                    if (s.sparkCd <= 0)
+                    {
+                        s.sparkCd = s.isStation ? Random.Range(1.2f, 2.6f) : Random.Range(2.8f, 5.8f);
+                        if (shards.Count < 180)
+                        {
+                            Sparks(s.emitPos + Vector3.up * 0.006f, s.isStation ? 5 : 3, new Color(0.45f, 0.92f, 1f), 0.16f);
+                        }
+                    }
+                }
             }
             // 4. 局部停电区波纹扩散（由近及远约 1.1s 扫过街区，前沿伴随蓝白变压器电弧闪光与扩散波环）
             for (int i = outages.Count - 1; i >= 0; i--)

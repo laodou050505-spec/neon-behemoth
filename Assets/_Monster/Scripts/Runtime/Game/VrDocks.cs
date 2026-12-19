@@ -448,6 +448,19 @@ namespace Monster.Game
                     view?.Shake(0.7f); view?.HitStop(0.08f);
                     MonsterAudio.Play("sfx_splash", pivot + seaDir * c.height * 0.6f, 1f, 0.8f);
                     MonsterAudio.Play("sfx_clang", pivot, 0.8f, 0.4f);
+                    // 12-19 码头连锁奇观：岸桥砸海直接击翻附近停泊货轮，同时掀起海啸冲垮沿岸敌军与车辆
+                    var crashCenter = pivot + seaDir * (c.height * 0.62f);
+                    foreach (var mo in moored)
+                    {
+                        if (mo.hp <= 0 || mo.sinkT >= 0 || !mo.t) continue;
+                        if (Vector3.Distance(Flat(mo.t.position), Flat(crashCenter)) < 0.95f * cityK)
+                            HitMoored(mo, mo.t.position + Vector3.up * 0.04f, 3);
+                    }
+                    if (view && view.game != null)
+                    {
+                        view.game.Blast(pivot + Vector3.up * 0.03f, 0.42f * cityK, 0, "crane_wave");
+                        view.AddDust(pivot + Vector3.up * 0.02f, 0.11f * cityK);
+                    }
                     // 被砸中的：线上的船撞开（多晃一会儿，等岸桥沉下去再回来）、靠港货轮跟着沉
                     for (float k = 0.2f; k <= 1.001f; k += 0.1f) HitBoats(pivot + seaDir * (c.height * k) + Vector3.up * 0.01f * cityK, Vector3.Cross(c.axis, Vector3.up), 0.03f * cityK, 4);
                     foreach (var mo in moored)
