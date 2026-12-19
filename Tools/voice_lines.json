@@ -2,7 +2,7 @@
   "_说明": "《霓虹巨兽》广播台词（12-17 第⑥步：分四个角色，各用一个音色、各有一套音效处理）。role：cmd = 防卫指挥官（扩音器 / 城市喇叭，对巨兽喊话）、corp = 霓虹动力集团（企业广播：叮咚提示音 + 大厅混响，客气但冷）、radio = 警方 / 调度无线电（窄频、静电、按键咔哒，各单位之间的通话）、news = 新闻主播（电视 / 电台插播，干净、职业、稍快）。措辞按真实应急广播 / 喊话 / 无线电 / 新闻的习惯：呼叫对象、短句、关键内容重复。地名一律用新关名。键 = 触发点；生成：Tools/voice_gen.py",
   "start": {"role": "news", "zh": "插播一条紧急新闻。一只巨型不明生物刚刚进入霓湾市区，全市进入一级戒备。防卫指挥部已经发出最后通牒：它要是不走，就实施核打击。请市民立即前往地下避难所。", "en": "We interrupt this program with breaking news. A giant unidentified creature has just entered Niwan. The whole city is on full alert. Defense Command has issued a final ultimatum: if the creature does not leave, a nuclear strike will follow. Residents, get to the shelters now."},
   "leave1": {"role": "cmd", "zh": "前方巨兽请注意！你已进入管制区，立即停止破坏，原路退回海湾！", "en": "Attention, creature! You are in a restricted zone. Cease destruction and return to the bay at once!"},
-  "leave2": {"role": "cmd", "zh": "警告！把那栋楼放下！马上撤出城区！", "en": "Warning! Put that building down! Withdraw from the city, now!"},
+  "leave2": {"role": "cmd", "zh": "警告！立刻放下那栋大楼，马上撤出城区！", "en": "Warning! Put that building down! Withdraw from the city, now!"},
   "leave3": {"role": "cmd", "zh": "这里是防卫指挥部。巨兽，这是最后一次喊话：立即离开，否则后果自负！", "en": "This is Defense Command. Creature, this is your last warning: leave immediately, or face the consequences!"},
   "reinforce": {"role": "radio", "zh": "调度呼叫各单位：威胁等级上调，增援已经出发，三分钟到位。完毕。", "en": "Dispatch to all units: threat level raised. Reinforcements are rolling, three minutes out. Over."},
   "tower": {"role": "radio", "zh": "紧急！紧急！封印塔失守！各单位集中火力，给我拦住它！完毕！", "en": "Mayday, mayday! A seal tower is down! All units, concentrate fire and hold it back! Over!"},
