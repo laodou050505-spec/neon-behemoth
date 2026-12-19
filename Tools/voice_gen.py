@@ -15,24 +15,27 @@ import sys, os, json, subprocess, pathlib, wave, urllib.request, argparse, ssl
 import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RAW = ROOT / 'ArtSource' / 'Voice' / 'raw'; OUT = ROOT / 'Assets/_Monster' / 'Resources' / 'Audio'
-ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--lang', default=''); ap.add_argument('--force', action='store_true'); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=1.9)
+ap = argparse.ArgumentParser(); ap.add_argument('--only', default=''); ap.add_argument('--lang', default=''); ap.add_argument('--force', action='store_true'); ap.add_argument('--dry', action='store_true'); ap.add_argument('--list', action='store_true'); ap.add_argument('--guidance', type=float, default=0.0)
 a = ap.parse_args()
-# 12-19 三角色绝对统一音色方案（全部男声回归最初 MR 原版深思先生 voc_reys5un5t4ed，集团女声统一香农小姐，新闻主播统一知绘小姐）：
-# 使用简洁纯粹的正向指令 + 稳态 guidance=1.9，彻底杜绝否定词诱发的怪腔/叹气与跨批次音色漂移。
-MALE_ZH = 'voc_reys5un5t4ed'
+# 12-19 最终定稿三角色绝对统一音色方案（中/英双语全套）：
+#   1. 男声（指挥官 cmd + 无线电 radio 共享同一音色与同一条极简有力短指令，仅靠温和滤波区分室外喇叭 vs 对讲机）：
+#      中文 = 深思先生 (voc_reys5un5t4ed)，英文 = Brock (voc_tqhb3hb57zem)
+#   2. 集团女声（corp，强气场冷厉果断）：
+#      中文 = 睿智决策者 (voc_6sw953cf48q3)，英文 = Aurora (voc_m3judp35tt5c)
+#   3. 新闻女主播（news，紧张急迫清晰）：
+#      中文 = 知绘小姐 (voc_rc894j8q2auu)，英文 = Alma (voc_6t4xfzxkq25c)
+# 采用黄金平衡参数：guidance_scale=1.2(集团 1.25) + 极简正向短词，兼顾愤怒底气与绝对一致的人声和语速。
+MALE_ZH, MALE_EN = 'voc_reys5un5t4ed', 'voc_tqhb3hb57zem'
+INS_MALE_ZH, INS_MALE_EN = '严厉愤怒、中气十足、紧凑有力地喊话', 'Stern, slightly angry, forceful and urgent'
 ROLES = {
-    'cmd': dict(zh=MALE_ZH, en='voc_tqhb3hb57zem',
-                ins_zh='防卫指挥官通过城市应急广播朝巨兽喊话：沉稳有力的成年男声，洪亮严厉、语速紧凑利落、吐字干脆、每句斩钉截铁，像真实的战时防空应急广播。',
-                ins_en='A defense commander shouting urgent combat orders through a city loudspeaker: loud, stern, authoritative male voice, brisk urgent pace within each sentence with clear natural pauses between sentences, never slow or monotone'),
-    'corp': dict(zh='voc_b86bfwct4cjn', en='voc_b86bfwct4cjn',
-                 ins_zh='大型能源集团应急大厅播报女声：标准普通话，声音清冷克制、果断威严、咬字清晰流畅，节奏平稳略紧，像真实的机场与集团高危戒严通告。',
-                 ins_en='A cool, crisp, authoritative female corporate crisis announcer delivering a high-alert emergency lockdown notice: brisk, tight pace inside each sentence with clean natural pauses between sentences, tense and commanding'),
-    'radio': dict(zh=MALE_ZH, en='voc_p63pbjfvsuwb',
-                  ins_zh='防卫指挥官通过战术无线电对讲机向各单位下达紧急指令：沉稳有力的成年男声，紧凑急促、吐字干脆利落、充满战时紧迫感，末尾完毕干脆收尾。',
-                  ins_en='A tense male police tactical radio dispatcher on a live combat channel: fast, urgent, clipped short orders within each phrase, clear brief tactical pauses between sentences, crisp "over" at the end'),
-    'news': dict(zh='voc_rc894j8q2auu', en='voc_rc894j8q2auu',
-                 ins_zh='电视台突发事件直播新闻女主播：标准普通话新闻播音腔，声音端庄清晰、干脆流畅、语速适中偏快、带着突发险情的专业紧张感，句间停顿自然利落。',
-                 ins_en='A sharp, articulate female TV breaking-news anchor reporting a live city disaster: brisk fluent broadcast pace with genuine urgency inside each sentence, clear professional pauses between sentences'),
+    'cmd': dict(zh=MALE_ZH, en=MALE_EN, ins_zh=INS_MALE_ZH, ins_en=INS_MALE_EN, guidance=1.2),
+    'radio': dict(zh=MALE_ZH, en=MALE_EN, ins_zh=INS_MALE_ZH, ins_en=INS_MALE_EN, guidance=1.2),
+    'corp': dict(zh='voc_6sw953cf48q3', en='voc_m3judp35tt5c',
+                 ins_zh='冷厉果断、气场强硬、语速明快紧凑地发出警告',
+                 ins_en='Cold, stern, forceful and brisk corporate warning', guidance=1.25),
+    'news': dict(zh='voc_rc894j8q2auu', en='voc_6t4xfzxkq25c',
+                 ins_zh='紧张急迫、有力清晰、语速紧凑地突发播报',
+                 ins_en='Urgent, tense, crisp and energetic breaking news', guidance=1.2),
 }
 CTX = ssl.create_default_context(cafile='/etc/ssl/cert.pem') if os.path.exists('/etc/ssl/cert.pem') else ssl.create_default_context()
 def api_key():
@@ -55,12 +58,13 @@ lines = {k: v for k, v in json.load(open(ROOT / 'Tools' / 'voice_lines.json', en
 only = set(x for x in a.only.split(',') if x)
 def spec(k, lang):
     v = lines[k]; r = ROLES[v.get('role', 'cmd')]
-    return dict(text=v[lang], voice=r[lang], ins=v.get('ins_' + lang) or r['ins_' + lang], role=v.get('role', 'cmd'))
+    g = a.guidance if a.guidance > 0 else r.get('guidance', 1.2)
+    return dict(text=v[lang], voice=r[lang], ins=v.get('ins_' + lang) or r['ins_' + lang], role=v.get('role', 'cmd'), guidance=g)
 def fresh(k, lang):
     m = RAW / f'{lang}_{k}.json'; s = spec(k, lang)
     if not (RAW / f'{lang}_{k}.mp3').exists() or not m.exists(): return False
     o = json.loads(m.read_text(encoding='utf-8'))
-    return o.get('text') == s['text'] and o.get('voice') == s['voice'] and o.get('ins') == s['ins']
+    return o.get('text') == s['text'] and o.get('voice') == s['voice'] and o.get('ins') == s['ins'] and o.get('guidance') == s['guidance']
 langs = [x for x in a.lang.split(',') if x] if a.lang else ['zh', 'en']
 jobs = [(k, lang) for k in lines for lang in langs if not only or k in only]
 todo = jobs if a.force else [(k, lang) for k, lang in jobs if not fresh(k, lang)]
@@ -72,7 +76,7 @@ if todo and not key: sys.exit('还没有填密钥：~/.unity/monster-tools/breez
 RAW.mkdir(parents=True, exist_ok=True)
 for k, lang in todo:
     s = spec(k, lang)
-    body = {'text': s['text'], 'language_code': lang, 'model_id': 'breeze-tts-2', 'instructions': s['ins'], 'voice_settings': {'guidance_scale': a.guidance}}
+    body = {'text': s['text'], 'language_code': lang, 'model_id': 'breeze-tts-2', 'instructions': s['ins'], 'voice_settings': {'guidance_scale': s['guidance']}}
     req = urllib.request.Request(f'https://api.breeze.blue/v1/text-to-speech/{s["voice"]}?output_format=mp3_24000_64', data=json.dumps(body).encode(), headers={'xi-api-key': key, 'Content-Type': 'application/json'}, method='POST')
     try:
         buf = urllib.request.urlopen(req, timeout=120, context=CTX).read()
@@ -83,11 +87,15 @@ for k, lang in todo:
     (RAW / f'{lang}_{k}.json').write_text(json.dumps(s, ensure_ascii=False), encoding='utf-8')
     print(f'  √ {lang}_{k}  {len(buf) // 1024}KB')
 
-# ───── 音效处理 ─────
-def band(x, sr, lo, hi, order=6):
+# ───── 音效处理（12-19 温和保真版：保留原声一致声纹 + 轻微临场提亮） ─────
+def band(x, sr, lo, hi, order=4):
     X = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / sr)
     g = 1 / np.sqrt(1 + (lo / np.maximum(f, 1)) ** order) / np.sqrt(1 + (f / hi) ** order)
     return np.fft.irfft(X * g, len(x))
+def presence(x, sr, center=2600.0, boost=0.25):
+    X = np.fft.rfft(x); f = np.fft.rfftfreq(len(x), 1 / sr)
+    bell = np.exp(-0.5 * ((f - center) / 900.0) ** 2)
+    return np.fft.irfft(X * (1.0 + boost * bell), len(x))
 def norm(x, k=1.0): return x / (np.max(np.abs(x)) or 1) * k
 def comp(x, drive): return np.tanh(x * drive) / np.tanh(drive)
 def taps(x, sr, pairs, tail):
@@ -100,57 +108,76 @@ def tone(sr, f, dur, decay, harm=((1, 1),), amp=0.5):
     s = sum(g * np.sin(2 * np.pi * f * h * t) for h, g in harm)
     return s * np.exp(-t / decay) * np.minimum(1, t / 0.004) * amp
 def cmd(x, sr):
-    x = norm(band(x, sr, 350, 3400)); x = comp(x, 2.6)
-    y = taps(x, sr, ((0.11, 0.32), (0.23, 0.18), (0.41, 0.08)), 0.5)
-    t = np.arange(int(sr * 0.16)) / sr
-    beep = np.sin(2 * np.pi * 1180 * t) * np.minimum(1, t / 0.005) * np.minimum(1, (0.16 - t) / 0.03) * 0.5
-    y = np.concatenate([beep, np.zeros(int(sr * 0.09)), y]); y = band(y, sr, 300, 3600)
-    return norm(y, 0.85)
+    x = norm(presence(band(x, sr, 260, 4200, 4), sr, 2600, 0.30)); x = comp(x, 1.55)
+    y = taps(x, sr, ((0.10, 0.22), (0.21, 0.11)), 0.35)
+    t = np.arange(int(sr * 0.14)) / sr
+    beep = np.sin(2 * np.pi * 1180 * t) * np.minimum(1, t / 0.005) * np.minimum(1, (0.14 - t) / 0.03) * 0.42
+    return norm(np.concatenate([beep, np.zeros(int(sr * 0.08)), y]), 0.86)
 def corp(x, sr):
-    x = norm(band(x, sr, 180, 7000, 4)); x = comp(x, 1.5)
-    rng = np.random.default_rng(7)   # 大厅混响：一串越来越密、越来越弱的反射
-    pairs = [(d, 0.22 * np.exp(-d / 0.32) * rng.uniform(0.6, 1.0)) for d in np.sort(rng.uniform(0.03, 0.9, 26))]
-    y = band(taps(x, sr, pairs, 1.0), sr, 150, 7500, 4)
-    bell = ((1, 1), (2.76, 0.25), (5.4, 0.08))   # 钟琴：基音 + 两个不和谐泛音
-    chime = np.concatenate([tone(sr, 1046.5, 0.55, 0.35, bell), np.zeros(int(sr * 0.0))])
-    dong = tone(sr, 784.0, 1.1, 0.6, bell)
-    ch = np.zeros(int(sr * 1.5)); ch[:len(chime)] += chime; o = int(sr * 0.42); ch[o:o + len(dong)] += dong[:len(ch) - o]
-    ch = taps(ch, sr, ((0.12, 0.25), (0.27, 0.14), (0.5, 0.07)), 0.6)
-    y = np.concatenate([ch * 0.55 / (np.max(np.abs(ch)) or 1), np.zeros(int(sr * 0.05)), norm(y)])
-    return norm(y, 0.82)
+    x = norm(presence(band(x, sr, 150, 7600, 4), sr, 2800, 0.25)); x = comp(x, 1.40)
+    rng = np.random.default_rng(7)   # 干脆利落的大厅短反射
+    pairs = [(d, 0.14 * np.exp(-d / 0.24) * rng.uniform(0.6, 1.0)) for d in np.sort(rng.uniform(0.025, 0.55, 16))]
+    y = band(taps(x, sr, pairs, 0.55), sr, 140, 7800, 4)
+    bell = ((1, 1), (2.76, 0.25), (5.4, 0.08))   # 利落 0.78s 双音钟琴
+    chime = tone(sr, 1046.5, 0.34, 0.22, bell)
+    dong = tone(sr, 784.0, 0.52, 0.32, bell)
+    ch = np.zeros(int(sr * 0.78)); ch[:len(chime)] += chime; o = int(sr * 0.26); ch[o:o + len(dong)] += dong[:len(ch) - o]
+    y = np.concatenate([ch * 0.48 / (np.max(np.abs(ch)) or 1), np.zeros(int(sr * 0.03)), norm(y)])
+    return norm(y, 0.86)
 def radio(x, sr):
     rng = np.random.default_rng(3)
-    x = norm(band(x, sr, 450, 2700, 8)); x = comp(x, 4.0)
-    x = np.round(x * 48) / 48                                              # 轻微数码颗粒
-    def burst(d, k): n = int(sr * d); e = np.linspace(1, 0, n) ** 1.5; return band(rng.normal(0, 1, n), sr, 900, 5000) * e * k
-    click = np.zeros(int(sr * 0.012)); click[:30] = np.linspace(0.9, 0, 30)
-    y = np.concatenate([click, burst(0.14, 0.35), np.zeros(int(sr * 0.05)), x, np.zeros(int(sr * 0.06)), burst(0.22, 0.45)])
-    hiss = band(rng.normal(0, 1, len(y)), sr, 1200, 4500) * 0.035           # 一直在的底噪
-    y = y + hiss
-    return norm(band(y, sr, 300, 3400), 0.8)
+    x = norm(presence(band(x, sr, 360, 3200, 6), sr, 2200, 0.30)); x = comp(x, 1.85)
+    def burst(d, k): n = int(sr * d); e = np.linspace(1, 0, n) ** 1.5; return band(rng.normal(0, 1, n), sr, 900, 4500) * e * k
+    click = np.zeros(int(sr * 0.012)); click[:30] = np.linspace(0.75, 0, 30)
+    y = np.concatenate([click, burst(0.11, 0.25), np.zeros(int(sr * 0.04)), x, np.zeros(int(sr * 0.05)), burst(0.16, 0.32)])
+    hiss = band(rng.normal(0, 1, len(y)), sr, 1200, 4200) * 0.022
+    return norm(band(y + hiss, sr, 280, 3600, 4), 0.84)
 def news(x, sr):
-    x = norm(band(x, sr, 120, 8000, 4)); x = comp(x, 1.3)
-    y = taps(x, sr, ((0.012, 0.06), (0.027, 0.035)), 0.1)
-    sting = np.zeros(int(sr * 0.75))
+    x = norm(presence(band(x, sr, 120, 8200, 4), sr, 2800, 0.22)); x = comp(x, 1.25)
+    y = taps(x, sr, ((0.012, 0.04), (0.027, 0.02)), 0.08)
+    sting = np.zeros(int(sr * 0.65))
     for i, f in enumerate((659.3, 784.0, 1046.5)):                         # 新闻提示音：三个音往上走
-        s = tone(sr, f, 0.5, 0.18, ((1, 1), (2, 0.3), (3, 0.1)), 0.45); o = int(sr * 0.13 * i); sting[o:o + len(s)] += s[:len(sting) - o]
-    y = np.concatenate([norm(sting, 0.5), np.zeros(int(sr * 0.08)), norm(y)])
-    return norm(y, 0.85)
+        s = tone(sr, f, 0.45, 0.16, ((1, 1), (2, 0.3), (3, 0.1)), 0.42); o = int(sr * 0.12 * i); sting[o:o + len(s)] += s[:len(sting) - o]
+    return norm(np.concatenate([norm(sting, 0.45), np.zeros(int(sr * 0.06)), norm(y)]), 0.86)
 FX = dict(cmd=cmd, corp=corp, radio=radio, news=news)
-def clean_pauses(x, sr):
-    # 12-19 温和修整原声首尾多余空白，并把句间超过 0.36s 的异常长停顿平滑收紧到 ~0.24s（不吞字头字尾，保留自然断句）
-    win = max(1, int(sr * 0.015))
+def clean_pauses(x, sr, role='cmd'):
+    # 12-19 裁掉首尾多余空白，收紧过长停顿，并自动裁除句尾低能量孤立呼气/杂音（不伤“完毕/Over”等正常强收尾词）
+    win = max(1, int(sr * 0.018))
     rms = np.sqrt(np.convolve(x * x, np.ones(win) / win, mode='same'))
-    th = max(0.008, float(np.max(rms)) * 0.032)
+    peak_rms = float(np.max(rms)) or 1.0
+    th = max(0.010, peak_rms * 0.042)
     voiced = rms > th
     idx = np.where(voiced)[0]
     if len(idx) == 0: return x
-    pad_l, pad_r = int(sr * 0.035), int(sr * 0.06)
-    s0, s1 = max(0, idx[0] - pad_l), min(len(x), idx[-1] + pad_r)
+    # 提取全部语音岛，检测末尾是否为低能量孤立呼吸/语气尾音
+    islands, i, n_all = [], 0, len(voiced)
+    while i < n_all:
+        if voiced[i]:
+            j = i
+            while j < n_all and voiced[j]: j += 1
+            islands.append((i, j)); i = j
+        else:
+            i += 1
+    while len(islands) >= 2:
+        prev_end = islands[-2][1]
+        cur_s, cur_e = islands[-1]
+        gap = (cur_s - prev_end) / sr
+        dur = (cur_e - cur_s) / sr
+        tail_rms = float(np.max(rms[cur_s:cur_e]))
+        # 句尾隔了 >=0.16s 又冒出一小坨很轻(<32%主音量)且短(<0.38s)的呼吸/语气词 -> 裁掉
+        if gap >= 0.16 and dur < 0.38 and tail_rms < peak_rms * 0.32:
+            islands.pop()
+        else:
+            break
+    pad_l, pad_r = int(sr * 0.03), int(sr * 0.045)
+    s0 = max(0, islands[0][0] - pad_l)
+    s1 = min(len(x), islands[-1][1] + pad_r)
     x = x[s0:s1]
     voiced = voiced[s0:s1]
     out, i, n = [], 0, len(x)
-    max_gap, keep_gap, xf = int(sr * 0.36), int(sr * 0.24), int(sr * 0.012)
+    max_gap = int(sr * (0.24 if role == 'corp' else 0.30))
+    keep_gap = int(sr * (0.20 if role == 'corp' else 0.22))
+    xf = int(sr * 0.010)
     while i < n:
         if voiced[i]:
             j = i
@@ -179,7 +206,7 @@ for k, lang in jobs:
     tmp = RAW / (mp3.stem + '.tmp.wav')
     subprocess.run(['afconvert', '-f', 'WAVE', '-d', 'LEI16@24000', '-c', '1', str(mp3), str(tmp)], check=True)
     with wave.open(str(tmp)) as w: sr = w.getframerate(); x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float) / 32768
-    tmp.unlink(); x = clean_pauses(x, sr); y = FX[spec(k, lang)['role']](x, sr)
+    tmp.unlink(); role = spec(k, lang)['role']; x = clean_pauses(x, sr, role); y = FX[role](x, sr)
     with wave.open(str(OUT / f'vo_{lang}_{k}.wav'), 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((y * 32767).astype(np.int16).tobytes())
     n += 1
 print(f'已处理 {n} 条 → {OUT}')
