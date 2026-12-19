@@ -20,13 +20,13 @@ a = ap.parse_args()
 # 角色 → 音色（中 / 英，两男两女搭配）和战时紧迫感+自然断句语气提示（12-18 用户拍板版）
 ROLES = {
     'cmd': dict(zh='voc_reys5un5t4ed', en='voc_tqhb3hb57zem',
-                ins_zh='防卫指挥官在激烈战斗中通过城市扩音器紧急喊话：成年男声，声音洪亮、严厉、极具压迫感。每句话内部语速明显偏快、斩钉截铁、充满战时紧迫感，但句号和感叹号之间必须自然清晰断句停顿，绝不连成一气也不慢吞吞念稿',
+                ins_zh='防卫指挥官在战时通过城市大喇叭紧急喊话：成年男声，洪亮严厉、中气十足、充满压迫感。语速紧凑偏快，每句话斩钉截铁，标点处留短暂干脆停顿，严禁叹气、严禁喘息、严禁发出任何呃嗯啊等语气词或拖音',
                 ins_en='A defense commander shouting urgent combat orders through a city loudspeaker: loud, stern, authoritative male voice, brisk urgent pace within each sentence with clear natural pauses between sentences, never slow or monotone'),
     'corp': dict(zh='voc_b86bfwct4cjn', en='voc_b86bfwct4cjn',
-                 ins_zh='大型能源集团危机播报女声：清冷、果断、威严、高压戒严口吻。每句话内部吐字干脆、语速紧凑偏快，带着战时一级警戒的冷峻紧迫感，同时句与句之间保留清晰利落的播报停顿，不拖沓也不含糊',
+                 ins_zh='大型能源集团危机播报女声：清冷、果断、流畅威严。吐字自然清晰、节奏平稳偏紧，直接开口播报，标点处做利落短停顿，严禁开头或句间出现叹气、吸气声或任何奇怪语气词',
                  ins_en='A cool, crisp, authoritative female corporate crisis announcer delivering a high-alert emergency lockdown notice: brisk, tight pace inside each sentence with clean natural pauses between sentences, tense and commanding'),
-    'radio': dict(zh='voc_cc9mhfrqw4z2', en='voc_p63pbjfvsuwb',
-                  ins_zh='警方战术无线电调度员在火线对讲机里急呼：成熟男声，高度紧张急促、语速很快、短促有力、像真实突发战况里的前线调度；每条短指令说得快而干脆，句与句之间有明显的战术断句和喘息节奏，末尾“完毕”干脆利落',
+    'radio': dict(zh='voc_3wy4nbh42ejs', en='voc_p63pbjfvsuwb',
+                  ins_zh='中年资深前线战术调度员在火线对讲机里急呼：成熟偏沙哑男声，充满战时危机感与焦急情绪，语速偏快而有力，吐字清晰干脆，句与句之间必须有清晰短促的战术停顿间隔，严禁平淡念稿、严禁叹气或奇怪语气词，末尾“完毕”干脆利落',
                   ins_en='A tense male police tactical radio dispatcher on a live combat channel: fast, urgent, clipped short orders within each phrase, clear brief tactical pauses between sentences, crisp "over" at the end'),
     'news': dict(zh='voc_rc894j8q2auu', en='voc_rc894j8q2auu',
                  ins_zh='电视台突发灾难直播女主播：标准普通话，音色明亮干脆，语速快而流畅、满含突发险情的紧张与专业紧迫感；每句话内部节奏紧凑不拖音，句号和感叹号处保留标准新闻播报的清晰断句',
