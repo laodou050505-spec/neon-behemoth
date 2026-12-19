@@ -585,8 +585,15 @@ namespace Monster.Game
             pivot.position = b.Base + Vector3.up * b.TopH(to) + d * edge;
             pivot.rotation = Quaternion.identity;
             foreach (var p in parts) p.SetParent(pivot, true);
-            falling.Add(new Falling { pivot = pivot, baseRot = pivot.rotation, axis = Vector3.Cross(Vector3.up, d), dir = d, w = w0, b = b, n = parts.Count, storeys = parts, len = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to)), warn = w0 > 2f ? 0f : 0.16f });
-            if (w0 <= 2f) { MonsterAudio.Play("sfx_creak", pivot.position, 0.55f, Random.Range(0.85f, 1.1f)); EmitMaterialDebris(pivot.position, b.style, d, 6); }
+            bool heavyTower = b.maxH >= 4 && parts.Count >= 2 && w0 <= 2f;
+            float warnT = w0 > 2f ? 0f : (heavyTower ? 0.24f : 0.14f);
+            falling.Add(new Falling { pivot = pivot, baseRot = pivot.rotation, axis = Vector3.Cross(Vector3.up, d), dir = d, w = w0, b = b, n = parts.Count, storeys = parts, len = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to)), warn = warnT });
+            if (w0 <= 2f)
+            {
+                // 12-19 高楼（≥4层）拦腰断塌前 0.24s 低沉钢筋嘎吱声 + 浓灰碎渣预兆，坐实几万吨楼体的敦厚感
+                MonsterAudio.Play("sfx_creak", pivot.position, heavyTower ? 0.78f : 0.55f, heavyTower ? Random.Range(0.66f, 0.78f) : Random.Range(0.85f, 1.1f));
+                EmitMaterialDebris(pivot.position, b.style, d, heavyTower ? 10 : 6);
+            }
         }
 
         void UpdateFalling(float dt)
@@ -594,13 +601,16 @@ namespace Monster.Game
             for (int i = falling.Count - 1; i >= 0; i--)
             {
                 var F = falling[i];
-                // 12-18 楼塌前预兆（凡事有过程）：极短 0.16s 吱嘎晃动 + 裂缝喷灰碎玻璃，再加速倾倒
+                // 12-19 高楼塌前失稳滞顿预兆：微倾 2.5° + 高频嘎吱震颤 + 断口崩灰迸火星，随后骤然加速轰然砸下
                 if (F.warn > 0)
                 {
                     F.warn -= dt;
-                    float j = Mathf.Sin(Time.time * 75f) * 1.4f;
-                    F.pivot.rotation = Quaternion.AngleAxis(j, F.axis) * F.baseRot;
-                    if (Random.value < dt * 18f) AddDust(F.pivot.position + Vector3.up * 0.01f, 0.018f);
+                    bool heavy = F.b.maxH >= 4 && F.n >= 2;
+                    float preTilt = heavy ? (1f - Mathf.Clamp01(F.warn / 0.24f)) * 3.2f : 0f;
+                    float j = Mathf.Sin(Time.time * 78f) * (heavy ? 1.8f : 1.2f);
+                    F.pivot.rotation = Quaternion.AngleAxis(preTilt + j, F.axis) * F.baseRot;
+                    if (Random.value < dt * (heavy ? 28f : 18f)) AddDust(F.pivot.position + Vector3.up * 0.01f, heavy ? 0.026f : 0.018f);
+                    if (heavy && Random.value < dt * 16f) Sparks(F.pivot.position + Vector3.up * 0.012f, 3, new Color(1f, 0.78f, 0.35f), 0.28f);
                     continue;
                 }
                 // 越倒越快（重力矩 ∝ sin）

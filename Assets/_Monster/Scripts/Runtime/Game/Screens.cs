@@ -150,13 +150,15 @@ namespace Monster.Game
             for (int i = 0; i < 5; i++) beacons.Add(Billboard.Lamp(wanted, new Vector3(gx + (i - 2) * 0.031f, Y0 + H * 0.47f, -0.0015f), 0.02f, 3152));
             hpBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.036f, -0.0015f), rx1 - rx0, 0.013f, 3152);
             rageBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.02f, -0.0015f), rx1 - rx0, 0.008f, 3152, true);
-            // 12-19 加大核打击数码屏与字号（0.21×0.038，字号 22），激战余光一眼读清
+            // 12-19 加大核打击数码屏与字号（0.21×0.038，字号 22）+ 左右两盏警示红灯（最后 30 秒呼吸红闪）
             NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.21f, 0.038f, 0.007f), new Vector3(0, Y0 - 0.044f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3151));
             nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.044f, -0.0325f), 22, new Color(1f, 0.28f, 0.34f), 3153);
             nukeText.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); nukeText.fontMaterial.renderQueue = 3153;
+            nukeLamps[0] = Billboard.Lamp(wanted, new Vector3(-0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3152);
+            nukeLamps[1] = Billboard.Lamp(wanted, new Vector3(0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3152);
             BuildGoalTags(Y0);
         }
-        TextMeshPro nukeText; HpBar rageBar; int lastSec = -99;
+        TextMeshPro nukeText; HpBar rageBar; int lastSec = -99; readonly Material[] nukeLamps = new Material[2];
 
         // ───────── 小目标铁牌（12-09，见 SideGoals）─────────
         // 记分牌底下用两根短链吊着的搪瓷小铁牌，一个目标一块：两块时挂在核打击数码屏左右两边（从检修走道底下吊下来），
@@ -266,6 +268,18 @@ namespace Monster.Game
                 if (game.Winning) nukeText.color = new Color(0.45f, 1f, 0.95f);
                 else nukeText.color = hurry ? Color.Lerp(new Color(1f, 0.2f, 0.25f), new Color(1f, 0.9f, 0.3f), 0.5f + 0.5f * Mathf.Sin(Time.time * 6f)) : new Color(1f, 0.3f, 0.35f);
                 nukeText.transform.localScale = Vector3.one * 0.01f * (hurry ? 1.15f : 1f);
+                // 12-19 两侧警示灯：平时暗红微亮，最后 30 秒进入双侧柔和呼吸红闪，胜利解除后转为青绿常亮
+                for (int li = 0; li < 2; li++)
+                {
+                    if (!nukeLamps[li]) continue;
+                    if (game.Winning) nukeLamps[li].color = new Color(0.35f, 1f, 0.85f);
+                    else if (hurry)
+                    {
+                        float p = 0.5f + 0.5f * Mathf.Sin(Time.time * 7.5f + li * Mathf.PI);
+                        nukeLamps[li].color = Color.Lerp(new Color(0.45f, 0.08f, 0.1f), new Color(1.9f, 0.22f, 0.22f), p);
+                    }
+                    else nukeLamps[li].color = new Color(0.55f, 0.14f, 0.16f);
+                }
             }
         }
     }

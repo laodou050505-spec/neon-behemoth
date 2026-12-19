@@ -26,7 +26,7 @@ namespace Monster.Game
         public float spawnCd = 5; int mechN;   // 12-09：开局 5 秒后才来第一辆追兵（原来 3 秒）
         /// <summary>12-09 节奏：拆掉一座封印塔后的喘息（秒）。期间不出新兵、场上追兵停火，结束前 1.6 秒预警，结束时才升星、增援</summary>
         public float lullT; bool lullWarned, lullCounter; public const float Lull = 6f; float mechAt = -99, noRageUntil;
-        public int chain, maxChain, destroyed, kills; public float chainT, time;
+        public int chain, maxChain, destroyed, kills, parryCount, ripCount, sweepCount; public bool tookDamage; public float chainT, time;
         /// <summary>12-19 花式连拆热力（0~1）：4 秒内连续衔接不同动作（拍/扔/接弹/横扫/生撕/合掌/砸地）持续升温，推动双爪灼亮与配乐燃度</summary>
         public float styleHeat; string lastStyle; float styleT;
         public string result;   // null / win / seal / hp
@@ -76,6 +76,11 @@ namespace Monster.Game
         public SideGoals goals;   // 12-09：每关 2～3 个小目标（教学关没有）
         public void Emit(Ev e)
         {
+            // 12-19 高光行为统计（用于结算纸朱红巨兽称号印章精准评定）
+            if (e.type == "parry") parryCount++;
+            else if (e.type == "tear_split") ripCount++;
+            else if (e.type == "weapon_sweep") sweepCount += Mathf.Max(1, (int)e.n);
+            else if (e.type == "hurt") tookDamage = true;
             // 花式连拆热度计分（区分动作种类，鼓励玩家花式连招）
             if (e.type is "collapse" or "impact" or "parry" or "weapon_sweep" or "tear_split" or "clap" or "quake")
             {

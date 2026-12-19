@@ -57,8 +57,9 @@ namespace Monster.Game
             foreach (int sx in new[] { -1, 1 })
                 for (int i = 1; i <= 3; i++)
                     Part(p, CityMeshes.Sphere(8, 5), rivet, new Vector3(sx * (w / 2 + F / 2 - 0.002f), y0 + h * i / 4f - 0.0017f, -0.0085f), Vector3.one * 0.0034f, "Rivet");
-            // 顶上三盏鹅颈射灯：灯臂从上边框往前上方探出去，灯头朝下照着牌面
+            // 顶上三盏鹅颈射灯：灯臂从上边框往前上方探出去，灯头朝下照着牌面 + 12-19 柔和向下暖白光锥
             var glow = CityMaterials.Glow("#ffe9b0", 2.6f);
+            var coneMat = SpotConeMat();
             for (int i = 0; i < 3; i++)
             {
                 float x = (i - 1) * w * 0.32f;
@@ -66,6 +67,13 @@ namespace Monster.Game
                 Strut(p, lampM, a, b, 0.0028f, "LampArm"); Strut(p, lampM, b, c, 0.0028f, "LampArm");
                 var head = Box(p, lampM, c + new Vector3(0, -0.004f, -0.004f), new Vector3(0.02f, 0.008f, 0.014f), "LampHead"); head.localRotation = Quaternion.Euler(-28, 0, 0);
                 var bulb = Box(p, glow, c + new Vector3(0, -0.0085f, -0.002f), new Vector3(0.015f, 0.0016f, 0.009f), "LampBulb"); bulb.localRotation = Quaternion.Euler(-28, 0, 0);
+                if (coneMat)
+                {
+                    float ch = h * 0.88f, cw = w * 0.34f;
+                    var cone = NeonKit.Shape(p, "LampCone", NeonKit.Quad(), new Vector3(x, y0 + h - ch * 0.42f, -0.018f), coneMat);
+                    cone.localRotation = Quaternion.Euler(-16f, 0, 0);
+                    cone.localScale = new Vector3(cw, ch, 1f);
+                }
             }
             // 底下的检修走道：格栅板 + 前栏杆（横杆 + 小立柱）+ 两头的三角托架
             float wy = y0 - F - 0.004f;
@@ -112,6 +120,37 @@ namespace Monster.Game
             }
             if (top - bot > 0.06f) Strut(p, steel, new Vector3(-w * postFrac, Mathf.Lerp(bot, top, 0.55f), 0.012f), new Vector3(w * postFrac, Mathf.Lerp(bot, top, 0.55f), 0.012f), 0.003f, "Beam");
             return face;
+        }
+
+        static Material spotConeMat;
+        /// <summary>12-19 鹅颈射灯向下柔和暖白光锥（共享 1 张程序 32×64 扇形渐变透明贴图 + CityGlowAdd，零 DrawCall 负担）</summary>
+        static Material SpotConeMat()
+        {
+            if (spotConeMat) return spotConeMat;
+            var sh = Shader.Find("Monster/CityGlowAdd");
+            if (!sh) return null;
+            const int W = 32, H = 64;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false) { name = "billboard_spot_cone", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+            {
+                // v=1 为灯口顶部（窄而亮），v=0 为牌面底部（宽而柔淡）
+                float v = y / (float)(H - 1);
+                float halfW = Mathf.Lerp(0.48f, 0.14f, v);
+                float vertFade = Mathf.Pow(v, 1.35f) * (1f - Mathf.SmoothStep(0.92f, 1f, v));
+                for (int x = 0; x < W; x++)
+                {
+                    float u = Mathf.Abs(x / (float)(W - 1) - 0.5f);
+                    float edge = 1f - Mathf.SmoothStep(halfW * 0.25f, halfW, u);
+                    float a = Mathf.Clamp01(edge * vertFade * 0.34f);
+                    px[y * W + x] = new Color32(255, 232, 184, (byte)(a * 255f));
+                }
+            }
+            tex.SetPixels32(px); tex.Apply(false, true);
+            spotConeMat = new Material(sh) { name = "billboard_spot_cone_mat", renderQueue = 3155 };
+            spotConeMat.SetTexture("_BaseMap", tex);
+            spotConeMat.SetColor("_Color", new Color(1f, 0.90f, 0.68f, 1f));
+            return spotConeMat;
         }
 
         /// <summary>牌面上的一盏圆灯（深色灯座 + 灯泡），返回灯泡材质（改颜色 = 亮 / 灭）</summary>

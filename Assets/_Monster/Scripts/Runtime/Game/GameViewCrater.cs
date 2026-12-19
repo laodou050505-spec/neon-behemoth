@@ -555,18 +555,25 @@ namespace Monster.Game
             bool isMetal = style == Style.Warehouse || style == Style.Gas || style == Style.Garage;
             if (isGlass)
             {
-                // 青白反光碎玻璃片 + 轻脆高音
-                for (int i = 0; i < count; i++)
+                // 12-19 玻璃幕墙霓虹碎雨：沿受击方向高速斜洒多色闪光碎玻璃片（冰青/高光白/霓虹粉/琥珀金），打击爽感拉满
+                int nGlass = Mathf.Min(count * 2 + 4, 24);
+                Color[] gPal =
+                {
+                    new(0.82f, 0.96f, 1f), new(0.38f, 0.88f, 1f),
+                    new(1f, 0.42f, 0.78f), new(1f, 0.86f, 0.45f)
+                };
+                for (int i = 0; i < nGlass; i++)
                     shards.Add(new Shard
                     {
-                        p = p + Random.insideUnitSphere * 0.015f,
-                        v = (dir + Random.insideUnitSphere * 0.7f).normalized * Random.Range(0.12f, 0.32f) + Vector3.up * Random.Range(0.05f, 0.2f),
-                        r = Random.rotation, spin = Random.insideUnitSphere * 18,
-                        s = new Vector3(0.008f, 0.0012f, 0.006f) * (VrLevels.On ? 1.4f : 1f),
-                        life = Random.Range(0.45f, 0.85f),
-                        c = i % 2 == 0 ? new Color(0.75f, 0.94f, 1f) : new Color(0.42f, 0.78f, 0.96f)
+                        p = p + Random.insideUnitSphere * 0.024f,
+                        v = (dir + Random.insideUnitSphere * 0.85f).normalized * Random.Range(0.14f, 0.42f) + Vector3.up * Random.Range(0.06f, 0.26f),
+                        r = Random.rotation, spin = Random.insideUnitSphere * 24f,
+                        s = new Vector3(Random.Range(0.005f, 0.011f), 0.0012f, Random.Range(0.004f, 0.009f)) * (VrLevels.On ? 1.45f : 1f),
+                        life = Random.Range(0.55f, 1.05f),
+                        c = gPal[i % gPal.Length]
                     });
-                MonsterAudio.Play("sfx_clang", p, 0.35f, 2.15f + Random.value * 0.25f);
+                Sparks(p, Mathf.Min(count + 3, 12), new Color(0.78f, 0.95f, 1f), 0.34f);
+                MonsterAudio.Play("sfx_clang", p, 0.38f, 2.15f + Random.value * 0.28f);
             }
             else if (isMetal)
             {

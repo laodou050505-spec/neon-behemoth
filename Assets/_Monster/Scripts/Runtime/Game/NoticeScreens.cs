@@ -434,10 +434,16 @@ namespace Monster.Game
             var graf = NewSheet("Graffiti", 3300);
             if (win) { var cp = graf.Img("claw_print", new Vector2(mugX - 0.005f, -0.025f), 0.09f, -32, new Color(1, 1, 1, 0.92f)); pops.Add((cp, cp.localScale)); cp.localScale = Vector3.zero; }
             else graf.Img("doodle_x", new Vector2(mugX, 0.03f), 0.16f, 5, new Color(1, 1, 1, 0.85f));
-            // 12-19 结算仪式感：按本局高光表现盖上一枚倾斜的朱红巨兽称号印章（带弹性盖章动画）
+            // 12-19 结算仪式感：优先按本局高光操作（无伤/徒手接弹/双手生撕/拎楼横扫/港口关奇观/连锁）盖上一枚倾斜的朱红巨兽称号印章
             if (win)
             {
-                string epithet = game.maxChain >= 4 ? "连锁爆破王"
+                bool isPort = VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water);
+                string epithet = !game.tookDamage ? "无伤巨兽"
+                    : game.parryCount >= 2 ? "空手接白刃"
+                    : game.ripCount >= 1 ? "撕楼狂魔"
+                    : game.sweepCount >= 4 ? "摩天楼剑圣"
+                    : isPort && game.destroyed >= 25 ? "港口拆迁王"
+                    : game.maxChain >= 4 ? "连锁爆破王"
                     : game.kills >= 8 ? "钢铁粉碎机"
                     : game.destroyed >= 45 ? "摩天楼拆迁王"
                     : rating >= 3 ? "霓湾梦魇"

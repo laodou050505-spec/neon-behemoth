@@ -147,24 +147,28 @@ namespace Monster.Game
         {
             var me = I; me.ambOn = on;
             me.amb.clip = me.Clip("amb_city");
-            // 12-19 分场景环境声景：港湾/大桥关双轨叠播已有 amb_tide 海浪声；雨夜关压低干街底噪；穹顶关加低沉稳态空间感
+            // 12-19 分场景双轨环境声景：港湾/大桥叠播 amb_tide 海浪、雨夜叠播 amb_rain 细雨、5-1/5-2 叠播 amb_dome 巨型电磁力场嗡鸣
             bool isWater = VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water);
-            bool isRain = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.time == "rain";
-            bool isDome = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-1";
-            me.ambBaseVol = isRain ? 0.24f : isWater ? 0.26f : 0.35f;
-            me.amb.pitch = isDome ? 0.86f : isRain ? 0.94f : 1.0f;
+            bool isRain = (VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.time == "rain");
+            bool isDome = VrLevels.On && VrLevels.Cur != null && (VrLevels.Cur.id == "5-1" || VrLevels.Cur.id == "5-2");
+            me.ambBaseVol = isRain ? 0.22f : isWater ? 0.24f : isDome ? 0.26f : 0.35f;
+            me.amb.pitch = isDome ? 0.92f : isRain ? 0.96f : 1.0f;
             me.amb.volume = on ? me.ambBaseVol * SfxVol * WorldDuck : 0;
             if (on && me.amb.clip && !me.amb.isPlaying) me.amb.Play();
             if (!on && me.amb.isPlaying) me.amb.Stop();
 
-            // 第二环境轨：海浪潮声（2-1/2-2）或低沉穹顶共鸣
-            if (on && isWater)
+            string subAmb = isDome ? "amb_dome" : isRain ? "amb_rain" : isWater ? "amb_tide" : null;
+            if (on && subAmb != null)
             {
-                me.amb2.clip = me.Clip("amb_tide");
-                me.amb2BaseVol = 0.34f;
-                me.amb2.pitch = 1.0f;
-                me.amb2.volume = me.amb2BaseVol * SfxVol * WorldDuck;
-                if (me.amb2.clip && !me.amb2.isPlaying) me.amb2.Play();
+                var subClip = me.Clip(subAmb);
+                if (subClip)
+                {
+                    if (me.amb2.clip != subClip) { me.amb2.Stop(); me.amb2.clip = subClip; }
+                    me.amb2BaseVol = isDome ? 0.30f : isRain ? 0.36f : 0.34f;
+                    me.amb2.pitch = 1.0f;
+                    me.amb2.volume = me.amb2BaseVol * SfxVol * WorldDuck;
+                    if (!me.amb2.isPlaying) me.amb2.Play();
+                }
             }
             else
             {
