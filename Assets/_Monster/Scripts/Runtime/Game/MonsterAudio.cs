@@ -10,7 +10,7 @@ namespace Monster.Game
         static MonsterAudio inst;
         readonly Dictionary<string, AudioClip> clips = new();
         readonly List<AudioSource> pool = new();
-        AudioSource musicA, musicB, amb; string curMusic; float fade;
+        AudioSource musicA, musicB, amb, amb2; string curMusic; float fade;
         public static float MusicVol = 0.45f, SfxVol = 1f;
 
         public static MonsterAudio I
@@ -27,7 +27,7 @@ namespace Monster.Game
         void Awake()
         {
             AudioSource Src(bool loop) { var s = gameObject.AddComponent<AudioSource>(); s.loop = loop; s.playOnAwake = false; s.spatialBlend = 0; return s; }
-            musicA = Src(true); musicB = Src(true); amb = Src(true);
+            musicA = Src(true); musicB = Src(true); amb = Src(true); amb2 = Src(true);
             if (!Camera.main || !Camera.main.GetComponent<AudioListener>()) { var c = Camera.main; if (c && !FindAnyObjectByType<AudioListener>()) c.gameObject.AddComponent<AudioListener>(); }
         }
 
@@ -44,7 +44,8 @@ namespace Monster.Game
         //   · 音源池满了：挤掉档位最低、播得最久的那个（原来总是挤第 0 个，可能把受伤声挤掉）
         static int Pri(string n) => n switch
         {
-            "sfx_hurt" or "sfx_incoming" or "sfx_mech_charge" or "sfx_heart" or "sfx_blackout" or "sfx_win" => 3,
+            // 12-19 濒死心跳 sfx_heart 降至 1 级，避免高频心跳永久封杀 0 级提示音与压扁爆炸声
+            "sfx_hurt" or "sfx_incoming" or "sfx_mech_charge" or "sfx_blackout" or "sfx_win" => 3,
             "sfx_tower_down" or "sfx_star_up" or "sfx_shield" or "sfx_heal" or "sfx_down" or "sfx_mech_down" or "sfx_build" => 2,
             "sfx_clang" or "sfx_pinch" or "ui_hover" or "ui_page" or "ui_press" or "amb_tide" => 0,
             _ => 1,
@@ -85,7 +86,9 @@ namespace Monster.Game
                 else { var go = new GameObject("sfx"); go.transform.SetParent(me.transform, false); s = go.AddComponent<AudioSource>(); s.playOnAwake = false; s.rolloffMode = AudioRolloffMode.Logarithmic; s.minDistance = 0.4f; s.maxDistance = 6; s.dopplerLevel = 0; me.pool.Add(s); }
             }
             s.transform.position = pos ?? Vector3.zero; s.spatialBlend = pos.HasValue ? 0.85f : 0;
-            s.clip = clip; s.volume = vol * SfxVol; s.pitch = pitch * Random.Range(0.94f, 1.06f);
+            // 12-19 广播说话时自动温和压低非危险（pr <= 1）战斗爆炸/碰撞音，保证广播人声在激战中依然清晰
+            float voiceDuck = pr <= 1 ? Mathf.Lerp(0.55f, 1f, WorldDuck) : 1f;
+            s.clip = clip; s.volume = vol * SfxVol * voiceDuck; s.pitch = pitch * Random.Range(0.94f, 1.06f);
             s.priority = 128 - pr * 30;   // 系统层面的声道优先级也跟着排（数字小 = 重要）
             s.Play();
             me.srcPri[s] = pr; me.lastStart[name] = now;
@@ -94,18 +97,35 @@ namespace Monster.Game
 
         // ───────── 广播台词（11-13 用户：加集团广播 / 喇叭的喊话）─────────
         // 文件 Resources/Audio/vo_<zh|en>_<键>.wav（Tools/voice_gen.py 生成，台词表 Tools/voice_lines.json）；文件不存在就什么都不做。
-        // 一次只说一句：正在说的时候来了新的，重要的（force）打断，不重要的丢掉；说话时背景乐压到四成。
-        AudioSource voice; float duck = 1;
+        // 一次只说一句：正在说的时候来了新的，重要的（force）打断，不重要的丢掉；说话时背景乐压到四成、环境/世界音效压低，保证人声清晰。
+        // 12-19 开场报道（vr*_start / start）播放期间若紧接着触发关内事件广播，顺延排队等前一句说完 0.22s 再接上，绝不腰斩
+        AudioSource voice; float duck = 1; string curVoiceKey, queuedVoiceKey; float voiceGapT;
+        /// <summary>12-19 广播说话时对环境声与 3D 敌人循环音的自动压低系数（1 = 正常，说话时平滑压到 0.45）</summary>
+        public static float WorldDuck = 1f;
         /// <summary>濒死：背景音乐压低一半（HurtOverlay 每帧设）</summary>
         public static bool Strain;
         /// <summary>12-18 战况热度（0..1，随星级 1→5 与核弹倒计时推高，驱动背景乐能量与紧迫感平滑递增）</summary>
         public static float Intensity;
         float smoothInt;
+        static bool IsIntroKey(string k) => !string.IsNullOrEmpty(k) && (k == "start" || k.EndsWith("_start"));
+        static bool IsCriticalKey(string k) => k is "nuke_launch" or "down" or "win" or "end_news";
         public static bool Voice(string key, bool force = false)
         {
             var me = I; var clip = me.Clip("vo_" + (Loc.En ? "en_" : "zh_") + key); if (!clip) return false;
             if (!me.voice) { me.voice = me.gameObject.AddComponent<AudioSource>(); me.voice.playOnAwake = false; me.voice.spatialBlend = 0; }
-            if (me.voice.isPlaying && !force) return false;
+            if (me.voice.isPlaying)
+            {
+                if (!force) return false;
+                // 开场报道未播完且新来的是非紧急关内开场广播（如夜市通电/警车封锁等）：顺延排队，不腰斩
+                if (IsIntroKey(me.curVoiceKey) && !IsCriticalKey(key) && !IsIntroKey(key))
+                {
+                    me.queuedVoiceKey = key;
+                    me.voiceGapT = 0.22f;
+                    return true;
+                }
+            }
+            me.queuedVoiceKey = null;
+            me.curVoiceKey = key;
             me.voice.clip = clip; me.voice.volume = Mathf.Clamp01(SfxVol * 1.1f); me.voice.Play();
             return true;
         }
@@ -122,13 +142,58 @@ namespace Monster.Game
             if (me.musicA.clip) me.musicA.Play();
             me.fade = 0;
         }
-        public static void Ambience(bool on) { var me = I; me.amb.clip = me.Clip("amb_city"); me.amb.volume = on ? 0.35f * SfxVol : 0; if (on && !me.amb.isPlaying) me.amb.Play(); }
+        bool ambOn; float ambBaseVol = 0.35f, amb2BaseVol = 0f;
+        public static void Ambience(bool on)
+        {
+            var me = I; me.ambOn = on;
+            me.amb.clip = me.Clip("amb_city");
+            // 12-19 分场景环境声景：港湾/大桥关双轨叠播已有 amb_tide 海浪声；雨夜关压低干街底噪；穹顶关加低沉稳态空间感
+            bool isWater = VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water);
+            bool isRain = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.time == "rain";
+            bool isDome = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-1";
+            me.ambBaseVol = isRain ? 0.24f : isWater ? 0.26f : 0.35f;
+            me.amb.pitch = isDome ? 0.86f : isRain ? 0.94f : 1.0f;
+            me.amb.volume = on ? me.ambBaseVol * SfxVol * WorldDuck : 0;
+            if (on && me.amb.clip && !me.amb.isPlaying) me.amb.Play();
+            if (!on && me.amb.isPlaying) me.amb.Stop();
+
+            // 第二环境轨：海浪潮声（2-1/2-2）或低沉穹顶共鸣
+            if (on && isWater)
+            {
+                me.amb2.clip = me.Clip("amb_tide");
+                me.amb2BaseVol = 0.34f;
+                me.amb2.pitch = 1.0f;
+                me.amb2.volume = me.amb2BaseVol * SfxVol * WorldDuck;
+                if (me.amb2.clip && !me.amb2.isPlaying) me.amb2.Play();
+            }
+            else
+            {
+                me.amb2BaseVol = 0f;
+                if (me.amb2.isPlaying) me.amb2.Stop();
+            }
+        }
 
         void Update()
         {
-            fade = Mathf.Min(1, fade + Time.unscaledDeltaTime / 1.5f);
-            duck = Mathf.MoveTowards(duck, voice && voice.isPlaying ? 0.4f : Strain ? 0.5f : 1, Time.unscaledDeltaTime * 2);
-            smoothInt = Mathf.MoveTowards(smoothInt, Mathf.Clamp01(Intensity), Time.unscaledDeltaTime * 0.45f);
+            float udt = Time.unscaledDeltaTime;
+            fade = Mathf.Min(1, fade + udt / 1.5f);
+            bool speaking = voice && voice.isPlaying;
+            if (!speaking && !string.IsNullOrEmpty(queuedVoiceKey))
+            {
+                voiceGapT -= udt;
+                if (voiceGapT <= 0f)
+                {
+                    var nk = queuedVoiceKey; queuedVoiceKey = null;
+                    Voice(nk, true);
+                    speaking = voice && voice.isPlaying;
+                }
+            }
+            if (!speaking) curVoiceKey = null;
+            duck = Mathf.MoveTowards(duck, speaking ? 0.36f : Strain ? 0.5f : 1, udt * 2.5f);
+            WorldDuck = Mathf.MoveTowards(WorldDuck, speaking ? 0.45f : 1f, udt * 3.0f);
+            if (amb && amb.isPlaying) amb.volume = (ambOn ? ambBaseVol : 0f) * SfxVol * WorldDuck;
+            if (amb2 && amb2.isPlaying) amb2.volume = (ambOn ? amb2BaseVol : 0f) * SfxVol * WorldDuck;
+            smoothInt = Mathf.MoveTowards(smoothInt, Mathf.Clamp01(Intensity), udt * 0.45f);
             float dynGain = Mathf.Lerp(0.84f, 1.14f, smoothInt);
             float dynPitch = Mathf.Lerp(1.0f, 1.045f, smoothInt);
             musicA.volume = Mathf.Clamp01(fade * MusicVol * duck * dynGain);

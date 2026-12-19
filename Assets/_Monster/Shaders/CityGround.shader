@@ -17,7 +17,7 @@ Shader "Monster/CityGround"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             // 11-13 用户：城市地面不要闪。地面是一张贴在草地 / 桌垫上方 2～3mm 的半透明片，头显深度精度有限时会和下面那层抢着显示：
             // 给它一个最小的深度偏移（往眼睛方向挪一个深度单位），和下面那层打平时永远是它赢；偏移量小于它和上面物件的间距，不会盖住路面上的东西
             Offset -1, -1

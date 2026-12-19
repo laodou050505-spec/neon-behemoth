@@ -196,6 +196,7 @@ namespace Monster.Game
         GameView view; Vector3 core; readonly List<Building> towers = new();
         readonly List<(Transform t, Vector3 v, Vector3 w, bool off)> clamps = new();
         readonly Dictionary<Building, float> cut = new();   // 塔倒下后光束收回的进度（0 → 1）
+        LineRenderer skyBeamOut, skyBeamIn; Material skyBeamMatOut, skyBeamMatIn;
         public float power;      // 开场：光束接通的进度（0 → 1）
         float boom = -1, cracks;
         static readonly Color Cy = new(0.35f, 0.9f, 1f), Vi = new(0.75f, 0.45f, 1f);
@@ -252,8 +253,28 @@ namespace Monster.Game
                 go.AddComponent<MeshRenderer>().sharedMaterial = VrElevated.LitMat;
                 c.clamps.Add((root, Vector3.zero, Vector3.zero, false));
             }
+            // 12-19 5-2 终极决战专属常驻能量天柱（双层 LineRenderer，直冲风暴夜穹，一眼区别于 4-2）
+            var shAdd = Shader.Find("Monster/CityGlowAdd");
+            if (shAdd)
+            {
+                LineRenderer MakeBeam(string nm, Color col, float w0, float w1, out Material matOut)
+                {
+                    var bgo = new GameObject(nm); bgo.transform.SetParent(c.transform, false);
+                    matOut = new Material(shAdd) { name = nm };
+                    matOut.SetColor("_Color", col);
+                    var lr = bgo.AddComponent<LineRenderer>();
+                    lr.sharedMaterial = matOut; lr.positionCount = 2; lr.useWorldSpace = true;
+                    lr.startWidth = w0; lr.endWidth = w1; lr.numCapVertices = 2;
+                    lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; lr.receiveShadows = false;
+                    lr.SetPosition(0, c.core); lr.SetPosition(1, c.core + Vector3.up * 4.8f);
+                    return lr;
+                }
+                c.skyBeamOut = MakeBeam("CoreSkyBeamOut", new Color(1f, 0.22f, 0.65f, 0.55f), 0.14f, 0.34f, out c.skyBeamMatOut);
+                c.skyBeamIn = MakeBeam("CoreSkyBeamIn", new Color(0.85f, 0.96f, 1f, 0.90f), 0.042f, 0.075f, out c.skyBeamMatIn);
+            }
             return c;
         }
+        void OnDestroy() { if (skyBeamMatOut) Destroy(skyBeamMatOut); if (skyBeamMatIn) Destroy(skyBeamMatIn); }
 
         void PopClamp(float speed)
         {
@@ -331,6 +352,22 @@ namespace Monster.Game
                 var r1 = Cy; r1.a = 0.8f; var r2 = Vi; r2.a = 0.8f;
                 view.FxRingQ(core, Quaternion.Euler(tm * 70, tm * 30, 20), Vector3.one * r * 1.8f, r1);
                 view.FxRingQ(core, Quaternion.Euler(-tm * 50, tm * 25 + 90, 70), new Vector3(r * 2.1f, r * 1.5f, r * 2.1f), r2);
+                // 12-19 5-2 终极决战独有奇观：核心向天穹直冲而上的紫红能量天柱 + 空中脉冲扩环（一眼与 4-2 拉开最终战氛围）
+                if (boom < 0 && power > 0.2f)
+                {
+                    float skyH = 4.5f * power;
+                    float bp = 0.88f + 0.12f * Mathf.Sin(tm * 7f);
+                    if (skyBeamOut) { skyBeamOut.enabled = true; skyBeamOut.SetPosition(0, core); skyBeamOut.SetPosition(1, core + Vector3.up * skyH); skyBeamOut.startWidth = 0.14f * bp; skyBeamOut.endWidth = 0.34f * bp; }
+                    if (skyBeamIn) { skyBeamIn.enabled = true; skyBeamIn.SetPosition(0, core); skyBeamIn.SetPosition(1, core + Vector3.up * skyH); skyBeamIn.startWidth = 0.042f * bp; skyBeamIn.endWidth = 0.075f * bp; }
+                    float ringY = Mathf.Repeat(tm * 0.85f, 1f);
+                    var rcSky = new Color(1f, 0.35f, 0.78f, (1f - ringY) * 0.65f * power);
+                    view.FxRingQ(core + Vector3.up * (0.25f + ringY * 2.6f), Quaternion.identity, Vector3.one * (r * (2.0f + ringY * 2.5f)), rcSky);
+                }
+                else
+                {
+                    if (skyBeamOut) skyBeamOut.enabled = false;
+                    if (skyBeamIn) skyBeamIn.enabled = false;
+                }
                 // 裂光：每倒一座塔多一道，从球心往外刺出去、来回闪
                 for (int k = 0; k < Mathf.Min(8, Mathf.CeilToInt(cracks * 2)); k++)
                 {

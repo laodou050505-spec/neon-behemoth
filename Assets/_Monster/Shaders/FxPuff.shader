@@ -14,7 +14,7 @@ Shader "Monster/FxPuff"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Blend [_SrcBlend] [_DstBlend]
+            Blend [_SrcBlend] [_DstBlend], One OneMinusSrcAlpha
             ZWrite [_ZWrite]
             HLSLPROGRAM
             #pragma vertex vert

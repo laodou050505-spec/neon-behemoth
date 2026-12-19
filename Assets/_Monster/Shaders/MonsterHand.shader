@@ -12,6 +12,8 @@ Shader "Monster/MonsterHand"
         _Hp ("体力 0-1", Range(0, 1)) = 1
         _Hurt ("受伤闪红", Range(0, 1)) = 0
         _Flash ("认出手势闪一下", Range(0, 1)) = 0
+        _Ash ("拆楼沾灰", Range(0, 1)) = 0
+        _Heat ("连招炽热", Range(0, 1)) = 0
         _Armor ("骨甲", Color) = (0.17, 0.14, 0.25, 1)
         _ArmorD ("骨甲亮边", Color) = (0.62, 0.55, 0.85, 1)
         _Claw ("爪", Color) = (0.03, 0.025, 0.045, 1)
@@ -28,8 +30,9 @@ Shader "Monster/MonsterHand"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         CBUFFER_START(UnityPerMaterial)
-            half _Rage, _Hp, _Hurt, _Flash; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink; float _OutlineW;
+            half _Rage, _Hp, _Hurt, _Flash, _Ash, _Heat; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink; float _OutlineW;
         CBUFFER_END
+        float _Wet;   // 12-19 全局雨夜湿润度（VrWeather 驱动）
         ENDHLSL
 
         Pass
@@ -147,13 +150,27 @@ Shader "Monster/MonsterHand"
                 half3 cl = _Claw.rgb * band + smoothstep(0.95, 0.965, dot(N, H)) * 0.8 + _Rim.rgb * smoothstep(0.6, 0.7, fres) * 0.3;
                 c = lerp(c, cl, saturate(claw));
                 if (claw < 0) c += half3(1, 0.95, 0.85) * smoothstep(0.96, 0.97, dot(N, H)) * 0.3;
-                // 霓虹：按怒气点亮（order ≤ 怒气的亮），怒气满时青粉慢慢交替脉动（不频闪）
+                // 霓虹：按怒气点亮（order ≤ 怒气的亮），怒气满时青粉交替脉动；12-19 连招高热（_Heat）转为炽金橙色温
                 half lit = step(order, _Rage + 0.001);
                 half full = step(0.999, _Rage);
                 half pulse = 0.85 + 0.15 * sin(_Time.y * 3.0);
                 half3 nc = lerp(_Neon.rgb, _Neon2.rgb, full * (0.5 + 0.5 * sin(_Time.y * 1.6 + order * 6)));
-                half3 glow = nc * lerp(0.35, 2.4 * pulse, lit);
+                nc = lerp(nc, half3(1.0, 0.72, 0.22), saturate(_Heat * 0.85));
+                half3 glow = nc * lerp(0.35, (2.4 + _Heat * 0.9) * pulse, max(lit, _Heat * 0.75));
                 c = lerp(c, glow, neon);
+                // 12-19 雨夜湿润光泽（鳞片/骨甲呈清亮雨膜高光与加深潮湿感）+ 拆楼沾染混凝土粉灰（随挥手抖落）
+                float wetK = saturate(_Wet);
+                if (wetK > 0.01)
+                {
+                    c *= lerp(1.0, 0.84, wetK * (1 - neon));
+                    float wetSpec = pow(saturate(dot(N, H)), 24.0) * wetK * (0.55 + 0.45 * armor);
+                    c += half3(0.75, 0.88, 1.0) * wetSpec * (1 - neon);
+                }
+                if (_Ash > 0.01)
+                {
+                    half ashMask = saturate((0.55 + 0.45 * N.y) * (1 - neon) * (1 - saturate(claw) * 0.6));
+                    c = lerp(c, half3(0.56, 0.54, 0.52) * band, _Ash * 0.45 * ashMask);
+                }
                 // 受伤闪红
                 c = lerp(c, half3(1, 0.15, 0.2), _Hurt * 0.55);
                 // 12-09 认出手势：霓虹纹和轮廓一起亮一下青白（0.25 秒淡掉）

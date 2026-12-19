@@ -14,7 +14,7 @@ Shader "Monster/SignGlow"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Blend One One
+            Blend One One, One OneMinusSrcAlpha
             ZWrite Off
             Cull Off
             HLSLPROGRAM
@@ -36,7 +36,8 @@ Shader "Monster/SignGlow"
             {
                 half4 g = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv);
                 half on = saturate((_Reveal - i.uv.x) * 12);
-                return half4(g.rgb * g.a * _Color.rgb * on, 0);
+                half3 rgb = g.rgb * g.a * _Color.rgb * on;
+                return half4(rgb, saturate(max(rgb.r, max(rgb.g, rgb.b))));
             }
             ENDHLSL
         }

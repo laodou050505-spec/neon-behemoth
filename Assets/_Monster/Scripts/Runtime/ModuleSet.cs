@@ -63,9 +63,8 @@ namespace Monster
                 storeyB = FirstMesh($"Modules/{f}/storey_b"),
                 crownMesh = FirstMesh($"Modules/{f}/crown"),
                 albedo = Resources.Load<Texture2D>($"Modules/{f}/albedo"),
-                mask = Resources.Load<Texture2D>($"Modules/{f}/mask"),
+                // 12-19 显存瘦身：CityToon 未采样 mask / normal，省去 28 张 2K 无用贴图加载（立省 60–110MB 显存）
                 emission = Resources.Load<Texture2D>($"Modules/{f}/emission"),
-                normal = Resources.Load<Texture2D>($"Modules/{f}/normal"),
             };
             if (!set.baseMesh || !set.storeyA || !set.crownMesh) return null;
             if (!set.storeyB) set.storeyB = set.storeyA;

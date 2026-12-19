@@ -19,7 +19,7 @@ Shader "Monster/VrMist"
         Tags { "RenderType"="Transparent" "RenderPipeline"="UniversalPipeline" "Queue"="Transparent+5" }
         Pass
         {
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite Off Cull Off
             HLSLPROGRAM
             #pragma vertex vert

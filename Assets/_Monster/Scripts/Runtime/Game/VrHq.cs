@@ -29,7 +29,10 @@ namespace Monster.Game
             var q = Quaternion.LookRotation(F, Vector3.up);
             // 12-15 用户：所有楼都要和前面城里的楼同一种风格 → 总部不再用色块拼，改用城里同一套模块楼（底座 + 标准层 + 楼顶 + 楼顶设备）往上堆成全城最高；
             //   材质也是同一份（贴图窗格、夜里随机亮窗、三渲二描边）
-            var tower = builder.ModuleTower(Style, null, W(X, Y, 0), -F, Sw, TowerH, 9017, out float frontZ, out float topY, "HqTower");
+            // 12-19 5-2 霓湾中心最终决战专属压低总部高度（0.98m），让楼顶能量核心正好处于平视黄金视觉焦点
+            string curId = VrLevels.On && VrLevels.Cur != null ? VrLevels.Cur.id : "";
+            float towerH = curId == "5-2" ? 0.98f : TowerH;
+            var tower = builder.ModuleTower(Style, null, W(X, Y, 0), -F, Sw, towerH, 9017, out float frontZ, out float topY, "HqTower");
             if (!tower) return null;
             Top = W(X, Y, 0) + Vector3.up * topY;
             // 大屏的铁框（屏幕贴图 hq_corp/hq_alert 为 1024×1024 1:1，严格保持正方形零拉伸变形）
@@ -106,8 +109,8 @@ namespace Monster.Game
             {
                 var wing = new GameObject(sx < 0 ? "FactoryWingL" : "FactoryWingR"); wing.transform.SetParent(fac.transform, false);
                 var mbW = new VrElevated.MB();
-                // 1) 红砖大烟囱：石砌方座 + 多节收细红砖筒身 + 三道黑色铁箍 + 顶部烟熏黑口
-                float cx = sx * 0.158f, cy = sx < 0 ? 1.24f : 1.30f;
+                // 1) 红砖大烟囱：12-19 前移至 cy=1.10/1.15 并微外扩，彻底远离总部蓝罩避免顶部擦穿
+                float cx = sx * 0.168f, cy = sx < 0 ? 1.10f : 1.15f;
                 mbW.Box(W(cx, cy, 0f), q, new Vector3(0.056f, 0.045f, 0.056f), VrElevated.CConcD);
                 var chimGo = new GameObject("ChimneyBrick"); chimGo.transform.SetParent(wing.transform, false);
                 chimGo.transform.SetPositionAndRotation(W(cx, cy, 0.045f), Quaternion.identity);
@@ -218,54 +221,86 @@ namespace Monster.Game
             var greens = new List<CombineInstance>();
             void AddGreen(Vector3 p, Vector3 sz) => greens.Add(new CombineInstance { mesh = CityMeshes.Box(), transform = Matrix4x4.TRS(p, q, sz) });
 
-            // 1) (4,5) 中心水景雕塑广场（y = 0.60，完全在街区 [-0.19,0.19]×[0.41,0.79] 内，低矮不挡总部大屏）
+            // 1) (4,5) 中心水景雕塑广场（y = 0.60）；12-19 5-2 霓湾中心改为猩红紫金「终极能量汇聚祭坛」，彻底拉开与 4-2 华辰广场的视觉差异
+            bool isSummit = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-2";
             const float y0 = 0.60f;
-            // 12-18 彻底重做中心广场地标雕塑（告别两根灰棍简单拼接）：三阶石台基 + 镜面水池光环 + 四肋螺旋金属塔架 + 三道发光悬环 + 悬浮能量晶核
-            mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.005f, 0.36f), VrElevated.CConcD);
-            mb.Box(W(0, y0, 0.005f), q, new Vector3(0.33f, 0.004f, 0.33f), VrElevated.CTile);
-            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.195f, 0.010f, 0.195f), VrElevated.CConc);
-            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.165f, 0.005f, 0.165f), VrElevated.CGlass);       // 镜面景观水池
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.172f, 0.0025f, 0.005f), VrElevated.CLedCyan);
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.005f, 0.0025f, 0.172f), VrElevated.CLedCyan);
+            int accentLed = isSummit ? VrElevated.CLedPink : VrElevated.CLedCyan;
+            int coreLed = isSummit ? VrElevated.CYellow : VrElevated.CLedCyan;
+            // 三阶石台基 + 镜面水池光环（5-2 为暗黑能量聚能池）+ 四肋螺旋金属塔架 + 三道发光悬环 + 悬浮能量晶核
+            mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.005f, 0.36f), isSummit ? VrElevated.CDark : VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.005f), q, new Vector3(0.33f, 0.004f, 0.33f), isSummit ? VrElevated.CConcD : VrElevated.CTile);
+            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.195f, 0.010f, 0.195f), isSummit ? VrElevated.CDark : VrElevated.CConc);
+            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.165f, 0.005f, 0.165f), isSummit ? VrElevated.CDark : VrElevated.CGlass);
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.172f, 0.0025f, 0.006f), accentLed);
+            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.006f, 0.0025f, 0.172f), accentLed);
             // 中心双层八角台座
             mb.Box(W(0, y0, 0.019f), q, new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
             mb.Box(W(0, y0, 0.019f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
             mb.Box(W(0, y0, 0.031f), q, new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
             mb.Box(W(0, y0, 0.031f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
-            // 四根交错扭转的精致弧线不锈钢结构肋（分 3 段折线形成优雅双曲线塔身）
-            for (int k = 0; k < 4; k++)
+            // 5-2：四角竖起倾斜警戒能量锚柱；4-2：四根优雅螺旋不锈钢肋
+            if (isSummit)
             {
-                float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
-                float a1 = a0 + 0.38f, a2 = a1 + 0.38f, a3 = a2 + 0.34f;
-                var p0 = W(Mathf.Cos(a0) * 0.036f, y0 + Mathf.Sin(a0) * 0.036f, 0.042f);
-                var p1 = W(Mathf.Cos(a1) * 0.048f, y0 + Mathf.Sin(a1) * 0.048f, 0.088f);
-                var p2 = W(Mathf.Cos(a2) * 0.030f, y0 + Mathf.Sin(a2) * 0.030f, 0.138f);
-                var p3 = W(Mathf.Cos(a3) * 0.012f, y0 + Mathf.Sin(a3) * 0.012f, 0.172f);
-                mb.Beam(p0, p1, 0.0085f, 0.0085f, VrElevated.CSteel);
-                mb.Beam(p1, p2, 0.0075f, 0.0075f, VrElevated.CSteel);
-                mb.Beam(p2, p3, 0.0060f, 0.0060f, VrElevated.CLedCyan);
-            }
-            // 三层环状光带结构圈（把四根螺旋钢肋有机锁成一体）
-            foreach (var (rh, rr, rc) in new[] { (0.088f, 0.048f, VrElevated.CSteel), (0.136f, 0.031f, VrElevated.CLedCyan), (0.168f, 0.014f, VrElevated.CLedCyan) })
+                for (int k = 0; k < 4; k++)
+                {
+                    float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
+                    var p0 = W(Mathf.Cos(a0) * 0.105f, y0 + Mathf.Sin(a0) * 0.105f, 0.018f);
+                    var p1 = W(Mathf.Cos(a0) * 0.068f, y0 + Mathf.Sin(a0) * 0.068f, 0.155f);
+                    var p2 = W(Mathf.Cos(a0) * 0.042f, y0 + Mathf.Sin(a0) * 0.042f, 0.205f);
+                    mb.Beam(p0, p1, 0.014f, 0.014f, VrElevated.CDark);
+                    mb.Beam(p1, p2, 0.009f, 0.009f, VrElevated.CLedPink);
+                }
                 for (int s = 0; s < 8; s++)
                 {
                     float a = s * Mathf.PI * 0.25f, b = (s + 1) * Mathf.PI * 0.25f;
-                    mb.Beam(W(Mathf.Cos(a) * rr, y0 + Mathf.Sin(a) * rr, rh), W(Mathf.Cos(b) * rr, y0 + Mathf.Sin(b) * rr, rh), 0.0045f, 0.0045f, rc);
+                    mb.Beam(W(Mathf.Cos(a) * 0.072f, y0 + Mathf.Sin(a) * 0.072f, 0.125f), W(Mathf.Cos(b) * 0.072f, y0 + Mathf.Sin(b) * 0.072f, 0.125f), 0.006f, 0.006f, VrElevated.CLedPink);
                 }
-            // 塔心悬浮发光晶核（上下双金字塔式菱晶）
-            mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLedCyan);
-            mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLamp);
-            // 四角精致花坛 + 带基座与灯帽的庭院灯柱
-            foreach (float sx in new[] { -0.125f, 0.125f })
-                foreach (float sy in new[] { -0.125f, 0.125f })
+                mb.Box(W(0, y0, 0.128f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.036f, 0.036f, 0.036f), VrElevated.CLedPink);
+                mb.Box(W(0, y0, 0.128f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.036f, 0.036f, 0.036f), VrElevated.CYellow);
+            }
+            else
+            {
+                for (int k = 0; k < 4; k++)
                 {
-                    mb.Box(W(sx, y0 + sy, 0.009f), q, new Vector3(0.072f, 0.012f, 0.072f), VrElevated.CConcD);
-                    mb.Box(W(sx, y0 + sy, 0.019f), q, new Vector3(0.076f, 0.003f, 0.076f), VrElevated.CConc);
-                    AddGreen(W(sx, y0 + sy, 0.021f), new Vector3(0.056f, 0.015f, 0.056f));
+                    float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
+                    float a1 = a0 + 0.38f, a2 = a1 + 0.38f, a3 = a2 + 0.34f;
+                    var p0 = W(Mathf.Cos(a0) * 0.036f, y0 + Mathf.Sin(a0) * 0.036f, 0.042f);
+                    var p1 = W(Mathf.Cos(a1) * 0.048f, y0 + Mathf.Sin(a1) * 0.048f, 0.088f);
+                    var p2 = W(Mathf.Cos(a2) * 0.030f, y0 + Mathf.Sin(a2) * 0.030f, 0.138f);
+                    var p3 = W(Mathf.Cos(a3) * 0.012f, y0 + Mathf.Sin(a3) * 0.012f, 0.172f);
+                    mb.Beam(p0, p1, 0.0085f, 0.0085f, VrElevated.CSteel);
+                    mb.Beam(p1, p2, 0.0075f, 0.0075f, VrElevated.CSteel);
+                    mb.Beam(p2, p3, 0.0060f, 0.0060f, accentLed);
+                }
+                foreach (var (rh, rr, rc) in new[] { (0.088f, 0.048f, VrElevated.CSteel), (0.136f, 0.031f, accentLed), (0.168f, 0.014f, accentLed) })
+                    for (int s = 0; s < 8; s++)
+                    {
+                        float a = s * Mathf.PI * 0.25f, b = (s + 1) * Mathf.PI * 0.25f;
+                        mb.Beam(W(Mathf.Cos(a) * rr, y0 + Mathf.Sin(a) * rr, rh), W(Mathf.Cos(b) * rr, y0 + Mathf.Sin(b) * rr, rh), 0.0045f, 0.0045f, rc);
+                    }
+                mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.022f, 0.022f, 0.022f), coreLed);
+                mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLamp);
+            }
+            // 四角精致圆角削边花坛 + 庭院灯柱（改双层八角错落，告别死板正方绿块）
+            foreach (float sx in new[] { -0.128f, 0.128f })
+                foreach (float sy in new[] { -0.128f, 0.128f })
+                {
+                    mb.Box(W(sx, y0 + sy, 0.009f), q * Quaternion.Euler(0, 22.5f, 0), new Vector3(0.068f, 0.012f, 0.068f), VrElevated.CConcD);
+                    mb.Box(W(sx, y0 + sy, 0.019f), q * Quaternion.Euler(0, 22.5f, 0), new Vector3(0.072f, 0.003f, 0.072f), VrElevated.CConc);
+                    if (isSummit)
+                    {
+                        mb.Box(W(sx, y0 + sy, 0.022f), q, new Vector3(0.018f, 0.048f, 0.018f), VrElevated.CDark);
+                        mb.Box(W(sx, y0 + sy, 0.070f), q, new Vector3(0.022f, 0.010f, 0.022f), VrElevated.CLedPink);
+                    }
+                    else
+                    {
+                        AddGreen(W(sx, y0 + sy, 0.021f), new Vector3(0.048f, 0.014f, 0.048f));
+                        AddGreen(W(sx + sx * 0.05f, y0 + sy - sy * 0.05f, 0.031f), new Vector3(0.030f, 0.014f, 0.030f));
+                    }
                     float lx = sx * 0.72f, ly = y0 + sy * 0.72f;
                     mb.Box(W(lx, ly, 0.009f), q, new Vector3(0.014f, 0.007f, 0.014f), VrElevated.CConcD);
                     mb.Box(W(lx, ly, 0.016f), q, new Vector3(0.006f, 0.026f, 0.006f), VrElevated.CDark);
-                    mb.Box(W(lx, ly, 0.042f), q, new Vector3(0.009f, 0.008f, 0.009f), VrElevated.CLamp);
+                    mb.Box(W(lx, ly, 0.042f), q, new Vector3(0.009f, 0.008f, 0.009f), isSummit ? VrElevated.CLedPink : VrElevated.CLamp);
                     mb.Box(W(lx, ly, 0.050f), q, new Vector3(0.013f, 0.003f, 0.013f), VrElevated.CDark);
                 }
 
@@ -694,14 +729,16 @@ namespace Monster.Game
             var go = new GameObject("VrHqShield"); go.transform.SetParent(parent, false);
             var s = go.AddComponent<VrHqShield>();
             s.view = view; s.hq = hq; s.screen = screen; s.basePos = basePos; s.sw = sw; s.h = h;
-            // 12-18 扩大总部八棱柱能量护盾范围（2.18× 宽度、1.12× 高度），完整包裹整栋总部大厦、正面外凸大屏与顶冠，彻底零穿模
+            // 12-19 微收护盾宽至 2.02× 避免 4-1 烟囱边缘擦穿；5-2 终极决战切换为猩红紫金过载能量护盾，与 4-2 明显拉开层次
+            bool isSummit = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-2";
             s.dome = new GameObject("HqDome"); s.dome.transform.SetParent(go.transform, false);
             s.dome.transform.position = basePos;
             s.dome.transform.rotation = Quaternion.Euler(0, 22.5f, 0);
-            s.dome.transform.localScale = new Vector3(sw * 2.18f, h * 1.12f, sw * 2.18f);
+            s.dome.transform.localScale = new Vector3(sw * 2.02f, h * 1.10f, sw * 2.02f);
             s.dome.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Cylinder(8, 0.94f);
             s.domeMat = new Material(Shader.Find("Monster/SealShield")) { name = "hq_shield" };
-            s.domeMat.SetColor("_Color", new Color(0.28f, 0.92f, 1f, 1f) * 1.45f);
+            var shieldTint = isSummit ? new Color(1f, 0.24f, 0.62f, 1f) * 1.55f : new Color(0.28f, 0.92f, 1f, 1f) * 1.45f;
+            s.domeMat.SetColor("_Color", shieldTint);
             s.domeMat.SetFloat("_GroundY", basePos.y);
             s.domeMat.SetFloat("_HexScale", 14f);
             s.domeMat.SetFloat("_Alpha", 0.92f);
@@ -822,11 +859,14 @@ namespace Monster.Game
                 return;
             }
 
-            // 常态护盾随剩余防御塔数量平滑变弱，直观反馈“还差几座塔”
+            // 常态护盾随剩余防御塔数量平滑变弱，直观反馈“还差几座塔”；12-19 5-2 终极决战专属猩红紫金过载色
             if (hitFlash > 0) hitFlash = Mathf.Max(0, hitFlash - dt * 2.6f);
             float ratio = Mathf.Clamp01((float)alive / totalTowers);
             float strength = Mathf.Lerp(0.75f, 1.55f, ratio) + hitFlash * 0.8f;
-            var baseCol = Color.Lerp(new Color(1f, 0.42f, 0.85f), new Color(0.28f, 0.92f, 1f), ratio);
+            bool isSummit = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-2";
+            var baseCol = isSummit
+                ? Color.Lerp(new Color(1f, 0.72f, 0.25f), new Color(1f, 0.22f, 0.58f), ratio)
+                : Color.Lerp(new Color(1f, 0.42f, 0.85f), new Color(0.28f, 0.92f, 1f), ratio);
             if (domeMat)
             {
                 domeMat.SetColor("_Color", baseCol * strength);

@@ -163,6 +163,7 @@ namespace Monster
         // 网格比城区每边多出 GM，用来接住边缘楼投到桌面上的影子（Monster/CityGround）。
         const float GM = 0.12f;
 
+        static Color32[] groundBuf;
         // 路网贴图（640 像素 / 米）：马路 / 车道线 / 斑马线 / 楼底人行道 / 水面；四周留 GM 的透明边。
         // a 通道：马路按离城区边缘的距离渐隐，人行道和水面不透明，其余 0（真实桌面）。
         Texture2D GroundTexture(Zone z, out float aMax, out float bMax)
@@ -172,12 +173,17 @@ namespace Monster
             int cols = z.Cols, rows = z.Rows;
             int W = cols * px + mg * 2, H = rows * px + mg * 2;
             aMax = W / ppm - GM; bMax = H / ppm - GM;
-            var p = new Color[W * H];
+            // 12-19 改用复用 Color32[] 缓冲（单次分配从 60MB 降至 15MB 且跨关复用零 GC 尖峰）
+            int need = W * H;
+            if (groundBuf == null || groundBuf.Length < need) groundBuf = new Color32[need];
+            else System.Array.Clear(groundBuf, 0, need);
+            var p = groundBuf;
             void R(int x, int y, int w, int h, Color c)
             {
+                Color32 c32 = c;
                 x += mg; y += mg;
                 for (int j = Mathf.Max(0, y); j < Mathf.Min(H, y + h); j++)
-                    for (int i = Mathf.Max(0, x); i < Mathf.Min(W, x + w); i++) p[j * W + i] = c;
+                    for (int i = Mathf.Max(0, x); i < Mathf.Min(W, x + w); i++) p[j * W + i] = c32;
             }
             System.Func<string, Color> H_ = CityMaterials.Hex;
             var asphalt = H_("#3a3a42"); var line = H_("#f5d76e"); var zebra = H_("#eeeeee");
@@ -223,18 +229,41 @@ namespace Monster
                     }
                 }
             }
-            // 12-12 VR 状态立牌空地：一圈路沿 + 人行道，里面水泥地坪（浅灰、每 1/4 块一道伸缩缝、零星油渍），立牌的两根柱子扎在正中
+            // 12-19 美化 VR 状态立牌空地（告别 1-2/4-1/5-1 光秃灰补丁）：双色石材拼花方阵 + 十字引导石板道 + 四角绿化树池 + 中央立牌暗灰基座
             if (z.board.x >= 0)
             {
                 int bx0 = (1 + 3 * z.board.x) * px, by0 = (1 + 3 * z.board.y) * px, bw0 = 2 * px;
-                var slab = H_("#8d8a88"); var joint = H_("#6f6c6c"); var stain = H_("#7a7776");
+                var tileA = H_("#8e8a84"); var tileB = H_("#7d7974"); var joint = H_("#66625f");
+                var bedCurb = H_("#6e6a65"); var bedGrass = H_("#3b6e44"); var bedShrub = H_("#2c5434"); var padBase = H_("#4c4d54");
                 R(bx0, by0, bw0, bw0, curbC);
                 R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
-                R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, slab);
                 int inner = bw0 - wk * 2;
-                for (int k = 1; k < 4; k++) { R(bx0 + wk + inner * k / 4, by0 + wk, 1, inner, joint); R(bx0 + wk, by0 + wk + inner * k / 4, inner, 1, joint); }
-                var rs = new System.Random(11);
-                for (int k = 0; k < 14; k++) { int sz = rs.Next(3, 7); R(bx0 + wk + rs.Next(2, inner - 8), by0 + wk + rs.Next(2, inner - 8), sz, sz - 1, stain); }
+                R(bx0 + wk, by0 + wk, inner, inner, tileA);
+                // 棋盘格错色石材拼花 + 细伸缩缝
+                int stepT = Mathf.Max(8, inner / 8);
+                for (int ty = 0; ty < inner; ty += stepT)
+                    for (int tx = 0; tx < inner; tx += stepT)
+                        if (((tx / stepT) + (ty / stepT)) % 2 == 1)
+                            R(bx0 + wk + tx, by0 + wk + ty, Mathf.Min(stepT, inner - tx), Mathf.Min(stepT, inner - ty), tileB);
+                for (int k = stepT; k < inner; k += stepT) { R(bx0 + wk + k, by0 + wk, 1, inner, joint); R(bx0 + wk, by0 + wk + k, inner, 1, joint); }
+                // 十字亮色石板步道
+                int cw = Mathf.Max(10, inner / 5), mid = inner / 2 - cw / 2;
+                R(bx0 + wk + mid, by0 + wk, cw, inner, walkC);
+                R(bx0 + wk, by0 + wk + mid, inner, cw, walkC);
+                // 四角对称绿化花坛（避开中间立牌双柱）
+                int fm = Mathf.Max(6, inner / 14), fsz = Mathf.Max(14, inner / 5);
+                foreach (int fx in new[] { fm, inner - fm - fsz })
+                    foreach (int fy in new[] { fm, inner - fm - fsz })
+                    {
+                        R(bx0 + wk + fx, by0 + wk + fy, fsz, fsz, bedCurb);
+                        R(bx0 + wk + fx + 2, by0 + wk + fy + 2, fsz - 4, fsz - 4, bedGrass);
+                        R(bx0 + wk + fx + 5, by0 + wk + fy + 5, fsz - 10, fsz - 10, bedShrub);
+                    }
+                // 中央立牌暗灰混凝土地基垫块 + 细黄警戒边
+                int pw = Mathf.Max(22, inner / 3), ph = Mathf.Max(14, inner / 5);
+                int px0 = bx0 + wk + (inner - pw) / 2, py0 = by0 + wk + (inner - ph) / 2;
+                R(px0 - 2, py0 - 2, pw + 4, ph + 4, H_("#c8a436"));
+                R(px0, py0, pw, ph, padBase);
             }
             // 12-15 VR 场景三空出来的街区（立交匝道 / 轻轨站台 / 总站占地）：路沿 + 人行道，里面是立交桥下常见的草坪绿化带（深浅两种草、零星灌木丛的深色斑块）
             if (z.clear != null)
@@ -247,12 +276,22 @@ namespace Monster
                     R(bx0 + 2, by0 + 2, bw0 - 4, bw0 - 4, walkC);
                     if (VrLevels.On && (VrLevels.Cur.elev is "terminal" or "hq" or "summit" || VrLevels.Cur.id is "1-1" or "3-2"))   // 12-17：1-1 钟楼广场、3-2 轻轨站前也铺石材
                     {
-                        // 3-3 总站站前广场 / 4 总部前广场：浅色石材铺地、深一号的分缝网格，零星深色树池
-                        var stone = H_("#a39d93"); var joint = H_("#8d877e"); var pit = H_("#4a4741");
-                        R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, stone);
-                        for (int t = wk + 6; t < bw0 - wk; t += 8) { R(bx0 + t, by0 + wk, 1, bw0 - wk * 2, joint); R(bx0 + wk, by0 + t, bw0 - wk * 2, 1, joint); }
-                        var rp = new System.Random(cbx * 17 + cby * 5);
-                        for (int k = 0; k < 3; k++) R(bx0 + wk + 4 + rp.Next(0, bw0 - wk * 2 - 12), by0 + wk + 4 + rp.Next(0, bw0 - wk * 2 - 12), 4, 4, pit);
+                        // 12-19 站前/总部广场精细石材拼花 + 绿化树池，彻底告别单调灰块
+                        var stone = H_("#9d978e"); var stoneD = H_("#8b857c"); var joint = H_("#77716a"); var pit = H_("#3b6d45"); var pitRim = H_("#66625c");
+                        int inn = bw0 - wk * 2;
+                        R(bx0 + wk, by0 + wk, inn, inn, stone);
+                        for (int ty = 0; ty < inn; ty += 12)
+                            for (int tx = 0; tx < inn; tx += 12)
+                                if (((tx / 12) + (ty / 12)) % 2 == 1)
+                                    R(bx0 + wk + tx, by0 + wk + ty, Mathf.Min(12, inn - tx), Mathf.Min(12, inn - ty), stoneD);
+                        for (int t = wk + 6; t < bw0 - wk; t += 12) { R(bx0 + t, by0 + wk, 1, inn, joint); R(bx0 + wk, by0 + t, inn, 1, joint); }
+                        // 四角对称绿化树池
+                        foreach (int ox in new[] { 8, inn - 20 })
+                            foreach (int oy in new[] { 8, inn - 20 })
+                            {
+                                R(bx0 + wk + ox, by0 + wk + oy, 12, 12, pitRim);
+                                R(bx0 + wk + ox + 2, by0 + wk + oy + 2, 8, 8, pit);
+                            }
                         continue;
                     }
                     R(bx0 + wk, by0 + wk, bw0 - wk * 2, bw0 - wk * 2, grass);
@@ -337,7 +376,9 @@ namespace Monster
                 R(0, y0 + px / 2, cols * px, 1, qj);
             }
             var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { name = "ground_" + z.id, anisoLevel = 8, wrapMode = TextureWrapMode.Clamp };
-            tex.SetPixels(p); tex.Apply(true);
+            if (p.Length == W * H) tex.SetPixels32(p);
+            else { var slice = new Color32[W * H]; System.Array.Copy(p, slice, W * H); tex.SetPixels32(slice); }
+            tex.Apply(true, true);
             return tex;
         }
 
@@ -642,6 +683,7 @@ namespace Monster
             m.SetColor("_EmissionColor", new Color(3.2f, 3.2f, 3.2f));
             m.SetFloat("_NightGlow", night ? 1.4f : 0.18f);   // 白天也留一点灯管的亮
             m.SetFloat("_OutlineWidth", 0);
+            m.SetShaderPassEnabled("SRPDefaultUnlit", false);   // 12-19 关闭楼体招牌空描边 Pass
             signMats[n] = m;
             return m;
         }
@@ -759,11 +801,11 @@ namespace Monster
                 if (sh < baseH * 0.78f && sw > 0.022f)
                 {
                     var host0 = storeys[0];
-                    // 挂在临街正面（+Z），高度处于一楼门头上方
-                    var faceMesh = Game.VrMarket.BuildAtlasFaceMesh(sw, sh, 0.002f, false, b.seed % 30, false);
-                    var p = new Vector3(0, baseH * 0.66f, fd * 0.5f + 0.003f);
+                    // 挂在临街正面（+Z），复用缓存单位图集网格 + localScale 缩放
+                    var faceMesh = Game.VrMarket.GetAtlasUnitMesh(false, b.seed % 30, false);
+                    var p = new Vector3(0, baseH * 0.66f, fd * 0.5f + 0.005f);
                     // BuildAtlasFaceMesh 正面朝 -Z，因此绕 Y 转 180° 让正面朝向 +Z 街道
-                    var go = Part(host0, faceMesh, shopBoxMat, p, Vector3.one, "SignShop_" + (b.seed % 30), Quaternion.Euler(0, 180, 0));
+                    var go = Part(host0, faceMesh, shopBoxMat, p, new Vector3(sw, sh, 1f), "SignShop_" + (b.seed % 30), Quaternion.Euler(0, 180, 0));
                     go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
             }
@@ -785,6 +827,7 @@ namespace Monster
                         corpLogoMat.SetFloat("_Glow", 0.35f);
                         corpLogoMat.SetFloat("_RandomLit", 0f);
                         corpLogoMat.SetFloat("_OutlineWidth", 0f);
+                        corpLogoMat.SetShaderPassEnabled("SRPDefaultUnlit", false);   // 12-19 关闭企业 Logo 空描边 Pass
                         corpLogoMat.SetFloat("_RimStrength", 0.06f);
                     }
                 }

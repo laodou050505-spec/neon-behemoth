@@ -397,7 +397,7 @@ namespace Monster.Game
         {
             if (winFx < 0) return;
             winFx += dt; float t = winFx;
-            if (!winVo && t > 0.6f) { winVo = true; if (game.tut == null) MonsterAudio.Voice("win", true); }
+            if (!winVo && t > 0.6f) { winVo = true; if (game.tut == null || VrLevels.On) MonsterAudio.Voice("win", true); }
             // 冲击波：扁平的光带贴着桌面扩出去，越远越淡
             for (int i = 0; i < 3; i++)
             {
@@ -1518,7 +1518,8 @@ namespace Monster.Game
         float voLeaveCd = 12; int voLeaveI; bool voStart, voWeak; float voLastLeft = 1e9f, voMiscCd;
         void TickVoice(float dt)
         {
-            if (game.tut != null || game.result != null || game.Winning) return;
+            // 12-19 仅 MR 纯教学关屏蔽广播；VR 1-1 钟楼广场虽带引导但属正式第一关，正常播放战时广播
+            if ((game.tut != null && !VrLevels.On) || game.result != null || game.Winning) return;
             voLeaveCd -= dt; voMiscCd -= dt;
             if (!voStart && game.time > 1.5f)
             {
@@ -1531,11 +1532,12 @@ namespace Monster.Game
             foreach (var (th, key) in new[] { (60f, "nuke60"), (30f, "nuke30"), (10f, "nuke10") })
                 if (voLastLeft > th && left <= th && game.time > 13) MonsterAudio.Voice(key, true);   // 时限短的关开局就不到 60 秒：不让报时打断开场广播
             voLastLeft = left;
-            if (!voWeak && game.hp < Cfg.HpMax * 0.3f) { voWeak = true; MonsterAudio.Voice("weak"); }
+            // 12-19 仅在成功播响时才标记 voWeak，防止与其它广播撞车导致整局永丢
+            if (!voWeak && game.hp < Cfg.HpMax * 0.3f && MonsterAudio.Voice("weak")) voWeak = true;
         }
         void VoiceEvent(Ev ev)
         {
-            if (game.tut != null) return;
+            if (game.tut != null && !VrLevels.On) return;
             switch (ev.type)
             {
                 case "collapse": if (voLeaveCd <= 0 && ev.cause is "smash" or "thrown" or "chain" && game.time > 10 && MonsterAudio.Voice("leave" + (1 + voLeaveI % 3))) { voLeaveI++; voLeaveCd = 22; } break;

@@ -340,6 +340,29 @@ namespace Monster
             var shaders = new System.Collections.Generic.HashSet<Shader>(); var inst = new System.Collections.Generic.List<Material>();
             foreach (var m in mats) if (m.shader && shaders.Add(m.shader)) inst.Add(new Material(m) { enableInstancing = true });
             var fx = Shader.Find("Monster/FxPuff"); if (fx && shaders.Add(fx)) inst.Add(new Material(fx) { enableInstancing = true });
+            // 12-19 补全运行期按需创建的着色器与关键变体预热（防止开局/下雨/砸坑/切关首次现编 Vulkan PSO 掉帧）
+            var extraWarm = new System.Collections.Generic.List<Material>();
+            void WarmSh(string sn, string kw = null, bool instancing = false)
+            {
+                var sh = Shader.Find(sn); if (!sh) return;
+                var m = new Material(sh) { enableInstancing = instancing };
+                if (!string.IsNullOrEmpty(kw)) m.EnableKeyword(kw);
+                if (instancing) inst.Add(m); else { mats.Add(m); extraWarm.Add(m); }
+                shaders.Add(sh);
+            }
+            WarmSh("Monster/VrSkyline");
+            WarmSh("Monster/VrSkyline", "_CUT");
+            WarmSh("Monster/VrRain");
+            WarmSh("Monster/VrMist");
+            WarmSh("Monster/VrSky");
+            WarmSh("Monster/DuskSky");
+            WarmSh("Monster/MonsterHand", null, true);
+            WarmSh("Monster/CityGlowAdd", null, true);
+            WarmSh("Monster/SealShield");
+            WarmSh("Monster/StationShield");
+            WarmSh("Monster/HurtVignette");
+            WarmSh("TextMeshPro/Distance Field", "GLOW_ON");
+            WarmSh("TextMeshPro/Distance Field Overlay");
             var box = CityMeshes.Box(); var one = new System.Collections.Generic.List<Matrix4x4> { Matrix4x4.identity };
             Matrix4x4 Tiny(int k) { var c = cam ? cam.transform : transform; return Matrix4x4.TRS(c.position + c.forward * 0.9f + c.right * (k * 0.002f), Quaternion.identity, Vector3.one * 0.0001f); }
             for (int i = 0; i < mats.Count; i += 5)
@@ -356,6 +379,7 @@ namespace Monster
             }
             yield return null;
             foreach (var m in inst) Destroy(m);
+            foreach (var m in extraWarm) Destroy(m);
             Debug.Log($"[怪兽][预热] 网格 {seen.Count} 个、材质 {mats.Count} 种、着色器 {shaders.Count} 种；{frames} 帧 / {Time.realtimeSinceStartup - t0:0.00} 秒，上传最长一步 {worst:0}ms");
         }
         public static bool DebugRealTable;   // 编辑器验收用

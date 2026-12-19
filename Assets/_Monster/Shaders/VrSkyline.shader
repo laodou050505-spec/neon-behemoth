@@ -64,7 +64,7 @@ Shader "Monster/VrSkyline"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
-            #pragma shader_feature_local _CUT
+            #pragma multi_compile_local _ _CUT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             float H1(float x) { return frac(sin(x) * 43758.5453); }
             half4 frag(V i) : SV_Target
@@ -101,9 +101,11 @@ Shader "Monster/VrSkyline"
                 col *= lerp(1.0, 0.45, smoothstep(4, 30, dd));
                 // 夜里朝上的面（屋顶、女儿墙压顶）不能是最亮的面：月光从上面来，原来屋顶一圈都发白
                 col *= lerp(1.0, 0.5, saturate(n.y));
-                //   ② 亮度集中在街面：楼底被店面、路灯照亮（暖色），越往上越暗；
+                //   ② 亮度集中在街面：楼底被店面、路灯照亮（暖色），越往上越暗；12-19 远处对岸收敛楼底暖光避免泛白、加一丝岸边暗脚融雾
                 float above = max(0, i.wp.y - _GroundY);
-                col += alb * half3(1.0, 0.62, 0.32) * 0.55 * exp(-above / 0.09) * (1 - smoothstep(10, 35, dd) * 0.6);
+                float nearCity = 1.0 - smoothstep(6.0, 22.0, dd);
+                col += alb * half3(1.0, 0.62, 0.32) * 0.48 * exp(-above / 0.085) * nearCity;
+                col *= lerp(0.76, 1.0, saturate(above / 0.06 + nearCity * 0.55));
                 //   ③ 只有少数地标楼的楼冠被泛光灯打亮（12-10 用户：屋顶一圈白光 —— 原来三成的楼都打，平顶楼的女儿墙就成了一圈亮边；现在只打地标楼）
                 float seed = i.info.w;
                 if (i.fl.y > 500.5 && H1(seed * 2.9) < 0.6) col += alb * lerp(half3(0.75, 0.85, 1.0), half3(1.0, 0.8, 0.55), step(0.5, H1(seed * 4.1))) * 0.75;
@@ -151,7 +153,7 @@ Shader "Monster/VrSkyline"
             #pragma vertex vert
             #pragma fragment fragD
             #pragma multi_compile_instancing
-            #pragma shader_feature_local _CUT
+            #pragma multi_compile_local _ _CUT
             half fragD(V i) : SV_Target
             {
                 #if defined(_CUT)

@@ -56,7 +56,20 @@ namespace Monster.Game
             m.SetFloat("_Glow", 0.28f);
             m.SetFloat("_RandomLit", 0f);
             m.SetFloat("_OutlineWidth", 0f);
+            m.SetShaderPassEnabled("SRPDefaultUnlit", false);   // 12-19 真正关闭空描边 Pass，消除 1-3 双倍 SetPass
             m.SetFloat("_RimStrength", 0.08f);
+            return m;
+        }
+
+        static readonly Dictionary<(bool blade, int idx, bool dbl), Mesh> atlasUnitCache = new();
+        /// <summary>12-19 共享单位尺寸（1×1）图集面片缓存（全城/夜市共用最多 60 份 Mesh，大幅提升 GPU Instancing 合批率）</summary>
+        public static Mesh GetAtlasUnitMesh(bool blade, int cellIdx, bool doubleSided)
+        {
+            int idx = ((cellIdx % 30) + 30) % 30;
+            var key = (blade, idx, doubleSided);
+            if (atlasUnitCache.TryGetValue(key, out var cached) && cached) return cached;
+            var m = BuildAtlasFaceMesh(1f, 1f, doubleSided ? 0.5f : 0f, blade, idx, doubleSided);
+            atlasUnitCache[key] = m;
             return m;
         }
 
@@ -226,7 +239,7 @@ namespace Monster.Game
                     ns++;
                 }
             }
-            foreach (var st in m.strs) { st.dist = Vector3.Distance(new Vector3(st.mid.x, 0, st.mid.z), new Vector3(c.x, 0, c.z)); m.SetBulbColor(st, lit ? Bulb * 1.3f : BulbOff); if (lit) st.litAt = -99; }
+            foreach (var st in m.strs) { st.dist = Vector3.Distance(new Vector3(st.mid.x, 0, st.mid.z), new Vector3(c.x, 0, c.z)); m.SetBulbColor(st, lit ? Bulb * 1.3f : BulbOff, lit); if (lit) st.litAt = -99; }
             foreach (var s in m.signs) m.SetPower(s, lit ? 1 : 0);
             if (lit) foreach (var s in m.signs) s.litAt = -99;
             // 12-18 夜市地面大排档摊棚 + 折叠桌凳 + 暖光小吃推车 + 烤串热气（合并为 2 个静态 Mesh，仅 +2 DrawCall）
@@ -385,6 +398,7 @@ namespace Monster.Game
             matFrame = new Material(Shader.Find("Monster/CityToon")) { name = "market_frame", enableInstancing = true };
             matFrame.SetColor("_BaseColor", Dark);
             matFrame.SetFloat("_OutlineWidth", 0f);
+            matFrame.SetShaderPassEnabled("SRPDefaultUnlit", false);
             matWire = new Material(CityMaterials.GlowShader) { name = "market_wire", enableInstancing = true };
             matWire.SetColor("_Color", new Color(0.05f, 0.045f, 0.06f));
             matBulb = new Material(CityMaterials.GlowShader) { name = "market_bulb", enableInstancing = true };
@@ -417,33 +431,19 @@ namespace Monster.Game
             else { root.position = wall + o * (gap + s.d * 0.5f); root.rotation = Quaternion.LookRotation(-o, Vector3.up); }
             s.t = root; s.c0 = root.position; s.r0 = root.rotation;
 
-            // 1) 合并铁框 + 上下两根墙壁支架为单个 Mesh（仅 1 个 Renderer）
-            var vList = new List<Vector3>(); var nList = new List<Vector3>(); var tList = new List<int>();
-            AppendBox(vList, nList, tList, Vector3.zero, Quaternion.identity, new Vector3(w, h, s.d));
-            var inv = Quaternion.Inverse(root.rotation);
-            var wallL = inv * (wall - root.position);
-            foreach (float dy in new[] { -h * 0.34f, h * 0.34f })
-            {
-                var a = new Vector3(blade ? wallL.x : 0, dy, blade ? 0 : wallL.z);
-                var e = blade ? new Vector3(-w * 0.5f * Mathf.Sign(wallL.x) * -1f, dy, 0) : new Vector3(0, dy, s.d * 0.5f);
-                var mid = (a + e) * 0.5f; float len = (e - a).magnitude;
-                if (len > 1e-4f)
-                {
-                    var sz = blade ? new Vector3(len, 0.0026f, 0.0026f) : new Vector3(0.0026f, 0.0026f, len);
-                    AppendBox(vList, nList, tList, mid, Quaternion.identity, sz);
-                }
-            }
-            var bodyMesh = new Mesh { name = "mkt_frame" };
-            bodyMesh.SetVertices(vList); bodyMesh.SetNormals(nList); bodyMesh.SetTriangles(tList, 0); bodyMesh.RecalculateBounds();
+            // 1) 12-19 铁框改用全局共享单位立方体 + Instancing 合批（消灭 150 份独立 new Mesh，SetPass 大幅压降）
             var bodyGo = new GameObject("Frame"); bodyGo.transform.SetParent(root, false);
-            bodyGo.AddComponent<MeshFilter>().sharedMesh = bodyMesh;
+            bodyGo.transform.localScale = new Vector3(w, h, s.d);
+            bodyGo.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
             var bodyR = bodyGo.AddComponent<MeshRenderer>(); bodyR.sharedMaterial = matFrame;
             bodyR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; bodyR.receiveShadows = false;
 
-            // 2) 2K 店招图集面片（1 个 Renderer，共享横/竖图集材质，60 家小店轮排不重复）
+            // 2) 2K 店招图集面片：复用 30 格缓存单位网格 + localScale 缩放，同格招牌自动 GPU Instancing 合批
             int cellIdx = blade ? (bladeCursor++ % 30) : (boxCursor++ % 30);
             var faceGo = new GameObject("SignFace"); faceGo.transform.SetParent(root, false);
-            faceGo.AddComponent<MeshFilter>().sharedMesh = BuildAtlasFaceMesh(w * 0.96f, h * 0.96f, s.d * 0.5f, blade, cellIdx, blade);
+            faceGo.transform.localPosition = new Vector3(0f, 0f, blade ? 0f : -(s.d * 0.5f + 0.0005f));
+            faceGo.transform.localScale = new Vector3(w * 0.96f, h * 0.96f, blade ? (s.d + 0.0012f) : 1f);
+            faceGo.AddComponent<MeshFilter>().sharedMesh = GetAtlasUnitMesh(blade, cellIdx, blade);
             var faceR = faceGo.AddComponent<MeshRenderer>(); faceR.sharedMaterial = blade ? matBlade : matBox;
             faceR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; faceR.receiveShadows = false;
             s.faceR = faceR;

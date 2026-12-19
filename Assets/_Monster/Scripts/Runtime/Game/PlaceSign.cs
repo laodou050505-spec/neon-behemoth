@@ -519,13 +519,23 @@ namespace Monster.Game
                 Bx(t, new Vector3(dx, hHi + 0.011f, 0), new Vector3(0.010f, 0.009f, 0.028f), gold);
                 Bx(t, new Vector3(dx, hHi + 0.017f, 0), new Vector3(0.014f, 0.006f, 0.036f), redD);
             }
-            // 主匾（仰角 20° 描金装饰纹木匾）
+            // 主匾（仰角 20° 描金装饰纹木匾 + 12-19 补齐烫金楷书题匾文字，杜绝 5-1 西门老街牌坊空白黑框）
             var plq = Group(t, "Plaque"); plq.localPosition = new Vector3(0, (hLo + hHi) * 0.5f, -0.012f); plq.localRotation = Quaternion.Euler(20, 0, 0);
             float pw = grand ? 0.148f : 0.128f, ph = grand ? 0.052f : 0.044f;
             Bx(plq, new Vector3(0, 0, 0.003f), new Vector3(pw, ph, 0.005f), gold);
             Bx(plq, new Vector3(0, 0, 0.0005f), new Vector3(pw - 0.012f, ph - 0.011f, 0.003f), M(old ? "#221612" : "#2a1412"));
             Bx(plq, new Vector3(0, 0, -0.0014f), new Vector3(pw - 0.034f, ph - 0.026f, 0.0015f), gold);
             Bx(plq, new Vector3(0, 0, -0.0022f), new Vector3(pw - 0.044f, ph - 0.033f, 0.0015f), M(old ? "#221612" : "#2a1412"));
+            string plaqueText = old ? (Loc.En ? "OLD WEST ST" : "西门老街") : (grand ? (Loc.En ? "SOUTH MARKET" : "南门夜市") : (Loc.En ? "NEON LANE" : "霓虹坊"));
+            var pTx = Tx(plq, plaqueText, Loc.En ? FontEn(Ink.Face.Corp) : FontZh(Ink.Face.Brush), grand ? 0.022f : 0.018f, new Vector3(0, 0, -0.0042f), new Color(1.0f, 0.86f, 0.42f), 3015);
+            NeonKit.Fit(pTx, pw - 0.050f, ph - 0.030f);
+            if (pTx && pTx.fontMaterial && pTx.fontMaterial.HasProperty("_GlowColor"))
+            {
+                pTx.fontMaterial.EnableKeyword("GLOW_ON");
+                pTx.fontMaterial.SetColor("_GlowColor", old ? new Color(1f, 0.72f, 0.25f, 0.65f) : new Color(1f, 0.55f, 0.2f, 0.85f));
+                pTx.fontMaterial.SetFloat("_GlowOuter", 0.35f);
+                pTx.fontMaterial.SetFloat("_GlowPower", 0.5f);
+            }
 
             // 3) 中央重檐歇山飞翘主屋顶（双层屋檐 + 细密瓦垄 + 正脊宝瓶 + 翘角吻兽）
             void BuildEave(float cx, float baseY, float wRoof, float dRoof, float hRoof)
@@ -826,12 +836,14 @@ namespace Monster.Game
             bool en0 = Loc.En; string big = en0 ? "NIWAN EAST" : "霓湾东站", small = en0 ? "霓湾东站" : "NIWAN EAST STATION";
             float ch = en0 ? 0.044f : 0.056f; var c = new Vector3(0, hb + 0.042f, -0.002f);
             float fit = ch;
+            // 12-19 强化 3-3 霓湾东站正门立体站名可读性：加暗蓝背衬槽 + 高亮白金发光字，夜里一眼醒目不融进拱顶阴影
+            Bx(t, new Vector3(0, hb + 0.042f, 0.004f), new Vector3(0.32f, 0.064f, 0.004f), M("#141926"));
             for (int i = 5; i >= 1; i--)
             {
-                var s = Tx(t, big, en0 ? FontEn(Ink.Face.Corp) : FontZh(Ink.Face.Corp), ch, c + new Vector3(0, 0, i * 0.0014f), new Color(0.16f, 0.18f, 0.22f), 3009);
+                var s = Tx(t, big, en0 ? FontEn(Ink.Face.Corp) : FontZh(Ink.Face.Corp), ch, c + new Vector3(0, 0, i * 0.0014f), new Color(0.18f, 0.22f, 0.28f), 3009);
                 NeonKit.Fit(s, 0.30f, 0.068f); fit = s.fontSize / 1250f;
             }
-            Line(t, big, Ink.Face.Corp, !en0, fit, c, new Color(0.42f, 0.38f, 0.32f), new Color(1f, 0.96f, 0.85f), true, 0.30f, 0.068f, new Color(0.65f, 0.92f, 1f, 0.55f));
+            Line(t, big, Ink.Face.Corp, !en0, fit, c, new Color(0.55f, 0.52f, 0.45f), new Color(1f, 0.98f, 0.90f), true, 0.30f, 0.068f, new Color(0.85f, 0.96f, 1f, 0.85f));
             Bx(t, new Vector3(0, hb - 0.009f, -0.001f), new Vector3(0.22f, 0.016f, 0.004f), side);
             Line(t, small, Ink.Face.Corp, en0, 0.011f, new Vector3(0, hb - 0.009f, -0.0035f), new Color(0.4f, 0.4f, 0.42f), new Color(0.95f, 0.97f, 1f), false, 0.20f);
             hostGone = HostAt(W(xl, VrTerminal.Y0 + 0.02f, VrTerminal.HS - 0.01f), 0.03f);

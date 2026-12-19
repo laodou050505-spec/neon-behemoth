@@ -13,7 +13,7 @@ Shader "Monster/CityGlowAdd"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Blend One One
+            Blend One One, One OneMinusSrcAlpha
             ZWrite Off
             HLSLPROGRAM
             #pragma vertex vert
@@ -38,7 +38,7 @@ Shader "Monster/CityGlowAdd"
                     float par = dot(off, vc); o.posWS.xz += vc * max(par, 0) * 3.5 * wk;
                 }
                 o.positionCS = TransformWorldToHClip(o.posWS); o.uv = v.uv; return o; }
-            half4 frag(V i) : SV_Target { half a = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a; return half4(_Color.rgb * a * BlackoutK(i.posWS) * (1 + 0.4 * _WetK * _Wet), 0); }
+            half4 frag(V i) : SV_Target { half a = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a; half3 rgb = _Color.rgb * a * BlackoutK(i.posWS) * (1 + 0.4 * _WetK * _Wet); return half4(rgb, saturate(max(rgb.r, max(rgb.g, rgb.b)))); }
 
             ENDHLSL
         }

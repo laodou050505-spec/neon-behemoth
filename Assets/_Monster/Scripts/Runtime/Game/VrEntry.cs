@@ -17,7 +17,7 @@ namespace Monster.Game
         /// <summary>12-18 眼皮即将睁开（未见画面先闻其声）时是否已播本关开场报道语音，供 GameView 防重播</summary>
         public static bool IntroVoicePlayed;
         const int UILayer = 5;
-        Material lidMat; Transform lidQ; float lid; VrHeli heli;
+        Material lidMat, loadMat; Transform lidQ; float lid; VrHeli heli;
         Transform loadTipRoot; TextMeshPro loadMainTx; float loadAlpha;
 
         // ───────── 12-18 黑屏切关加载提示：严格读取当前关卡正式名称（与选关/灯箱关名一字不差，中英自动本地化）─────────
@@ -49,9 +49,9 @@ namespace Monster.Game
             if (mr && mr.sharedMaterial)
             {
                 var ov = Shader.Find("TextMeshPro/Distance Field Overlay");
-                var m = new Material(mr.sharedMaterial) { renderQueue = 4010 };
-                if (ov) m.shader = ov;
-                mr.sharedMaterial = m;
+                loadMat = new Material(mr.sharedMaterial) { renderQueue = 4010 };
+                if (ov) loadMat.shader = ov;
+                mr.sharedMaterial = loadMat;
             }
             loadMainTx = t;
             root.SetActive(false);
@@ -448,6 +448,14 @@ namespace Monster.Game
                 if (MonsterGame.TopOf(o).y > lineY - 0.01f) return true;
             }
             return false;
+        }
+        /// <summary>12-19 销毁时一并清掉挂在主相机下的黑眼皮与加载提示，避免异常切关残留眼前</summary>
+        void OnDestroy()
+        {
+            if (loadTipRoot) Destroy(loadTipRoot.gameObject);
+            if (lidQ) Destroy(lidQ.gameObject);
+            if (lidMat) Destroy(lidMat);
+            if (loadMat) Destroy(loadMat);
         }
     }
 

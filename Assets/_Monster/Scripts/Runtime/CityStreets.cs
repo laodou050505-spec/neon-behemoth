@@ -366,8 +366,10 @@ namespace Monster
                             var dir = (alongA ^ perp) ? Vector2.right : Vector2.up;
                             var go = new GameObject("YardCar"); go.transform.SetParent(t, false);
                             go.transform.SetPositionAndRotation(z.Point(p.x, p.y), Face(z, rng.Chance(0.5f) ? dir : -dir));
-                            var ck = PickCar(rng, false); go.AddComponent<MeshFilter>().sharedMesh = CarMesh(ck, PickColor(ck, rng), true);
+                            var ck = PickCar(rng, false); var cm = CarMesh(ck, PickColor(ck, rng), true);
+                            go.AddComponent<MeshFilter>().sharedMesh = cm;
                             go.AddComponent<MeshRenderer>().sharedMaterial = CarMat();
+                            AddCarShadow(go.transform, cm);
                         }
                         break;
                 }
@@ -508,7 +510,9 @@ namespace Monster
 
         void Tree(Transform t, Vector3 pos, Rng rng)
         {
-            float h = rng.Range(0.024f, 0.034f), r = rng.Range(0.013f, 0.018f);
+            // 12-19 给行道树加 ±4mm 微小自然偏位与起伏，打破绝对等距机械排布
+            pos += new Vector3(rng.Range(-0.004f, 0.004f), 0f, rng.Range(-0.004f, 0.004f));
+            float h = rng.Range(0.022f, 0.036f), r = rng.Range(0.012f, 0.019f);
             if (!Claim(pos, r * 0.62f)) return;   // 树冠半径约 0.6r（球网格半径 0.5 × 缩放 r，再加上偏出去的副冠）
             var p = new GameObject("Tree").transform; p.SetParent(t, false); p.position = pos;
             // 12-18 更真实深沉丰满的阔叶行道树/老榕树（三球错落低面数 7×5 硬边块面球，兼顾造型立体感并削减 75% 树冠三角面稳保 90 帧）
@@ -733,8 +737,10 @@ namespace Monster
                 if (!rng.Chance(0.5f)) continue;
                 var go = new GameObject("ParkedCar"); go.transform.SetParent(g, false);
                 go.transform.SetPositionAndRotation(z.Point(a, b), Face(z, up ? Vector2.up : Vector2.down));
-                var ck = PickCar(rng, false); go.AddComponent<MeshFilter>().sharedMesh = CarMesh(ck, PickColor(ck, rng), true);
+                var ck = PickCar(rng, false); var cm = CarMesh(ck, PickColor(ck, rng), true);
+                go.AddComponent<MeshFilter>().sharedMesh = cm;
                 go.AddComponent<MeshRenderer>().sharedMaterial = CarMat();
+                AddCarShadow(go.transform, cm);
             }
             float a0 = o.a - o.w / 2, b0 = o.b - o.d / 2;
             foreach (var (fa, fb) in new[] { (0.004f, 0.004f), (o.w - 0.004f, o.d - 0.004f) })
@@ -1039,6 +1045,52 @@ namespace Monster
             return cm;
         }
 
+        static Material carShadowMat;
+        static Mesh carShadowQuad;
+        /// <summary>12-19 全城街车贴地接触软暗影（Blob Shadow）：全局共享 1 张 32×32 柔黑椭圆贴图 + GPU Instancing 零额外 SetPass，消除汽车漂浮感</summary>
+        static void AddCarShadow(Transform carT, Mesh carMesh)
+        {
+            if (!carT || !carMesh) return;
+            if (!carShadowMat)
+            {
+                const int S = 32;
+                var tex = new Texture2D(S, S, TextureFormat.RGBA32, false) { name = "car_blob_shadow", wrapMode = TextureWrapMode.Clamp };
+                var px = new Color32[S * S];
+                for (int y = 0; y < S; y++)
+                    for (int x = 0; x < S; x++)
+                    {
+                        float u = (x / (S - 1f)) * 2f - 1f, v = (y / (S - 1f)) * 2f - 1f;
+                        float d = Mathf.Sqrt(u * u * 1.15f + v * v * 0.92f);
+                        float a = Mathf.Clamp01(1f - Mathf.SmoothStep(0.32f, 0.98f, d)) * 0.62f;
+                        px[y * S + x] = new Color32(10, 10, 18, (byte)(a * 255f));
+                    }
+                tex.SetPixels32(px); tex.Apply(false, true);
+                carShadowMat = new Material(Shader.Find("Monster/ComicCard")) { name = "car_blob_shadow_mat", enableInstancing = true, renderQueue = 2992 };
+                carShadowMat.mainTexture = tex;
+                carShadowMat.color = Color.white;
+            }
+            if (!carShadowQuad)
+            {
+                carShadowQuad = new Mesh { name = "car_shadow_quad" };
+                carShadowQuad.SetVertices(new[] { new Vector3(-0.5f, 0, -0.5f), new Vector3(0.5f, 0, -0.5f), new Vector3(0.5f, 0, 0.5f), new Vector3(-0.5f, 0, 0.5f) });
+                carShadowQuad.SetNormals(new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up });
+                carShadowQuad.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) });
+                carShadowQuad.SetColors(new[] { Color.white, Color.white, Color.white, Color.white });
+                carShadowQuad.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                carShadowQuad.RecalculateBounds();
+            }
+            var b = carMesh.bounds;
+            var sg = new GameObject("CarShadow");
+            sg.transform.SetParent(carT, false);
+            sg.transform.localPosition = new Vector3(b.center.x, 0.0008f, b.center.z);
+            sg.transform.localScale = new Vector3(b.size.x * 1.28f, 1f, b.size.z * 1.18f);
+            sg.AddComponent<MeshFilter>().sharedMesh = carShadowQuad;
+            var mr = sg.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = carShadowMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+
         Material CarMat()
         {
             if (carMat) return carMat;
@@ -1047,7 +1099,9 @@ namespace Monster
             carMat.SetTexture("_BaseMap", pal); carMat.SetTexture("_EmissionMap", emi);
             carMat.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f));
             carMat.SetFloat("_NightGlow", night ? 1 : 0);
-            carMat.SetFloat("_OutlineWidth", 0.0012f);
+            carMat.SetFloat("_OutlineWidth", VrLevels.On ? 0f : 0.0012f);
+            // 12-19 VR 城内民用车关闭双 Pass 描边（消除数百辆车双倍顶点与细线闪烁，配合第三批贴地接触阴影更立体）
+            if (VrLevels.On) carMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
             return carMat;
         }
 
@@ -1150,29 +1204,54 @@ namespace Monster
         }
         static void CombineTreeCells(List<Transform> cells) { foreach (var c in cells) CombineStatic(c); }
 
+        readonly Dictionary<Material, List<CombineInstance>> propCombineGroups = new();
         void RebuildPropCell(Transform cell)
         {
-            foreach (Transform c in cell.Cast<Transform>().ToList()) { c.SetParent(null, false); Object.Destroy(c.gameObject); }
+            // 12-19 稳 90 帧重构：不再为每件路灯/长椅逐个 new GameObject 再 Destroy，直接按材质原地合并 CombineInstance
+            for (int i = cell.childCount - 1; i >= 0; i--)
+            {
+                var ch = cell.GetChild(i);
+                var mf = ch.GetComponent<MeshFilter>();
+                if (mf && mf.sharedMesh && mf.sharedMesh.name.StartsWith("prop_cell_")) Object.Destroy(mf.sharedMesh);
+                ch.SetParent(null, false);
+                Object.Destroy(ch.gameObject);
+            }
+            propCombineGroups.Clear();
             foreach (var t in treeRecs)
             {
                 if (t.taken || t.cell != cell) continue;
                 foreach (var (mesh, mat, m) in t.parts)
                 {
-                    var c = new GameObject("part"); c.transform.SetParent(cell, false);
-                    c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
-                    c.AddComponent<MeshFilter>().sharedMesh = mesh; c.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    if (!mesh || !mat) continue;
+                    if (!propCombineGroups.TryGetValue(mat, out var list)) propCombineGroups[mat] = list = new List<CombineInstance>(16);
+                    list.Add(new CombineInstance { mesh = mesh, transform = m });
                 }
             }
-            // 运行时重建跳过昂贵的 BakeSmoothNormals（原始子网格已烘法线），大幅消除拆灯/拆树瞬间卡顿
-            CombineStatic(cell, false);
+            int gi = 0;
+            foreach (var kv in propCombineGroups)
+            {
+                var list = kv.Value; if (list.Count == 0) continue;
+                var cm = new Mesh { name = $"prop_cell_{gi++}", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                cm.CombineMeshes(list.ToArray(), true, true);
+                cm.RecalculateBounds();
+                var go = new GameObject("MergedProp"); go.transform.SetParent(cell, false);
+                go.AddComponent<MeshFilter>().sharedMesh = cm;
+                var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = kv.Key;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; mr.receiveShadows = false;
+            }
         }
 
-        /// <summary>帧末统一刷脏格（每帧至多合并 1 次，同帧扫碎多件零卡顿）</summary>
+        /// <summary>12-19 帧预算刷脏格：每帧最多重建 1 个区块，余下顺延下一帧，杜绝连续扫碎多件街道小品时卡顿</summary>
         public void FlushDirtyPropCells()
         {
             if (dirtyPropCells.Count == 0) return;
-            foreach (var cell in dirtyPropCells) if (cell) RebuildPropCell(cell);
-            dirtyPropCells.Clear();
+            Transform picked = null;
+            foreach (var cell in dirtyPropCells) { picked = cell; break; }
+            if (picked != null)
+            {
+                dirtyPropCells.Remove(picked);
+                if (picked) RebuildPropCell(picked);
+            }
         }
 
         /// <summary>在 p 附近 r 内摘一棵树（兼容旧接口：只摘 Tree / Palm）</summary>
@@ -1317,9 +1396,11 @@ namespace Monster
                     bool inX = L.stops.Any(st => s + len * 0.5f > st && s - len * 0.5f < st + 0.11f);
                     if (inX) { s += 0.02f; continue; }
                     var go = new GameObject("Car"); go.transform.SetParent(root, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = CarMesh(kind, PickColor(kind, rng));
+                    var cm = CarMesh(kind, PickColor(kind, rng));
+                    go.AddComponent<MeshFilter>().sharedMesh = cm;
                     var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = CarMat();
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    AddCarShadow(go.transform, cm);
                     var car = new Traffic.Car { t = go.transform, s = s, len = len };
                     Traffic.Personalize(car, rng, kind == "bus" || kind == "van");
                     car.v = car.cruise * Traffic.Vmax;

@@ -21,7 +21,7 @@ namespace Monster.EditorTools
         const string PicoSettingPath = "Assets/Resources/PXR_ProjectSetting.asset";
         const string ResultFile = "/tmp/monster_build.txt";
         // 运行时用 Shader.Find 找的着色器：不被任何资源引用，必须手动加进“总是打包”
-        static readonly string[] RuntimeShaders = { "Monster/VrSkyline", "Monster/VrStreet", "Monster/VrCar", "Monster/VrMist", "Monster/VrBeam", "Monster/HandGhost", "Monster/CityToon", "Monster/CityGlow", "Monster/CityGlowAdd", "Monster/CityGround", "Monster/CityWater", "Monster/CityFade", "Monster/SealShield", "Monster/FxPuff", "Monster/ComicCard", "Monster/CreatureSkin", "Monster/SignCut", "Monster/SignGlow", "Monster/MonsterHand", "Monster/ComicNeon", "Monster/HurtVignette", "Monster/StationShield", "Monster/DuskSky", "Monster/CityFall", "Monster/VrBarrier", "Monster/VrSky", "Monster/VrDome", "Monster/ScreenGlitch" };
+        static readonly string[] RuntimeShaders = { "Monster/VrSkyline", "Monster/VrStreet", "Monster/VrCar", "Monster/VrMist", "Monster/VrBeam", "Monster/VrRain", "Monster/HandGhost", "Monster/CityToon", "Monster/CityGlow", "Monster/CityGlowAdd", "Monster/CityGround", "Monster/CityWater", "Monster/CityFade", "Monster/SealShield", "Monster/FxPuff", "Monster/ComicCard", "Monster/CreatureSkin", "Monster/SignCut", "Monster/SignGlow", "Monster/MonsterHand", "Monster/ComicNeon", "Monster/HurtVignette", "Monster/StationShield", "Monster/DuskSky", "Monster/CityFall", "Monster/VrBarrier", "Monster/VrSky", "Monster/VrDome", "Monster/ScreenGlitch", "TextMeshPro/Distance Field", "TextMeshPro/Distance Field Overlay" };
 
         public static string Prepare()
         {
@@ -51,6 +51,25 @@ namespace Monster.EditorTools
             // “剔除未用实例化变体”会把这些变体全剔掉 → 头显里画不出来（编辑器正常）。固定为全部保留（2 = Keep All）
             so.FindProperty("m_InstancingStripping").intValue = 2;
             so.ApplyModifiedProperties();
+            // 12-19 确保 Android 默认质量档使用 Mobile_RPAsset（2x MSAA / 关 vSync / 开 XR 关键字预过滤）
+            var qs = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>("ProjectSettings/QualitySettings.asset");
+            var mobRp = AssetDatabase.LoadAssetAtPath<RenderPipelineAsset>("Assets/Settings/Mobile_RPAsset.asset");
+            if (qs && mobRp)
+            {
+                var qso = new SerializedObject(qs);
+                var levels = qso.FindProperty("m_QualitySettings");
+                for (int i = 0; i < levels.arraySize; i++)
+                {
+                    var lv = levels.GetArrayElementAtIndex(i);
+                    if (lv.FindPropertyRelative("name").stringValue == "Mobile")
+                    {
+                        lv.FindPropertyRelative("customRenderPipeline").objectReferenceValue = mobRp;
+                        lv.FindPropertyRelative("vSyncCount").intValue = 0;
+                        lv.FindPropertyRelative("antiAliasing").intValue = 2;
+                    }
+                }
+                qso.ApplyModifiedProperties();
+            }
             PlayerSettings.enableFrameTimingStats = true;   // FrameTimingManager 才有 CPU / GPU 帧时间
             AssetDatabase.SaveAssets();
             BuildMainScene();

@@ -37,7 +37,13 @@ namespace Monster.Game
         public static float CityHeightOffset => CityHeight * 0.06f;
         public static bool Intro { get => PlayerPrefs.GetInt("monster.intro", 1) == 1; set { PlayerPrefs.SetInt("monster.intro", value ? 1 : 0); PlayerPrefs.Save(); } }
         public static void Apply() { MonsterAudio.MusicVol = MusicVols[Mathf.Clamp(Music, 0, 3)]; MonsterAudio.SfxVol = SfxVols[Mathf.Clamp(Sfx, 0, 2)]; }
-        public static void ResetProgress() { foreach (var k in new[] { "monster.unlocked", "monster.ending" }) PlayerPrefs.DeleteKey(k); for (int i = 0; i < 16; i++) PlayerPrefs.DeleteKey("monster.stars." + i); PlayerPrefs.Save(); }
+        public static void ResetProgress()
+        {
+            foreach (var k in new[] { "monster.unlocked", "monster.ending" }) PlayerPrefs.DeleteKey(k);
+            for (int i = 0; i < 16; i++) PlayerPrefs.DeleteKey("monster.stars." + i);
+            VrLevels.ResetProgress();
+            PlayerPrefs.Save();
+        }
         public static string MusicLabel => new[] { "音乐：关", "音乐：低", "音乐：中", "音乐：高" }[Mathf.Clamp(Music, 0, 3)];
         public static string SfxLabel => new[] { "音效：关", "音效：中", "音效：高" }[Mathf.Clamp(Sfx, 0, 2)];
         public static string HeightLabel => new[] { "城市高度：低", "城市高度：标准", "城市高度：高" }[Mathf.Clamp(CityHeight + 1, 0, 2)];
@@ -144,10 +150,9 @@ namespace Monster.Game
             for (int i = 0; i < 5; i++) beacons.Add(Billboard.Lamp(wanted, new Vector3(gx + (i - 2) * 0.031f, Y0 + H * 0.47f, -0.0015f), 0.02f, 3152));
             hpBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.036f, -0.0015f), rx1 - rx0, 0.013f, 3152);
             rageBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.02f, -0.0015f), rx1 - rx0, 0.008f, 3152, true);
-            // 核打击倒计时（11-12：原来城市上空那圈“封印光环”看不懂 → 去掉；倒计时做成牌子下面挂的一块红色数码屏）：
-            // “核打击 02:30”，最后 30 秒字变大、慢闪；到点后显示“核弹来袭！”，核弹从天上落下来，一击致命
-            NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.17f, 0.03f, 0.006f), new Vector3(0, Y0 - 0.04f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3151));
-            nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.04f, -0.0325f), 17, new Color(1f, 0.25f, 0.3f), 3153);
+            // 12-19 加大核打击数码屏与字号（0.21×0.038，字号 22），激战余光一眼读清
+            NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.21f, 0.038f, 0.007f), new Vector3(0, Y0 - 0.044f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3151));
+            nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.044f, -0.0325f), 22, new Color(1f, 0.28f, 0.34f), 3153);
             nukeText.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); nukeText.fontMaterial.renderQueue = 3153;
             BuildGoalTags(Y0);
         }
@@ -163,13 +168,14 @@ namespace Monster.Game
         void BuildGoalTags(float Y0)
         {
             if (game.goals == null || game.goals.list.Count == 0) return;
-            const float TW = 0.1f, TH = 0.032f;
+            // 12-19 加宽加高副目标铁牌与字号（0.128×0.040，字号 18），避免头显激战中字太小看不清
+            const float TW = 0.128f, TH = 0.040f;
             float hangTop = Y0 - 0.007f - 0.004f - 0.0015f;   // 检修走道格栅板底面
             var spots = new List<(Vector3 hang, float drop, float tilt)>
             {
-                (new Vector3(-0.142f, hangTop, -0.03f), 0.021f, -2.5f),
-                (new Vector3(0.142f, hangTop, -0.03f), 0.027f, 2f),
-                (new Vector3(0.004f, Y0 - 0.04f - 0.015f, -0.033f), 0.018f, -1.5f),   // 数码屏底边
+                (new Vector3(-0.176f, hangTop, -0.03f), 0.022f, -2.5f),
+                (new Vector3(0.176f, hangTop, -0.03f), 0.028f, 2f),
+                (new Vector3(0.004f, Y0 - 0.044f - 0.019f, -0.033f), 0.020f, -1.5f),   // 数码屏底边
             };
             var chainM = NeonKit.Mat(new Color(0.42f, 0.44f, 0.55f), 3150);
             var rimM = NeonKit.Mat(new Color(0.55f, 0.57f, 0.7f), 3150);
@@ -190,8 +196,8 @@ namespace Monster.Game
                 t.board = NeonKit.Mat(NeonKit.Board, 3151);
                 NeonKit.Shape(t.plate, "Board", NeonKit.RoundRect(TW, TH, 0.005f), Vector3.zero, t.board);
                 foreach (int sx in new[] { -1, 1 }) NeonKit.Shape(t.plate, "Hole", NeonKit.RoundRect(0.003f, 0.003f, 0.0015f), new Vector3(sx * TW * 0.32f, TH / 2 - 0.004f, -0.0004f), NeonKit.Mat(new Color(0.05f, 0.04f, 0.07f), 3152));
-                t.lamp = Billboard.Lamp(t.plate, new Vector3(-TW / 2 + 0.011f, -0.002f, -0.0005f), 0.011f, 3152);
-                t.text = NeonKit.Text(t.plate, new Vector3(0.008f, -0.002f, -0.0008f), 14, Color.white, 3156);
+                t.lamp = Billboard.Lamp(t.plate, new Vector3(-TW / 2 + 0.013f, -0.002f, -0.0005f), 0.013f, 3152);
+                t.text = NeonKit.Text(t.plate, new Vector3(0.009f, -0.002f, -0.0008f), 18, Color.white, 3156);
                 tags.Add(t);
             }
         }
@@ -216,7 +222,7 @@ namespace Monster.Game
                 {
                     t.last = s; t.text.text = s;
                     var pv = t.text.GetPreferredValues(s, 9999, 0); t.text.rectTransform.sizeDelta = new Vector2(pv.x + 1, pv.y + 1);
-                    float maxW = 0.1f - 0.026f;   // 扣掉左边奖励灯和两边留白
+                    float maxW = 0.128f - 0.030f;   // 扣掉左边奖励灯和两边留白
                     t.text.transform.localScale = Vector3.one * 0.01f * Mathf.Min(1f, maxW / Mathf.Max(0.001f, pv.x * 0.01f));
                 }
                 t.lamp.color = g.done ? rc * 1.6f : Color.Lerp(new Color(0.25f, 0.22f, 0.3f), rc * 0.6f, 0.35f);

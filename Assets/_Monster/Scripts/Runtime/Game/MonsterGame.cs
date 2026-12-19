@@ -1381,12 +1381,17 @@ namespace Monster.Game
         }
 
         // ═══════════ 12-18 VR 拔楼三段结构感（预警震颤崩碎块 → 持续发力扯断钢筋 → 沉重离地）═══════════
-        class PullWork { public string side; public Building b; public float prog, y0, fxCd; public bool both; }
+        class PullWork { public string side; public Building b; public float prog, y0, fxCd, span0; public bool both, wrap; }
         PullWork pullWork;
-        void BeginPull(string side, Building b, Vector3 handPos, bool both)
+        void BeginPull(string side, Building b, Vector3 handPos, bool both, bool wrap = false, float span0 = 0f)
         {
-            if (pullWork != null && pullWork.b == b) { pullWork.both |= both; return; }
-            pullWork = new PullWork { side = side, b = b, prog = 0.05f, y0 = handPos.y, fxCd = 0f, both = both };
+            if (pullWork != null && pullWork.b == b)
+            {
+                pullWork.both |= both;
+                if (wrap) { pullWork.wrap = true; if (span0 > 0) pullWork.span0 = span0; }
+                return;
+            }
+            pullWork = new PullWork { side = side, b = b, prog = 0.05f, y0 = handPos.y, fxCd = 0f, both = both, wrap = wrap, span0 = span0 };
             Emit(new Ev { type = "pull_strain", id = b.id, pos = b.Base, r = 0.12f });
         }
         void TickPull(float dt, List<HandIn> live)
@@ -1399,12 +1404,14 @@ namespace Monster.Game
             if (pw.both)
             {
                 gripping = L != null && R != null && (L.pinch || L.grip || DistToSegXZ(pw.b.Base, L.palm, R.palm) < Mathf.Min(pw.b.fw, pw.b.fd) * 0.65f);
-                curPos = (L != null && R != null) ? (L.pos + R.pos) * 0.5f : pw.b.Base;
+                curPos = (L != null && R != null) ? (pw.wrap ? (L.palm + R.palm) * 0.5f : (L.pos + R.pos) * 0.5f) : pw.b.Base;
             }
             else
             {
-                gripping = H != null && (H.pinch || H.grip) && InsideBuilding(pw.b, H.pos, 0.09f);
-                curPos = H != null ? H.pos : pw.b.Base;
+                // 12-19 兼容单手环握蓄力：环握时手指半张包着楼身，只要手仍在楼边且虎口未大幅张开即可持续蓄力拔起
+                bool wrapHold = pw.wrap && H != null && InsideBuilding(pw.b, WrapMid(H), 0.10f) && WrapSpan(H) < Mathf.Max(pw.span0 + 0.045f, pw.b.Foot + 0.06f);
+                gripping = H != null && (((H.pinch || H.grip) && InsideBuilding(pw.b, H.pos, 0.09f)) || wrapHold);
+                curPos = H != null ? (pw.wrap ? WrapMid(H) : H.pos) : pw.b.Base;
             }
             if (!gripping) { pullWork = null; return; }
             liftIntent.Add(pw.b.id);
@@ -1423,10 +1430,19 @@ namespace Monster.Game
             if (pw.prog >= 1f)
             {
                 string key = pw.both ? "both" : pw.side;
-                var b = pw.b; pullWork = null;
+                var b = pw.b; bool wasWrap = pw.wrap; float initSpan = pw.span0; pullWork = null;
                 if (Uproot(key, b))
                 {
-                    held[key].grabY = Mathf.Clamp(curPos.y - b.Base.y, 0, b.TopH(b.maxH));
+                    var hd = held[key];
+                    if (wasWrap)
+                    {
+                        hd.wrap = true;
+                        float curSpan = key == "both"
+                            ? (L != null && R != null ? Vector3.Distance(L.palm, R.palm) : initSpan)
+                            : (H != null ? WrapSpan(H) : initSpan);
+                        hd.span0 = Mathf.Max(curSpan > 0 && curSpan < 5f ? curSpan : initSpan, 0.03f);
+                    }
+                    hd.grabY = Mathf.Clamp(curPos.y - b.Base.y, 0, b.TopH(b.maxH));
                     HoldAt(key, curPos);
                 }
             }
@@ -1483,7 +1499,7 @@ namespace Monster.Game
                 float sp = h.vel.magnitude;
                 if (squeeze && st.Item2 > 0.08f && sp < 0.6f)
                 {
-                    if (VrLevels.On && best.h >= 2) { BeginPull(id, best, mid, false); wrapState.Remove(id); }
+                    if (VrLevels.On && best.h >= 2) { BeginPull(id, best, mid, false, true, Mathf.Max(span, 0.03f)); wrapState.Remove(id); }
                     else if (Uproot(id, best))
                     {
                         var hd = held[id]; hd.wrap = true; hd.span0 = Mathf.Max(span, 0.03f); hd.grabY = Mathf.Clamp(mid.y - best.Base.y, 0, best.TopH(best.maxH));
@@ -1512,7 +1528,7 @@ namespace Monster.Game
             // 12-09 改版：双手抱也要“往里一夹”（两掌间距比刚夹住时缩了 1cm）才拿起，不再是夹着停 0.25 秒就自动拿
             if (hugState.t > 0.06f && hugState.gmax - gap > 0.01f && L.vel.magnitude < 0.6f && R.vel.magnitude < 0.6f)
             {
-                if (VrLevels.On && hug.h >= 2) { BeginPull("both", hug, pm, true); hugState = (-1, 0, 0); }
+                if (VrLevels.On && hug.h >= 2) { BeginPull("both", hug, pm, true, true, Mathf.Max(gap, 0.05f)); hugState = (-1, 0, 0); }
                 else if (Uproot("both", hug))
                 {
                     var hd = held["both"]; hd.wrap = true; hd.span0 = gap; hd.grabY = Mathf.Clamp(pm.y - hug.Base.y, 0, hug.TopH(hug.maxH));

@@ -32,7 +32,7 @@ namespace Monster.Game
             foreach (var t in Object.FindObjectsByType<Monster.Traffic>(FindObjectsSortMode.None)) { if (t.vmax < Monster.Traffic.Vmax * 0.9f) continue; float l = t.TypicalLen(); if (l > 0) { civLen = l; break; } }
             return civLen;
         }
-        class V { public Transform root, body, turret, barrel, launcher, radar, beacon, legL, legR, armL, armR, shield, torso; public readonly List<(Transform t, Vector3 axis, float speed)> spin = new(); public Vector3 barrelPos, legLp; public Quaternion turretRot, barrelRot, launcherRot, legLr, legRr, armLr, armRr, shieldRot; public float walk; public Enemy e; public Vector3 lastPos; public bool flying; public MaterialPropertyBlock mpb; public Renderer beaconR; public Transform launchYaw; public Vector3 muzzleL, muzzleAx; public MechRig mech; public Renderer[] rs; public float threat, hint; public MaterialPropertyBlock redMpb; }
+        class V { public Transform root, body, turret, barrel, launcher, radar, beacon, legL, legR, armL, armR, shield, torso; public readonly List<(Transform t, Vector3 axis, float speed)> spin = new(); public Vector3 barrelPos, legLp; public Quaternion turretRot, barrelRot, launcherRot, legLr, legRr, armLr, armRr, shieldRot; public float walk; public Enemy e; public Vector3 lastPos; public bool flying; public MaterialPropertyBlock mpb; public Renderer beaconR; public Transform launchYaw; public Vector3 muzzleL, muzzleAx; public MechRig mech; public Renderer[] rs; public float threat, hint; public MaterialPropertyBlock redMpb; public AudioSource loopSrc; public float loopBaseVol; }
         readonly Dictionary<int, V> views = new();
         readonly Dictionary<string, GameObject> prefabs = new();
         readonly Dictionary<string, Material> mats = new();
@@ -158,8 +158,12 @@ namespace Monster.Game
             {
                 var a = v.root.gameObject.AddComponent<AudioSource>();
                 a.clip = Resources.Load<AudioClip>("Audio/" + loop); a.loop = true; a.spatialBlend = 1; a.rolloffMode = AudioRolloffMode.Logarithmic;
-                a.minDistance = 0.3f; a.maxDistance = 5; a.dopplerLevel = 0; a.volume = e.type == "heli" ? 0.5f : 0.18f; a.pitch = Random.Range(0.95f, 1.05f);
+                a.minDistance = 0.3f; a.maxDistance = 5; a.dopplerLevel = 0;
+                v.loopBaseVol = e.type == "heli" ? 0.48f : 0.18f;
+                a.volume = v.loopBaseVol * MonsterAudio.SfxVol * MonsterAudio.WorldDuck;
+                a.pitch = Random.Range(0.95f, 1.05f);
                 a.time = Random.Range(0, a.clip ? a.clip.length : 0); a.Play();
+                v.loopSrc = a;
             }
             return v;
         }
@@ -196,6 +200,7 @@ namespace Monster.Game
                     view.FxStreak(R.p0 + Vector3.up * (0.2f - 0.1f * grow), 0.012f, 0.2f * grow, new Color(0.45f, 1f, 0.95f, 0.55f * fade));
                     view.FxRing(R.p0 + Vector3.up * 0.003f, 0.018f + 0.01f * Mathf.Sin(R.t * 9), new Color(0.45f, 1f, 0.95f, 0.8f * fade));
                 }
+                if (R.v.loopSrc) R.v.loopSrc.volume = R.v.loopBaseVol * MonsterAudio.SfxVol * MonsterAudio.WorldDuck * Mathf.Clamp01((life - R.t) / 0.5f);
                 if (R.t >= life) { Destroy(tr.gameObject); retreats.RemoveAt(i); }
             }
         }
@@ -222,6 +227,7 @@ namespace Monster.Game
                     view.RamCars(e.pos + ef * ft.x, ft.y + 0.004f, ef, e.type is "tank" or "apc" or "rocket" or "mech");
                     view.RamCarsBox(e, e.type is "tank" or "apc" or "rocket" or "mech");   // 12-13 车角先碰上的（转弯）也撞开
                 }
+                if (v.loopSrc) v.loopSrc.volume = fx ? v.loopBaseVol * MonsterAudio.SfxVol * MonsterAudio.WorldDuck : 0f;
                 if (v.mech != null) { v.mech.Pose(e, game, view, fx ? dt : 0, t, fx); v.lastPos = e.pos; continue; }
                 Pose(v, e, dt, t);
             }
@@ -246,9 +252,11 @@ namespace Monster.Game
                     bool fly = Enemies.Types.TryGetValue(v.e.type, out var lt) && lt.fly;
                     var away = v.root.position - game.headPos; away.y = 0; away = away.sqrMagnitude > 1e-6f ? away.normalized : Vector3.forward;
                     retreats.Add(new Retreat { v = v, fly = fly, dir = away, p0 = v.root.position, s0 = v.root.localScale });
-                    var au = v.root.GetComponent<AudioSource>(); if (au && !fly) au.Stop();
+                    var au = v.loopSrc ? v.loopSrc : v.root.GetComponent<AudioSource>(); if (au && !fly) au.Stop();
                     continue;
                 }
+                // 12-19 变成残骸前立刻关停并销毁直升机旋翼/警车警笛，杜绝坠毁后继续响
+                if (v.loopSrc) { v.loopSrc.Stop(); Destroy(v.loopSrc); v.loopSrc = null; }
                 var vel = (v.root.position - v.lastPos) / Mathf.Max(dt, 1e-3f);
                 view.AddWreck(v.root, vel * 0.5f + Vector3.up * 0.15f);
             }

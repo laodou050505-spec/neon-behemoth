@@ -148,8 +148,8 @@ namespace Monster.Game
             Tag(0.11f, "MR", mainItems[0]); Tag(0.005f, "VR", mainItems[1]); LayoutTags();
             mainDeco.Add(paper.Text("城市摆进你的房间", Ink.Face.Note, P(0.064f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
             mainDeco.Add(paper.Text("你站在城市正中", Ink.Face.Note, P(-0.041f) + new Vector2(0.004f, 0), 0.025f, Ink.Black, 1.6f).gameObject);
-            // 11-09 用户：外面别堆一排按钮 → 音乐 / 语言等收进“设置”
-            mainItems.Add(new NoticeItem(paper, "设置 Settings", P(-0.12f), H * 0.85f, 0.16f, ShowSettings, 1.6f));
+            // 12-19 去掉外层中英混排（语言设置项内已保留双语入口），主菜单保持纯净一致
+            mainItems.Add(new NoticeItem(paper, "设置", P(-0.12f), H * 0.85f, 0.16f, ShowSettings, 1.6f));
             mainItems.Add(new NoticeItem(paper, "退出游戏", P(-0.18f), H * 0.75f, 0.2f, Quit, 1.6f));
             menu.items.AddRange(mainItems);
             // ── 两个形态各自的一页：页眉是形态名（灰字，不能点），下面是选项 ──
@@ -233,7 +233,7 @@ namespace Monster.Game
             const float NoteX = 0.105f, NoteW = 0.25f;
             mainDeco.Add(graf.Fit(graf.Text("伸手点，或看着捏一下", Ink.Face.Note, new Vector2(NoteX, -0.175f), 0.024f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             mainDeco.Add(graf.Fit(graf.Text("站着坐着都能玩，面前留块空地", Ink.Face.Note, new Vector2(NoteX, -0.215f), 0.024f, Ink.Cyan, 3, TextAlignmentOptions.Center), NoteW).gameObject);
-            mainDeco.Add(graf.Fit(graf.Text("按住城边的暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
+            mainDeco.Add(graf.Fit(graf.Text("按住脚边配电箱暂停钮：暂停", Ink.Face.Note, new Vector2(NoteX, -0.255f), 0.022f, Ink.Cyan, 2, TextAlignmentOptions.Center), NoteW).gameObject);
             graf.Img("doodle_bolt", new Vector2(0.36f, 0.27f), 0.07f, 14);
             graf.Img("doodle_tally", new Vector2(-0.37f, -0.1f), 0.05f, -8);
             graf.Img("tape_b", new Vector2(0.2f, -0.355f), 0.035f, -12);
@@ -434,6 +434,23 @@ namespace Monster.Game
             var graf = NewSheet("Graffiti", 3300);
             if (win) { var cp = graf.Img("claw_print", new Vector2(mugX - 0.005f, -0.025f), 0.09f, -32, new Color(1, 1, 1, 0.92f)); pops.Add((cp, cp.localScale)); cp.localScale = Vector3.zero; }
             else graf.Img("doodle_x", new Vector2(mugX, 0.03f), 0.16f, 5, new Color(1, 1, 1, 0.85f));
+            // 12-19 结算仪式感：按本局高光表现盖上一枚倾斜的朱红巨兽称号印章（带弹性盖章动画）
+            if (win)
+            {
+                string epithet = game.maxChain >= 4 ? "连锁爆破王"
+                    : game.kills >= 8 ? "钢铁粉碎机"
+                    : game.destroyed >= 45 ? "摩天楼拆迁王"
+                    : rating >= 3 ? "霓湾梦魇"
+                    : "街头清道夫";
+                var stampCol = new Color(0.84f, 0.16f, 0.22f, 0.94f);
+                var sp = new Vector2(ColX + 0.092f, -0.008f);
+                var boxOut = graf.Rect(sp, new Vector2(0.142f, 0.034f), stampCol, -7f);
+                var boxIn = graf.Rect(sp + new Vector2(0, 0), new Vector2(0.132f, 0.026f), Ink.Paper, -7f);
+                var stTx = graf.Fit(graf.Text(epithet, Ink.Face.Brush, sp, 0.021f, stampCol, -7f, TextAlignmentOptions.Center), 0.122f);
+                pops.Add((boxOut, boxOut.localScale)); boxOut.localScale = Vector3.zero;
+                pops.Add((boxIn, boxIn.localScale)); boxIn.localScale = Vector3.zero;
+                pops.Add((stTx.transform, stTx.transform.localScale)); stTx.transform.localScale = Vector3.zero;
+            }
             shouts.Add(new Shout(graf, card.title, new Vector2(0.15f, 0.262f), 0.07f, win ? Ink.Pink : Ink.Cyan, -9, 0.2f));   // 抬到页眉黑条上沿之外，不压页眉里的字
             graf.Text(card.text, Ink.Face.Note, new Vector2(ColX + 0.008f, -0.15f), 0.02f, win ? Ink.Pink : Ink.Cyan, 2, TextAlignmentOptions.Left, 0.168f);   // 折行宽度收到右版心线以内
             graf.Img("doodle_jelly", new Vector2(0.24f, -0.27f), 0.09f, 10);

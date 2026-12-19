@@ -414,6 +414,18 @@ namespace Monster.Game
                 }
                 if (type == "mech")
                 {
+                    // 12-19 5-2/4-2 机甲空降避开通缉广告牌附近（zz.board），避免落在广告牌正后方被半截遮挡
+                    if (VrLevels.On && zz.board.x >= 0)
+                    {
+                        var bp = zz.Point((1 + 3 * zz.board.x + 1f) * zz.cell, (1 + 3 * zz.board.y + 1f) * zz.cell);
+                        for (int k = 0; k < 24; k++)
+                        {
+                            var cand = NodePos(e, e.i, e.j, 0);
+                            if (Vector3.Distance(new Vector3(cand.x, 0, cand.z), new Vector3(bp.x, 0, bp.z)) >= 0.42f) break;
+                            int ti = rng.Int(0, e.netA.Count - 1), tj = rng.Int(0, e.netB.Count - 1);
+                            if (Allowed(e, tj) && NodeLand(e, ti, tj)) { e.i = e.ni = ti; e.j = e.nj = tj; }
+                        }
+                    }
                     // 11-13：空降要有过程 —— 先预警（落点上一个靶标，MechWarn 秒），再从高处减速降下来（MechFall 秒），落地蹲一下站起来（MechRise 秒）才开打
                     e.lockTarget = NodePos(e, e.i, e.j, 0); e.dropT = MechWarn + MechFall; e.pos = e.lockTarget + Vector3.up * MechHigh;
                     game.Emit(new Ev { type = "mech_warn", id = e.id, pos = e.lockTarget });

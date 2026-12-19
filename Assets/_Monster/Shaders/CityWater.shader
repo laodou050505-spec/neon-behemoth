@@ -31,7 +31,7 @@ Shader "Monster/CityWater"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
             ZWrite Off
             HLSLPROGRAM
             #pragma vertex vert

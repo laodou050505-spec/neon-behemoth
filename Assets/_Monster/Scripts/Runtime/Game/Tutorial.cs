@@ -24,11 +24,11 @@ namespace Monster.Game
         readonly MonsterGame g;
         public readonly List<Move> moves = new()
         {
-            new Move { key = "pause", name = "暂停钮", how = "按住城边的暂停钮不松手，就能暂停" },   // 12-09：开局第一条先教暂停（长按）
-            new Move { key = "smash", name = "拍楼", how = "手掌往下拍楼" },
+            new Move { key = "pause", name = "暂停钮", how = "按住脚边配电箱上的暂停钮，就能暂停" },   // 12-19 对齐 VR 脚边实物工业配电箱暂停台
+            new Move { key = "smash", name = "拍楼", how = "手掌往下拍或握拳砸向楼体" },
             new Move { key = "topple", name = "横推", how = "横着扫过高楼上半截，让它倒向别的楼" },
             new Move { key = "throw", name = "扔车", how = "捏住路上的车，朝楼甩手松开" },
-            new Move { key = "uproot", name = "拔楼", how = "一只手环住楼身，往里一收，整栋拿起来" },
+            new Move { key = "uproot", name = "拔楼", how = "环住或双手夹住楼身，发力往上扯断拔起" },
             new Move { key = "parry", name = "挡导弹", how = "导弹飞来：拍开，或捏住扔回去" },
             new Move { key = "wave", name = "能量波", how = "怒气满了：双手张开、掌根并拢往前推" },
         };

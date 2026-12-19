@@ -161,13 +161,12 @@ namespace Monster.Game
                         }
                         else
                         {
-                            // 深蓝灰通透钢化玻璃 + 对角微弱天空冷反光
+                            // 12-19 提亮深蓝灰钢化玻璃并强化站厅内透暖琥珀光，彻底消除 3-3 东站拱顶黑铁锅感
                             float diag = Mathf.Exp(-Mathf.Pow((u + v - 0.95f) * 3.8f, 2f));
-                            var gCol = Color.Lerp(new Color(0.08f, 0.13f, 0.21f), new Color(0.19f, 0.29f, 0.42f), v * 0.55f + diag * 0.45f);
+                            var gCol = Color.Lerp(new Color(0.14f, 0.21f, 0.33f), new Color(0.28f, 0.40f, 0.56f), v * 0.55f + diag * 0.45f);
                             px[y * N + x] = gCol;
-                            // 站台内透出的柔和暖白光晕（中心稍亮、边缘柔暗，清爽通透）
-                            float inner = (1f - Mathf.Abs(u - 0.5f) * 1.4f) * (1f - Mathf.Abs(v - 0.5f) * 1.4f);
-                            em[y * N + x] = new Color(0.95f, 0.88f, 0.74f) * Mathf.Clamp01(inner * 0.65f);
+                            float inner = (1f - Mathf.Abs(u - 0.5f) * 1.2f) * (1f - Mathf.Abs(v - 0.5f) * 1.2f);
+                            em[y * N + x] = new Color(1.0f, 0.86f, 0.62f) * Mathf.Clamp01(0.25f + inner * 0.75f);
                         }
                     }
                 termGlassTex.SetPixels(px); termGlassTex.Apply(true);
@@ -178,14 +177,16 @@ namespace Monster.Game
             litGlass.SetTexture("_BaseMap", termGlassTex);
             litGlass.SetTexture("_EmissionMap", termGlassEmis);
             litGlass.SetColor("_BaseColor", Color.white);
-            litGlass.SetColor("_EmissionColor", new Color(1.25f, 1.15f, 0.95f, 1f));
-            litGlass.SetFloat("_NightGlow", 0.72f);
+            litGlass.SetColor("_EmissionColor", new Color(1.65f, 1.32f, 0.92f, 1f));
+            litGlass.SetFloat("_NightGlow", 1.18f);
             litGlass.SetFloat("_RandomLit", 0f);
             litGlass.SetFloat("_OutlineWidth", 0f);
+            litGlass.SetShaderPassEnabled("SRPDefaultUnlit", false);
 
             darkGlass = new Material(litGlass) { name = "terminal_glass_dark" };
-            darkGlass.SetFloat("_NightGlow", 0.14f);
-            darkGlass.SetColor("_BaseColor", new Color(0.75f, 0.82f, 0.92f, 1f));
+            darkGlass.SetFloat("_NightGlow", 0.48f);
+            darkGlass.SetColor("_BaseColor", new Color(0.86f, 0.92f, 1.0f, 1f));
+            darkGlass.SetColor("_EmissionColor", new Color(0.75f, 0.88f, 1.15f, 1f));
 
             steelMat = new Material(sh) { name = "terminal_steel", enableInstancing = true };
             steelMat.SetColor("_BaseColor", new Color(0.32f, 0.36f, 0.42f, 1f));
@@ -238,7 +239,7 @@ namespace Monster.Game
                     Vector3 a = Arch(ribs[k], u0), b = Arch(ribs[k + 1], u0), c = Arch(ribs[k + 1], u1), d = Arch(ribs[k], u1);
                     var mid = (a + b + c + d) * 0.25f; var nOut = mid - (C + R * Vector3.Dot(mid - C, R) + F * YC + Vector3.up * HS); nOut.Normalize();
                     float lift = 0.003f; a += nOut * lift; b += nOut * lift; c += nOut * lift; d += nOut * lift;
-                    int cell = i >= 5 && i <= 10 && (i % 2 == 1) ? VrElevated.CGlass : VrElevated.CDark;   // 拱顶中央天窗条透出站内柔和暖光，两侧清爽深蓝灰钢化玻璃
+                    int cell = (i >= 3 && i <= 12 && (i % 2 == 1 || (i >= 6 && i <= 9))) ? VrElevated.CGlass : VrElevated.CDark;   // 12-19 拱顶大片暖琥珀天窗透出站厅暖光，两侧通透钢蓝玻璃
                     (cell == VrElevated.CDark ? dk : glassLitMb).Quad(a, b, c, d, nOut, cell);
                 }
             foreach (var (xa, xb) in Segs(X0, X1))

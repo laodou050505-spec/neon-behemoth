@@ -11,6 +11,9 @@ namespace Monster.Game
         public MonsterInput input; public GameView view; public MonsterGame game; public Camera cam; public int level;
         const float Hold = 0.6f;
         float hold; bool open, needReset; Transform page, ring; Sheet ringSheet; NoticeMenu menu; readonly Pointer ptr = new(); float openT;
+        // 12-19 危险操作二次确认防误触：点“重来/回到标题”首次进入确认态（3 秒超时自动取消），再点一次执行
+        int confirmIdx = -1; float confirmT;
+        NoticeItem retryIt, titleIt;
 
         void Start()
         {
@@ -61,14 +64,39 @@ namespace Monster.Game
             var paper = new Sheet(page, "Paper", 3430);
             paper.Img("paper_notice", new Vector2(0, -0.02f), 0.42f, -2);
             paper.Text("暂停", Ink.Face.Corp, new Vector2(-0.11f, 0.152f), 0.024f, Ink.Paper, -2);
+            confirmIdx = -1; confirmT = 0;
             menu = new NoticeMenu { page = page };
             menu.items.Add(new NoticeItem(paper, "继续", new Vector2(-0.1f, 0.05f), 0.034f, 0.12f, Close, -2));
-            menu.items.Add(new NoticeItem(paper, "重来", new Vector2(-0.1f, -0.025f), 0.034f, 0.12f, () => MonsterMR.Restart(level), -2));
-            menu.items.Add(new NoticeItem(paper, "回到标题", new Vector2(-0.1f, -0.1f), 0.034f, 0.16f, () => MonsterMR.Restart(-1), -2));
+            retryIt = new NoticeItem(paper, "重来", new Vector2(-0.1f, -0.025f), 0.034f, 0.22f, () => ConfirmOrRun(0, () => MonsterMR.Restart(level)), -2);
+            titleIt = new NoticeItem(paper, "回到标题", new Vector2(-0.1f, -0.1f), 0.034f, 0.24f, () => ConfirmOrRun(1, () => MonsterMR.Restart(-1)), -2);
+            menu.items.Add(retryIt);
+            menu.items.Add(titleIt);
             var graf = new Sheet(page, "Graffiti", 3440);
             graf.Img("doodle_jelly2", new Vector2(0.11f, -0.15f), 0.07f, 10);
             paperS = paper; grafS = graf; paper.Relabel(); graf.Relabel();
             MonsterAudio.Ambience(false);
+        }
+
+        void SetItemLabel(NoticeItem it, string zh, Color? col = null)
+        {
+            if (it == null || paperS == null) return;
+            it.zh = zh;
+            foreach (var l in paperS.labels) if (l.t == it.text) { l.zh = zh; l.Apply(); break; }
+            if (col.HasValue && it.text) it.text.color = col.Value;
+        }
+        void ResetConfirm()
+        {
+            confirmIdx = -1; confirmT = 0;
+            SetItemLabel(retryIt, "重来", Ink.Black);
+            SetItemLabel(titleIt, "回到标题", Ink.Black);
+        }
+        void ConfirmOrRun(int idx, System.Action act)
+        {
+            if (confirmIdx == idx) { act(); return; }
+            ResetConfirm();
+            confirmIdx = idx; confirmT = 3.2f;
+            if (idx == 0) SetItemLabel(retryIt, "再点确认重来", Ink.Pink);
+            else SetItemLabel(titleIt, "再点确认回标题", Ink.Pink);
         }
 
         void Tick()
@@ -76,6 +104,7 @@ namespace Monster.Game
             // 打开时中途出错（或场景重建把纸页销毁）：菜单不完整就复位，别每帧报错把游戏卡在暂停里
             if (menu == null || !page) { open = false; view.paused = false; if (page) Destroy(page.gameObject); return; }
             float dt = Time.deltaTime; openT += dt;
+            if (confirmIdx >= 0) { confirmT -= dt; if (confirmT <= 0) ResetConfirm(); }
             float x = Mathf.Clamp01(openT / 0.3f); const float c = 1.7f;
             float e = Mathf.Max(0.001f, 1 + (c + 1) * Mathf.Pow(x - 1, 3) + c * Mathf.Pow(x - 1, 2));
             page.localScale = Vector3.one * 0.55f * e;

@@ -185,11 +185,44 @@ namespace Monster.Game
             float heatBoost = game != null ? Mathf.Clamp01((game.stars - 1) * 0.08f + game.styleHeat * 0.58f) : 0f;
             float fullPulse = rage >= 0.99f ? (0.45f + 0.55f * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f))) : 0f;
             float f = Mathf.Clamp01(flash[idx] * flash[idx] + strain[idx] * 0.65f + fullPulse * 0.55f + heatBoost * 0.42f);
+            // 12-19 巨兽之手沉浸质感：拆楼沾染混凝土粉灰（随挥手高速自然抖落）+ 连招炽金沟槽 + 高速挥爪漫画速度线残影
+            if (!ghost)
+            {
+                if (game != null)
+                {
+                    if (game.destroyed > lastDestroyed) { ash[0] = Mathf.Min(1f, ash[0] + 0.28f); ash[1] = Mathf.Min(1f, ash[1] + 0.28f); lastDestroyed = game.destroyed; }
+                    else if (game.destroyed < lastDestroyed) lastDestroyed = game.destroyed;
+                }
+                Vector3 wp = Q[12]; // 中指指根代表掌心高速挥动点
+                float dt = Mathf.Max(Time.deltaTime, 0.004f);
+                if (hasPrevPos[idx])
+                {
+                    float spd = (wp - prevHandPos[idx]).magnitude / dt;
+                    ash[idx] = Mathf.Max(0f, ash[idx] - dt * (0.14f + Mathf.Max(0f, spd - 0.5f) * 0.55f));
+                    if (spd > 1.35f && Time.time > trailCd[idx] && game != null)
+                    {
+                        if (!gv) gv = FindAnyObjectByType<GameView>();
+                        if (gv)
+                        {
+                            trailCd[idx] = Time.time + 0.055f;
+                            var cTrail = game.styleHeat > 0.35f ? new Color(1f, 0.72f, 0.25f, 0.52f) : new Color(0.42f, 0.95f, 1f, 0.46f);
+                            gv.FxStreak((wp + prevHandPos[idx]) * 0.5f, 0.011f, Mathf.Clamp((wp - prevHandPos[idx]).magnitude * 1.8f, 0.04f, 0.18f), cTrail);
+                        }
+                    }
+                }
+                prevHandPos[idx] = wp; hasPrevPos[idx] = true;
+            }
             mpb.SetFloat("_Rage", rage); mpb.SetFloat("_Hp", hp); mpb.SetFloat("_Hurt", hurt);
             mpb.SetFloat("_Flash", f);
+            mpb.SetFloat("_Ash", ash[idx]);
+            mpb.SetFloat("_Heat", game != null ? Mathf.Clamp01(game.styleHeat) : 0f);
             if (ghost) mpb.SetFloat("_Alpha", ghostAlpha);
             r.smr.SetPropertyBlock(mpb);
         }
+        readonly float[] ash = new float[2], trailCd = new float[2];
+        readonly Vector3[] prevHandPos = new Vector3[2];
+        readonly bool[] hasPrevPos = new bool[2];
+        int lastDestroyed;
 
         // ── 12-09 拿楼时虚拟手贴着楼握住 ──
         // 手里拿着楼 / 车（或双手抱着）时，按它的外形盒子修手指：插进去的指节推回表面外 4mm；离表面 2.5cm 以内的指尖吸到表面上，

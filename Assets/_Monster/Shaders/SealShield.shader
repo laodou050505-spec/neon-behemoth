@@ -82,7 +82,7 @@ Shader "Monster/SealShield"
         {
             Name "Back"
             Tags { "LightMode"="SRPDefaultUnlit" }
-            Blend SrcAlpha One
+            Blend SrcAlpha One, One OneMinusSrcAlpha
             ZWrite Off
             Cull Front
             HLSLPROGRAM
@@ -96,7 +96,7 @@ Shader "Monster/SealShield"
         {
             Name "Front"
             Tags { "LightMode"="UniversalForward" }
-            Blend SrcAlpha One
+            Blend SrcAlpha One, One OneMinusSrcAlpha
             ZWrite Off
             Cull Back
             HLSLPROGRAM

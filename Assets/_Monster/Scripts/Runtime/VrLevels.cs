@@ -213,6 +213,19 @@ namespace Monster
         public static void SetStars(int i, int s) { if (s > Stars(i)) { PlayerPrefs.SetInt(Key("stars", i), s); PlayerPrefs.Save(); } }
         public static bool Seen(int i) => PlayerPrefs.GetInt(Key("seen", i), 0) == 1;
         public static void MarkSeen(int i) { PlayerPrefs.SetInt(Key("seen", i), 1); PlayerPrefs.Save(); }
+        /// <summary>12-19 清空全部 VR 关卡解锁、星级与首次进场/教学提示标记</summary>
+        public static void ResetProgress()
+        {
+            PlayerPrefs.DeleteKey("monster.vr.unlocked");
+            for (int i = 0; i < All.Length; i++)
+            {
+                PlayerPrefs.DeleteKey(Key("stars", i));
+                PlayerPrefs.DeleteKey(Key("seen", i));
+            }
+            foreach (var k in new[] { "monster.vr.tip.pull", "monster.vr.tip.sweep", "monster.vr.tip.rip", "monster.vr.tip.mech" })
+                PlayerPrefs.DeleteKey(k);
+            PlayerPrefs.Save();
+        }
         /// <summary>当前关（街区坐标已换算成城区坐标：转了 90° 的港湾关和别的关一样用）</summary>
         public static Def Cur { get { int i = Mathf.Clamp(Current, 0, All.Length - 1); if (curI != i || cur == null) { cur = ToZone(All[i]); curI = i; } return cur; } }
         static Def cur; static int curI = -1;
