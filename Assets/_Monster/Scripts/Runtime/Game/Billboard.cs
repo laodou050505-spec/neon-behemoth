@@ -43,9 +43,9 @@ namespace Monster.Game
             const float F = 0.007f;   // 角钢边框宽
             // 背盒（紧贴牌面尺寸，厚 1.4cm，不外露突兀黑边）
             Box(p, dark, new Vector3(0, cy, 0.0085f), new Vector3(w + 0.012f, h + 0.012f, 0.014f), "BackBox");
-            // 牌面海报（夜景柔和压暗 tint，融入城市夜景光感不再过亮发白）
+            // 牌面海报（12-20 降队列至 3020，严格低于结算/暂停纸页 3100+ 且正常受三维深度遮挡，绝不透穿在最顶层）
             var tex = NeonKit.Tex("billboard_face");
-            var face = NeonKit.Mat(tex ? new Color(0.84f, 0.87f, 0.94f, 1f) : new Color(0.08f, 0.09f, 0.15f), 3150); if (tex) face.mainTexture = tex;
+            var face = NeonKit.Mat(tex ? new Color(0.84f, 0.87f, 0.94f, 1f) : new Color(0.08f, 0.09f, 0.15f), 3020); if (tex) face.mainTexture = tex;
             var fq = NeonKit.Shape(p, "Face", NeonKit.Quad(), new Vector3(0, cy, 0.0005f), face); fq.localScale = new Vector3(w, h, 1);
             // 角钢边框：压住牌面四边，比牌面凸出 5mm + 顶底极细赛博灯条融入周围建筑
             Box(p, steel, new Vector3(0, y0 + h + F / 2 - 0.002f, -0.002f), new Vector3(w + 0.018f, F, 0.012f), "FrameT");

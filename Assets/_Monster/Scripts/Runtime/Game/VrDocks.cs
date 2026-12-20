@@ -29,14 +29,14 @@ namespace Monster.Game
         }
         class Moored { public Transform t; public MeshRenderer r; public Vector3 p0; public Quaternion r0; public int hp = 3; public float rockT = -1, sinkT = -1, smokeCd, dmgTilt; public bool detached; }
         class SinkBoat { public Transform t; public Vector3 p0; public Quaternion r0; public float age, h, smokeCd; }
-        class WreckBox { public Transform t; public Vector3 vel, spin, s0; public float floor, smokeT; public bool landed; }
+        class WreckBox { public Transform t; public Vector3 vel, spin, s0; public float floor, gy, worldRad, smokeT; public bool landed; }
         readonly List<Box> boxes = new(); readonly List<Beacon> beacons = new();
         readonly List<Crane> cranes = new(); readonly List<Moored> moored = new(); readonly List<Traffic> boats = new();
         readonly List<SinkBoat> sinkingBoats = new(); readonly List<WreckBox> wreckBoxes = new();
         readonly Dictionary<Traffic.Car, int> boatDmg = new();
         Material sharedHintMat;
         MaterialPropertyBlock wreckMpb, hintMpb;
-        const int WreckBoxMax = 18;
+        const int WreckBoxMax = 48;
         GameView view; MonsterGame game; CityBuilder builder; Vector3 seaDir = Vector3.left; float waterY, cityK = 1;
         const int CraneHp = 2;
         static readonly Color HintC = new(0.55f, 1f, 0.95f), BeaconOn = new(2.4f, 0.25f, 0.2f), BeaconOff = new(0.12f, 0.03f, 0.03f);
@@ -323,11 +323,38 @@ namespace Monster.Game
             wreckBoxes.Add(new WreckBox
             {
                 t = b.t, vel = f * 0.55f + Vector3.up * 0.14f, spin = Random.insideUnitSphere * 6.5f,
-                s0 = b.t.localScale, floor = gy + b.size.y * 0.36f, smokeT = 2.8f
+                s0 = b.t.localScale, floor = gy + b.size.y * 0.36f, gy = gy,
+                worldRad = Mathf.Max(b.size.x, b.size.z) * 0.55f, smokeT = 2.8f
             });
             while (wreckBoxes.Count > WreckBoxMax) { if (wreckBoxes[0].t) Destroy(wreckBoxes[0].t.gameObject); wreckBoxes.RemoveAt(0); }
             if (view) { view.Sparks(at, 7, new Color(1f, 0.8f, 0.45f), 0.22f); view.AddDust(at, 0.028f); }
             MonsterAudio.Play("sfx_clang", at, 0.55f, Random.Range(0.55f, 0.7f));
+        }
+
+        /// <summary>12-20 玩家抓起再扔出的集装箱落地绝不消失：落海则溅水花涟漪沉水，落陆地则压缩压扁熏黑并防穿模留存地面</summary>
+        public void KeepDroppedContainer(Transform t)
+        {
+            if (!t) return;
+            var z = view && view.game != null && view.game.city.zones.Count > 0 ? view.game.city.zones[0] : null;
+            float gy = z != null ? z.origin.y : waterY;
+            if (view && z != null && view.IsOverWater(z, t.position))
+            {
+                view.Splash(new Vector3(t.position.x, waterY, t.position.z), 0.065f * cityK);
+                MonsterAudio.Play("sfx_splash", t.position, 0.7f, 0.9f);
+                Destroy(t.gameObject);
+                return;
+            }
+            t.SetParent(transform, true);
+            var r = t.GetComponentInChildren<MeshRenderer>();
+            if (r) r.enabled = true;
+            float sy = r ? Mathf.Max(0.014f, r.bounds.size.y) : 0.022f;
+            float wr = r ? Mathf.Max(r.bounds.size.x, r.bounds.size.z) * 0.55f : 0.045f * cityK;
+            wreckBoxes.Add(new WreckBox
+            {
+                t = t, vel = Vector3.down * 0.25f, spin = Random.insideUnitSphere * 2f,
+                s0 = t.localScale, floor = gy + sy * 0.30f, gy = gy, worldRad = wr, smokeT = 2.4f
+            });
+            while (wreckBoxes.Count > WreckBoxMax) { if (wreckBoxes[0].t) Destroy(wreckBoxes[0].t.gameObject); wreckBoxes.RemoveAt(0); }
         }
 
         void HitCrane(Crane c, Vector3 at, Vector3 v, int dmg)
@@ -477,7 +504,8 @@ namespace Monster.Game
                     foreach (var ob in c.obs) { Traffic.Obstacles.Remove(ob); if (ob.t) Destroy(ob.t.gameObject); }
                     c.obs.Clear();
                     // 12-20 岸桥倒塌后在码头原地留下断裂钢轨底座与扭曲钢筋地基残骸（绝不凭空消失）
-                    view?.AddGenericRubbleBase(c.p0, 0.085f * cityK, 0.045f * cityK, new Color(0.55f, 0.22f, 0.18f));
+                    // 12-20 岸桥轨道底座在陆地岸边，强制留钢筋钢构底座残骸（forceLand=true 防被水岸误判跳过）
+                    view?.AddGenericRubbleBase(c.p0, 0.085f * cityK, 0.045f * cityK, new Color(0.55f, 0.22f, 0.18f), true, true);
                 }
             }
             foreach (var mo in moored)
@@ -513,44 +541,49 @@ namespace Monster.Game
                     if (wb.t.position.y <= wb.floor)
                     {
                         wb.landed = true;
-                        // 12-20 落地防穿模分离：对已有压缩集装箱和存活堆箱做水平推离，避免互相插进彼此体内
+                        // 12-20 落地防穿模分离：使用真实世界半径对已有压缩集装箱和存活堆箱做 3 轮水平推离，避免互相插进彼此体内
                         var p = wb.t.position;
-                        float minSep = Mathf.Max(wb.s0.x, wb.s0.z) * 0.055f + 0.028f * cityK;
+                        float myR = Mathf.Max(0.028f, wb.worldRad);
                         for (int pass = 0; pass < 3; pass++)
                         {
                             foreach (var other in wreckBoxes)
                             {
                                 if (other == wb || !other.landed || !other.t) continue;
                                 var d = p - other.t.position; d.y = 0f;
+                                float minSep = myR + Mathf.Max(0.028f, other.worldRad) + 0.008f;
                                 float dist = d.magnitude;
                                 if (dist < minSep)
                                 {
                                     var push = dist > 1e-4f ? d / dist : new Vector3(Mathf.Cos(i * 1.7f), 0f, Mathf.Sin(i * 1.7f));
-                                    p += push * (minSep - dist + 0.004f);
+                                    p += push * (minSep - dist + 0.006f);
                                 }
                             }
                             foreach (var bx in boxes)
                             {
                                 if (bx.gone || !bx.t) continue;
                                 var d = p - bx.t.position; d.y = 0f;
+                                float minSep = myR + Mathf.Max(bx.size.x, bx.size.z) * 0.52f + 0.006f;
                                 float dist = d.magnitude;
-                                if (dist < minSep * 0.9f)
+                                if (dist < minSep)
                                 {
                                     var push = dist > 1e-4f ? d / dist : Vector3.right;
-                                    p += push * (minSep * 0.9f - dist + 0.004f);
+                                    p += push * (minSep - dist + 0.006f);
                                 }
                             }
                         }
-                        // 明显压扁/压缩报废形变（高度压到 42%、横纵略挤胀），稳稳贴地不歪斜互插
-                        wb.t.localScale = new Vector3(wb.s0.x * 1.12f, wb.s0.y * 0.42f, wb.s0.z * 1.06f);
-                        p.y = wb.floor - wb.s0.y * 0.14f;
-                        wb.t.position = p;
+                        // 明显压扁/压缩报废形变（高度压到 44%、横纵略挤胀），先放平再用真实世界 bounds.min.y 精准贴合路面绝不埋入地底
+                        wb.t.localScale = new Vector3(wb.s0.x * 1.12f, wb.s0.y * 0.44f, wb.s0.z * 1.06f);
                         var eul = wb.t.eulerAngles;
                         wb.t.rotation = Quaternion.Euler(Random.Range(-2.5f, 2.5f), eul.y, Random.Range(-3.0f, 3.0f));
-                        // 受压后箱体略熏黑做旧，一眼区分不可再捡起的压缩报废箱
+                        p.y = wb.gy + 0.004f;
+                        wb.t.position = p;
                         var mr = wb.t.GetComponentInChildren<MeshRenderer>();
                         if (mr)
                         {
+                            mr.enabled = true;
+                            float dy = (wb.gy + 0.002f) - mr.bounds.min.y;
+                            p.y += dy;
+                            wb.t.position = p;
                             var mp = new MaterialPropertyBlock();
                             mr.GetPropertyBlock(mp);
                             mp.SetColor("_BaseColor", new Color(0.32f, 0.31f, 0.34f, 1f));

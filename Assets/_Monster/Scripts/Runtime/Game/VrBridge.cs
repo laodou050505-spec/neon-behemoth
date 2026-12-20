@@ -239,22 +239,28 @@ namespace Monster.Game
                 var nearGo = Place(hd, nearPos, Lv, "BridgeHeadNear", headMat);
                 var farGo = Place(hd, farPos, -Lv, "BridgeHeadFar", headMat);
                 HeadSign(nearGo); HeadSign(farGo);
-                // 12-18 补齐两座桥头堡屋顶机电间、女儿墙压顶与红色航空警示灯（消除光秃大白平顶，合并进桥段零新增 DrawCall）
+                // 12-20 桥头堡屋顶机电间、女儿墙压顶与红色航空警示灯挂到桥头堡本体下，桥头堡拆毁时同步随楼爆裂解体，不再浮空跟着桥面翻
                 var beacon = CityMaterials.Glow("#ff3838", 2.3f);
-                foreach (var (posH, si) in new[] { (nearPos, 0), (farPos, 4) })
+                void AddRoofBox(Transform parent, Vector3 wp, Vector3 sz, Material mat, string n)
                 {
-                    cur = si;
-                    // bridge_head 较低平顶区在离地约 15.8*S 处
+                    var rg = new GameObject(n); rg.transform.SetParent(parent, true);
+                    rg.transform.SetPositionAndRotation(wp, Quaternion.LookRotation(F, Vector3.up));
+                    rg.transform.localScale = sz;
+                    rg.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
+                    rg.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                }
+                foreach (var (posH, hGo) in new[] { (nearPos, nearGo), (farPos, farGo) })
+                {
+                    if (!hGo) continue;
                     float ry = posH.y + 15.8f * S;
                     var rp = new Vector3(posH.x, ry, posH.z);
-                    Box(rp - Lv * (1.2f * S), new Vector3(0.085f, 0.024f, 0.105f), concD);                       // 桥控机电房
-                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.024f, new Vector3(0.090f, 0.004f, 0.110f), steel); // 机电房压顶
-                    Box(rp + F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel);          // 空调冷机箱 1
-                    Box(rp - F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel);          // 空调冷机箱 2
-                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.028f, new Vector3(0.004f, 0.042f, 0.004f), steel); // 通讯天线杆
-                    Box(rp - Lv * (1.2f * S) + Vector3.up * 0.070f, new Vector3(0.008f, 0.008f, 0.008f), beacon);// 航空警示红灯
+                    AddRoofBox(hGo.transform, rp - Lv * (1.2f * S), new Vector3(0.085f, 0.024f, 0.105f), concD, "RoofRoom");
+                    AddRoofBox(hGo.transform, rp - Lv * (1.2f * S) + Vector3.up * 0.024f, new Vector3(0.090f, 0.004f, 0.110f), steel, "RoofCap");
+                    AddRoofBox(hGo.transform, rp + F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel, "RoofAC1");
+                    AddRoofBox(hGo.transform, rp - F * 0.075f - Lv * (2.6f * S), new Vector3(0.032f, 0.016f, 0.032f), steel, "RoofAC2");
+                    AddRoofBox(hGo.transform, rp - Lv * (1.2f * S) + Vector3.up * 0.028f, new Vector3(0.004f, 0.042f, 0.004f), steel, "RoofMast");
+                    AddRoofBox(hGo.transform, rp - Lv * (1.2f * S) + Vector3.up * 0.070f, new Vector3(0.008f, 0.008f, 0.008f), beacon, "RoofBeacon");
                 }
-                cur = 0;
             }
 
             // ── 路灯：两侧护栏内，每 0.32 米一盏（错开），灯臂伸向车道
@@ -347,19 +353,17 @@ namespace Monster.Game
             return n;
         }
 
-        /// <summary>12-20 近岸桥头堡摧毁：立刻让靠岸段 segs[0] 失稳落水，并把靠岸段/断口上的所有桥面车辆释放做重力坠落，彻底消除断桥与车辆悬空</summary>
-        bool headNearBroken;
+        /// <summary>12-20 全桥结构物理联动：近岸桥头堡/近岸桥墩毁→segs[0]塌；桥塔毁→segs[1]及塔上断索全坠海；对岸桥头堡/对岸桥墩毁→segs[4]塌；彻底杜绝任何悬空断桥/断索/汽车</summary>
+        bool headNearBroken, pylonSegFall, farSegFall;
         class DropCar { public Transform t; public Vector3 vel, spin; public bool splashed; }
         readonly List<DropCar> dropCars = new();
-        public void HeadNearDown()
+
+        void ReleaseCarsInRange(float a, float b)
         {
-            if (headNearBroken) return;
-            headNearBroken = true;
-            // 把靠岸段（L <= segs[1].b）所有桥面车辆转为自由落体翻滚坠海/坠地，绝不悬空
             for (int i = cars.Count - 1; i >= 0; i--)
             {
                 var c = cars[i];
-                if (c.L > segs[1].b + 0.15f) continue;
+                if (c.L < a || c.L > b) continue;
                 if (c.t)
                 {
                     c.t.SetParent(transform, true);
@@ -367,6 +371,40 @@ namespace Monster.Game
                 }
                 cars.RemoveAt(i);
             }
+        }
+
+        void CollapseSeg(int idx, Vector3 freeDir)
+        {
+            if (segs == null || idx < 0 || idx >= segs.Length) return;
+            var sg = segs[idx];
+            if (sg == null || sg.gone || sg.angV > 0f) return;
+            var ax = Vector3.Cross(freeDir, Vector3.down).normalized;
+            if (ax.sqrMagnitude < 1e-4f) ax = F;
+            if (Vector3.Dot(Quaternion.AngleAxis(5, ax) * freeDir, Vector3.down) < 0) ax = -ax;
+            sg.axis = ax;
+            sg.tip = P(idx == 3 || idx == 4 ? sg.a : sg.b, 0, -Depth);
+            sg.angV = 24f;
+            // 12-20 同步绷断锚点落在本桥段上的所有斜拉索（如 segs[0] 边跨塌陷时彻底断开边跨拉索，绝不悬空斜插水面）
+            foreach (var cb in cables)
+            {
+                if (cb.broken) continue;
+                float Lf = Vector3.Dot(cb.foot - C, Lv);
+                if (SegOf(Lf) == idx) Snap(cb, Vector3.Lerp(cb.foot, cb.top, 0.35f), false);
+            }
+            foreach (var h in halves)
+            {
+                if (!h.t) continue;
+                bool match = h.seg == idx || (idx == 1 && h.seg == -1);
+                if (match && !h.frozen) { h.frozen = true; h.t.SetParent(sg.holder, true); }
+            }
+            ReleaseCarsInRange(sg.a - 0.10f, sg.b + 0.10f);
+        }
+
+        public void HeadNearDown()
+        {
+            if (headNearBroken) return;
+            headNearBroken = true;
+            CollapseSeg(0, Lv);
             // 联动摧毁边跨两座水域辅助桥墩入水
             var br = GetComponentInChildren<VrBreakable>();
             if (br)
@@ -377,22 +415,34 @@ namespace Monster.Game
                     if (pier) br.HitArea(pier.position + Vector3.up * 0.06f, 0.14f, 10, 0);
                 }
             }
-            // 启动边跨 segs[0] 失稳倾倒落水
-            if (segs[0] != null && !segs[0].gone)
+        }
+
+        /// <summary>12-20 对岸桥头堡或对岸水域桥墩被毁：segs[4] 失去支撑翻折入海并释放其上车辆</summary>
+        public void FarDown()
+        {
+            if (farSegFall) return;
+            farSegFall = true;
+            CollapseSeg(4, -Lv);
+            var br = GetComponentInChildren<VrBreakable>();
+            if (br)
             {
-                segs[0].axis = F;
-                segs[0].tip = P(segs[0].a);
-                segs[0].angV = 22f;
+                var pier2 = transform.Find("BridgePier_2");
+                if (pier2) br.HitArea(pier2.position + Vector3.up * 0.06f, 0.14f, 10, 0);
             }
         }
 
-        /// <summary>12-17 桥塔被打倒（SceneryBreak）：塔一歪，主跨的索一根接一根崩（够 MainBreak 根就走原来的塌桥流程）</summary>
+        /// <summary>12-20 桥塔被打倒（SceneryBreak）：主跨/边跨拉索立即连环绷断，且塔区桥面 segs[1] 失去塔体支撑立刻翻折坠海，绝不留悬空桥段与悬空钢索</summary>
         public void PylonDown()
         {
+            if (!pylonSegFall)
+            {
+                pylonSegFall = true;
+                CollapseSeg(1, Lv);
+            }
             if (cstate >= 3) return;
             float d = 0;
             foreach (int span in new[] { 1, 0 })   // 先崩主跨（够数就塌桥），再崩边跨（塔没了，边跨的索也没处挂）
-                foreach (var cb in cables) if (!cb.broken && cb.span == span) { var c2 = cb; d += 0.05f; StartCoroutine(SnapLater(c2, d)); }
+                foreach (var cb in cables) if (!cb.broken && cb.span == span) { var c2 = cb; d += 0.03f; StartCoroutine(SnapLater(c2, d)); }
         }
         System.Collections.IEnumerator SnapLater(Cable c, float t) { yield return new WaitForSeconds(t); if (!c.broken) Snap(c, Vector3.Lerp(c.foot, c.top, 0.7f), false); }
         public float WaterY => waterY;
@@ -447,15 +497,23 @@ namespace Monster.Game
             c.broken = true; c.r.enabled = false;
             var d = c.top - c.foot; float len = d.magnitude, s = Mathf.Clamp(Vector3.Dot(at - c.foot, d) / (len * len), 0.08f, 0.92f);
             Vector3 sx = F * (c.side == 0 ? 1 : -1), sy = Lv * (c.span == 0 ? -1 : 1);
-            // 上半截：挂在塔上的锚块，回弹缩短后朝下偏外垂着（往外、往跨中偏，避开往下张开的塔腿）
-            var up = MakeHalf(c.top, -d / len, len * (1 - s));
-            up.target = (Vector3.down + sx * 0.4f + sy * 0.3f).normalized; up.lenT = Mathf.Min(up.len * 0.3f, 0.3f);
-            up.w = Vector3.Cross(up.dir, up.target).normalized * 260f;   // 断那一下往外抽（度/秒）
-            // 下半截：锚在护栏顶，甩过护栏往外垂下去（不碰桥面、够不到水）
+            // 上半截：若桥塔仍完好则挂在塔锚块晃动；桥塔已倒则不再空中凭空留断索
+            if (!pylonSegFall)
+            {
+                var up = MakeHalf(c.top, -d / len, len * (1 - s));
+                up.target = (Vector3.down + sx * 0.4f + sy * 0.3f).normalized; up.lenT = Mathf.Min(up.len * 0.3f, 0.3f);
+                up.w = Vector3.Cross(up.dir, up.target).normalized * 260f;   // 断那一下往外抽（度/秒）
+            }
+            // 下半截：若所在桥段尚未沉海才生成，否则直接入水不悬空
             float Lf = Vector3.Dot(c.foot - C, Lv);
-            var lo = MakeHalf(c.foot, d / len, len * s);
-            lo.target = (Vector3.down * 0.8f + sx).normalized; lo.lenT = Mathf.Min(lo.len * 0.3f, H(Lf) * 0.55f, 0.12f);
-            lo.w = Vector3.Cross(lo.dir, lo.target).normalized * 320f; lo.seg = SegOf(Lf);
+            int si = SegOf(Lf);
+            if (segs == null || !segs[si].gone)
+            {
+                var lo = MakeHalf(c.foot, d / len, len * s);
+                lo.target = (Vector3.down * 0.8f + sx).normalized; lo.lenT = Mathf.Min(lo.len * 0.3f, H(Lf) * 0.55f, 0.12f);
+                lo.w = Vector3.Cross(lo.dir, lo.target).normalized * 320f; lo.seg = si;
+                if (segs != null && segs[si].angV > 0f) { lo.frozen = true; lo.t.SetParent(segs[si].holder, true); }
+            }
             if (view)
             {
                 view.Sparks(at, big ? 12 : 5, new Color(0.75f, 0.98f, 1f), big ? 0.3f : 0.18f);
@@ -479,8 +537,13 @@ namespace Monster.Game
         }
         void UpdateHalves(float dt)
         {
-            foreach (var h in halves)
+            for (int hi = halves.Count - 1; hi >= 0; hi--)
             {
+                var h = halves[hi];
+                if (!h.t) { halves.RemoveAt(hi); continue; }
+                // 12-20 所属桥段或桥塔已沉海：立即清理残索，绝不允许一根钢索浮在半空
+                bool parentGone = (h.seg >= 0 && segs != null && segs[h.seg].gone) || (h.seg == -1 && pylonSegFall && segs != null && segs[1].gone);
+                if (parentGone) { Destroy(h.t.gameObject); halves.RemoveAt(hi); continue; }
                 if (h.frozen) continue;
                 if (h.flash > 0 && (h.flash -= dt) <= 0) h.t.GetComponent<MeshRenderer>().sharedMaterial = cableOff;   // 闪白 → 熄灭（断了就没电）
                 h.age += dt;
@@ -630,8 +693,10 @@ namespace Monster.Game
             }
             UpdateHalves(dt);
             UpdateCollapse(dt);
-            // 12-20 靠岸桥头堡摧毁后：边跨 segs[0] 随重力倾倒落水，自由落体车辆真实翻滚坠海/坠地
+            // 12-20 跨海大桥各非主跨段（近岸 segs[0]、塔区 segs[1]、对岸 segs[4]）失去桥头堡/桥塔/桥墩支撑时全部重力翻折落海
             if (headNearBroken && segs[0] != null && !segs[0].gone) { FallSeg(segs[0], dt); PoseSeg(segs[0]); }
+            if (pylonSegFall && segs[1] != null && !segs[1].gone) { FallSeg(segs[1], dt); PoseSeg(segs[1]); }
+            if (farSegFall && segs[4] != null && !segs[4].gone) { FallSeg(segs[4], dt); PoseSeg(segs[4]); }
             for (int di = dropCars.Count - 1; di >= 0; di--)
             {
                 var dc = dropCars[di];
@@ -642,22 +707,34 @@ namespace Monster.Game
                 if (!dc.splashed && dc.t.position.y <= waterY)
                 {
                     dc.splashed = true;
-                    Splash(new Vector3(dc.t.position.x, waterY, dc.t.position.z), 0.055f);
+                    Splash(new Vector3(dc.t.position.x, waterY, dc.t.position.z), 0.065f);
                 }
                 if (dc.t.position.y < waterY - 0.15f) { Destroy(dc.t.gameObject); dropCars.RemoveAt(di); }
             }
-            float ring = CarL1 - CarL0, gapA = headNearBroken ? segs[1].a - 0.08f : segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;
+            float ring = CarL1 - CarL0, gapA = headNearBroken ? segs[0].a : (pylonSegFall ? segs[1].a - 0.06f : segs[2].a - 0.06f), gapB = farSegFall ? segs[4].b : segs[3].b + 0.06f;
             if (Traffic.Halt) bridgeHaltT += dt; else bridgeHaltT = 0;
-            for (int ci = 0; ci < cars.Count; ci++)
+            for (int ci = cars.Count - 1; ci >= 0; ci--)
             {
                 var c = cars[ci];
+                int si = SegOf(c.L);
+                bool deckLost = (si == 0 && headNearBroken) || (si == 1 && pylonSegFall) || (si == 4 && farSegFall) || ((si == 2 || si == 3) && cstate >= 3) || segs[si].gone || segs[si].angV > 0f;
+                if (deckLost)
+                {
+                    if (c.t)
+                    {
+                        c.t.SetParent(transform, true);
+                        dropCars.Add(new DropCar { t = c.t, vel = Lv * (c.dir * Mathf.Max(0.08f, c.v)) + Vector3.up * 0.04f, spin = new Vector3(Random.Range(-4f, 4f), Random.Range(-2f, 2f), Random.Range(-5f, 5f)) });
+                    }
+                    cars.RemoveAt(ci);
+                    continue;
+                }
                 float target = speed;
                 if (cstate == 1 || cstate == 2 || (Traffic.Halt && bridgeHaltT > 1.8f + (ci % 6) * 0.45f)) target = 0;
                 else
                 {
                     float ahead = 9;
                     foreach (var o in cars) if (o != c && o.dir == c.dir) { float d = Mathf.Repeat((o.L - c.L) * c.dir, ring); if (d > 1e-4f) ahead = Mathf.Min(ahead, d); }
-                    if (cstate >= 3)
+                    if (cstate >= 3 || pylonSegFall || headNearBroken || farSegFall)
                     {
                         if (c.dir > 0 && c.L < gapA) ahead = Mathf.Min(ahead, gapA - c.L + 0.05f);
                         if (c.dir < 0 && c.L > gapB) ahead = Mathf.Min(ahead, c.L - gapB + 0.05f);

@@ -653,9 +653,186 @@ namespace Monster.Game
         }
         readonly List<Car>[] laneCars = { new(), new(), new(), new() };
         float carHaltT;
+        /// <summary>12-20 失稳坠落的高架汽车与轻轨车厢：真实受重力坠地、落地平放微压扁，并做多轮防穿模水平分离，绝不悬浮半空也不穿插残骸</summary>
+        class FallingVehicle { public Transform t; public Vector3 vel, spin; public float halfH, rad; public bool landed, isTrain; }
+        readonly List<FallingVehicle> fallVehicles = new();
+        int landedSpans;
+
+        bool ArcNear(float a, float b, float tol)
+        {
+            if (Mathf.Abs(a - b) <= tol) return true;
+            if (!Loop || Length <= 1e-4f) return false;
+            float d = Mathf.Abs(Mathf.Repeat(a, Length) - Mathf.Repeat(b, Length));
+            return Mathf.Min(d, Length - d) <= tol;
+        }
+        bool ArcInSpan(float s, Span sp, float pad)
+        {
+            if (s >= sp.s0 - pad && s <= sp.s1 + pad) return true;
+            if (!Loop || Length <= 1e-4f) return false;
+            float s2 = s + Length;
+            return s2 >= sp.s0 - pad && s2 <= sp.s1 + pad;
+        }
+        bool LostPierAt(float s)
+        {
+            foreach (var pier in cityPiers)
+                if (pier.gone && ArcNear(pier.s, s, 0.06f)) return true;
+            return false;
+        }
+        bool HasDeckAt(float s)
+        {
+            if (At(s).y - groundY < 0.08f) return true;
+            foreach (var sp in spans)
+            {
+                if (!ArcInSpan(s, sp, 0.015f)) continue;
+                return !sp.taken && sp.state <= 1;
+            }
+            return true;
+        }
+        bool PierStillNeeded(PierObj pier)
+        {
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.state > 0 || sp.taken) continue;
+                if (ArcNear(sp.s0, pier.s, 0.06f) || ArcNear(sp.s1, pier.s, 0.06f)) return true;
+            }
+            return false;
+        }
+        void DropTrainCar(Train tr, TrainCar tc, Vector3 extraVel)
+        {
+            if (tc == null || tc.taken || tc.fallen || !tc.t) return;
+            tc.fallen = true;
+            if (tc.r) tc.r.enabled = true;
+            tc.t.SetParent(transform, true);
+            var dirV = tc.t.forward * Mathf.Clamp(tr != null ? tr.v : 0.1f, 0.05f, 0.45f);
+            fallVehicles.Add(new FallingVehicle
+            {
+                t = tc.t,
+                vel = dirV + extraVel + new Vector3(Random.Range(-0.08f, 0.08f), 0.02f, Random.Range(-0.08f, 0.08f)),
+                spin = new Vector3(Random.Range(-3.2f, 3.2f), Random.Range(-1.8f, 1.8f), Random.Range(-4.0f, 4.0f)),
+                halfH = 0.026f,
+                rad = 0.138f,
+                isTrain = true,
+            });
+        }
+        void DropRoadCar(Car c, Vector3 extraVel)
+        {
+            if (c == null || c.gone || carMeshes.Count == 0) return;
+            c.gone = true;
+            var g = new GameObject("DroppedViaductCar"); g.transform.SetParent(transform, true);
+            var T2 = Tan(c.s); var lat = Vector3.Cross(Vector3.up, T2).normalized;
+            g.transform.SetPositionAndRotation(At(c.s) + lat * c.off, Quaternion.LookRotation(T2 * c.dir, Vector3.up));
+            g.AddComponent<MeshFilter>().sharedMesh = carMeshes[c.mesh];
+            g.AddComponent<MeshRenderer>().sharedMaterial = carNear;
+            fallVehicles.Add(new FallingVehicle
+            {
+                t = g.transform,
+                vel = T2 * (c.dir * Mathf.Clamp(c.v, 0.04f, 0.25f)) + extraVel + new Vector3(Random.Range(-0.08f, 0.08f), 0.02f, Random.Range(-0.08f, 0.08f)),
+                spin = new Vector3(Random.Range(-4.5f, 4.5f), Random.Range(-2.5f, 2.5f), Random.Range(-5.0f, 5.0f)),
+                halfH = 0.014f,
+                rad = 0.048f,
+                isTrain = false,
+            });
+        }
+        void TickFallVehicles(float dt)
+        {
+            if (fallVehicles.Count == 0 || dt <= 0f) return;
+            for (int i = fallVehicles.Count - 1; i >= 0; i--)
+            {
+                var fv = fallVehicles[i];
+                if (!fv.t) { fallVehicles.RemoveAt(i); continue; }
+                if (fv.landed) continue;
+                fv.vel.y -= 2.2f * dt;
+                fv.t.position += fv.vel * dt;
+                fv.t.Rotate(fv.spin * (dt * Mathf.Rad2Deg), Space.World);
+                if (fv.t.position.y <= groundY + fv.halfH)
+                {
+                    fv.landed = true;
+                    float yaw = fv.t.eulerAngles.y;
+                    float roll = fv.isTrain ? Random.Range(-10f, 10f) : Random.Range(-6f, 6f);
+                    var pos = new Vector3(fv.t.position.x, groundY + (fv.isTrain ? 0.004f : 0.003f), fv.t.position.z);
+                    fv.t.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, roll));
+                    var sc = fv.t.localScale;
+                    fv.t.localScale = new Vector3(sc.x * 1.04f, sc.y * 0.86f, sc.z * 1.02f);
+                    // 4 轮水平防穿模分离：优先沿道路切线疏散，严禁推入路边街区建筑、残楼核心筒、已塌高架板与现存桥墩
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        for (int j = 0; j < fallVehicles.Count; j++)
+                        {
+                            if (j == i || !fallVehicles[j].landed || !fallVehicles[j].t) continue;
+                            var d = pos - fallVehicles[j].t.position; d.y = 0f;
+                            float minD = fv.rad + fallVehicles[j].rad;
+                            float dist = d.magnitude;
+                            if (dist < minD)
+                            {
+                                var dir = dist > 1e-4f ? d / dist : new Vector3(Mathf.Cos(i * 1.7f), 0f, Mathf.Sin(i * 1.7f));
+                                pos += dir * (minD - dist + 0.010f);
+                            }
+                        }
+                        foreach (var sp in spans)
+                        {
+                            if (!sp.city || sp.state != 4 || sp.taken) continue;
+                            var a = new Vector3(sp.hinge.x, groundY, sp.hinge.z);
+                            var b = new Vector3(sp.drop.x, groundY, sp.drop.z);
+                            var ab = b - a;
+                            float t = Mathf.Clamp01(Vector3.Dot(pos - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude));
+                            var q = a + ab * t;
+                            var d = pos - q; d.y = 0f;
+                            float minD = HalfW + fv.rad * 0.72f;
+                            float dist = d.magnitude;
+                            if (dist < minD)
+                            {
+                                var dir = dist > 1e-4f ? d / dist : Vector3.Cross(Vector3.up, ab.normalized);
+                                if (dir.sqrMagnitude < 1e-4f) dir = R;
+                                pos += dir.normalized * (minD - dist + 0.010f);
+                            }
+                        }
+                        foreach (var pier in cityPiers)
+                        {
+                            if (pier.gone) continue;
+                            var d = pos - pier.pos; d.y = 0f;
+                            float minD = 0.032f + fv.rad;
+                            float dist = d.magnitude;
+                            if (dist < minD)
+                            {
+                                var dir = dist > 1e-4f ? d / dist : R;
+                                pos += dir * (minD - dist + 0.008f);
+                            }
+                        }
+                        if (game != null && game.city != null)
+                        {
+                            foreach (var b in game.city.buildings)
+                            {
+                                // 无论楼是否已塌（含底座废墟与电梯核心筒），一律避开建筑地基投影，让坠落车厢稳稳停在马路上绝不穿插建筑
+                                var d = pos - b.Base; d.y = 0f;
+                                float minD = Mathf.Max(b.fw, b.fd) * 0.62f + fv.rad * 0.78f;
+                                float dist = d.magnitude;
+                                if (dist < minD)
+                                {
+                                    var dir = dist > 1e-4f ? d / dist : R;
+                                    pos += dir * (minD - dist + 0.012f);
+                                }
+                            }
+                        }
+                    }
+                    fv.t.position = pos;
+                    var mr = fv.t.GetComponentInChildren<MeshRenderer>();
+                    if (mr) { pos.y += (groundY + 0.003f) - mr.bounds.min.y; fv.t.position = pos; }
+                    if (view)
+                    {
+                        view.Sparks(pos + Vector3.up * 0.02f, fv.isTrain ? 10 : 6, new Color(1f, 0.78f, 0.40f), 0.25f);
+                        view.AddDust(pos + Vector3.up * 0.01f, fv.isTrain ? 0.065f : 0.04f);
+                    }
+                    MonsterAudio.Play("sfx_smash", pos, fv.isTrain ? 0.65f : 0.45f, fv.isTrain ? 0.78f : 0.95f);
+                }
+            }
+        }
+
         void TickCars(float dt)
         {
             if (cars.Count == 0) return;
+            // 12-20 无论车流是否处于战时停运态，只要脚下高架桥被拆/被拎走，桥面汽车必须立刻受重力坠落，绝不悬浮半空
+            foreach (var c in cars)
+                if (!c.gone && !HasDeckAt(c.s)) DropRoadCar(c, Vector3.zero);
             if (Traffic.Halt) { carHaltT += dt; if (carHaltT > 6.0f) return; } else carHaltT = 0;   // 12-18 战时高架车流乱完刹停成堵死车龙
             float L = Length;
             foreach (var l in laneCars) l.Clear();
@@ -803,7 +980,7 @@ namespace Monster.Game
             {
                 view.Sparks(pier.pos + Vector3.up * 0.04f, 12, new Color(1f, 0.82f, 0.45f), 0.32f);
                 view.AddDust(pier.pos + Vector3.up * 0.015f, 0.055f);
-                view.AddGenericRubbleBase(pier.pos, 0.056f, 0.056f, new Color(0.50f, 0.50f, 0.54f), false);
+                view.AddGenericRubbleBase(pier.pos, 0.056f, 0.056f, new Color(0.50f, 0.50f, 0.54f), false, true);
             }
             MonsterAudio.Play("sfx_collapse", pier.pos, 0.6f, 1.15f);
             if (collapseAbove)
@@ -811,7 +988,7 @@ namespace Monster.Game
                 foreach (var sp in spans)
                 {
                     if (!sp.city || sp.state > 0 || sp.taken) continue;
-                    if (Mathf.Abs(sp.s0 - pier.s) < 0.08f || Mathf.Abs(sp.s1 - pier.s) < 0.08f)
+                    if (ArcNear(sp.s0, pier.s, 0.08f) || ArcNear(sp.s1, pier.s, 0.08f))
                         Damage(sp, At(pier.s), Vector3.down, sp.hp);
                 }
             }
@@ -819,11 +996,13 @@ namespace Monster.Game
 
         void CrushPiersUnderSpan(Span sp)
         {
+            // 12-20 精准工程力学：只压碎跨中柱子或两端都已没桥（不再支撑任何完好邻跨）的孤立桥墩；若柱子还在撑着邻跨则保留，而一旦柱子没了邻跨必自动垮塌
             foreach (var pier in cityPiers)
             {
                 if (pier.gone) continue;
-                bool touches = (pier.s >= sp.s0 - 0.08f && pier.s <= sp.s1 + 0.08f);
-                if (touches) CrushPier(pier, false);
+                bool touches = ArcInSpan(pier.s, sp, 0.08f);
+                if (!touches) continue;
+                if (!PierStillNeeded(pier)) CrushPier(pier, false);
             }
         }
 
@@ -916,29 +1095,27 @@ namespace Monster.Game
             // 支点换到铰点
             var hold = sp.holder.position; sp.pivot.position = sp.hinge; sp.holder.position = hold;
             sp.p2 = sp.pivot.position; sp.q2 = sp.pivot.rotation;
-            // 最终躺在马路上：整跨落到地面、绕桥轴歪一点
-            sp.pEnd = sp.hinge + Vector3.down * (sp.hinge.y - groundY - 0.002f);
-            float roll = Random.Range(-6f, 6f); var T = (sp.drop - sp.hinge).normalized;
-            sp.qEnd = Quaternion.AngleAxis(roll, T) * Quaternion.AngleAxis(Mathf.Atan2(0.004f, len) * Mathf.Rad2Deg, sp.axis);
+            // 最终实实在在躺在马路表面（含箱梁底厚 Depth 与防重叠微错层，绝不半身插进地底或互闪穿模）
+            float yRest = groundY + Depth + 0.004f + (landedSpans % 5) * 0.002f;
+            landedSpans++;
+            sp.pEnd = sp.hinge + Vector3.down * Mathf.Max(0f, sp.hinge.y - yRest);
+            float roll = Random.Range(-4f, 4f); var T = (sp.drop - sp.hinge).normalized;
+            sp.qEnd = Quaternion.AngleAxis(roll, T) * Quaternion.AngleAxis(Mathf.Atan2(0.003f, len) * Mathf.Rad2Deg, sp.axis);
             MonsterAudio.Play("sfx_creak", (a + b) * 0.5f, 0.75f, 0.85f);
+            // 12-20 桥跨塌陷时，其上轻轨车厢与汽车脱离轨道进入独立自由落体，落地后自动防穿模分离
             foreach (var tr in trains) foreach (var tc in tr.cars)
             {
                 if (tc.taken || tc.fallen || !tc.t) continue;
                 float cs = Wrap(tr.s - tr.dir * tc.idx * CarPitch);
-                if (cs < sp.s0 - 0.05f || cs > sp.s1 + 0.05f) continue;
-                tc.fallen = true; tc.t.SetParent(sp.holder, true); sp.riders.Add(tc.t); Derail(tr, tc.t.position, false);
+                if (!ArcInSpan(cs, sp, 0.05f)) continue;
+                Derail(tr, tc.t.position, false);
+                DropTrainCar(tr, tc, Vector3.up * 0.04f);
             }
             if (game != null) game.AddRage(Cfg.RageMax * 0.08f);
-            // 这一跨上的车：挂到跨上一起掉（转成普通物体）
             foreach (var c in cars)
             {
-                if (c.gone || c.s < sp.s0 || c.s > sp.s1) continue;
-                c.gone = true;
-                var g = new GameObject("ViaductCar"); g.transform.SetParent(sp.holder, true);
-                var T2 = Tan(c.s); var lat = Vector3.Cross(Vector3.up, T2).normalized;
-                g.transform.SetPositionAndRotation(At(c.s) + lat * c.off, Quaternion.LookRotation(T2 * c.dir, Vector3.up));
-                g.AddComponent<MeshFilter>().sharedMesh = carMeshes[c.mesh]; g.AddComponent<MeshRenderer>().sharedMaterial = carNear;
-                sp.riders.Add(g.transform);
+                if (c.gone || !ArcInSpan(c.s, sp, 0.03f)) continue;
+                DropRoadCar(c, Vector3.up * 0.03f);
             }
         }
         const float TWarn = 0.8f, TTilt = 0.55f, TFall = 0.45f;
@@ -947,8 +1124,16 @@ namespace Monster.Game
             foreach (var sp in spans)
             {
                 if (!sp.city) continue;
-                if (sp.state == 0)
+                if (sp.state == 0 && !sp.taken)
                 {
+                    // 12-20 物理支撑实时守卫：只要高架桥跨任意一端失去桥墩柱子，立刻失稳重力垮塌，杜绝无柱桥跨飘在天上
+                    bool lost0 = LostPierAt(sp.s0), lost1 = LostPierAt(sp.s1);
+                    if (lost0 || lost1)
+                    {
+                        sp.hp = 0;
+                        StartCollapse(sp, lost0 ? At(sp.s0) : At(sp.s1));
+                        continue;
+                    }
                     if (sp.shake > 0) { sp.shake = Mathf.Max(0, sp.shake - dt * 4); float a = Mathf.Sin(Time.time * 70) * 0.0012f * sp.shake; sp.holder.localPosition = -sp.pivot.position + Vector3.up * a; }
                     continue;
                 }
@@ -1079,6 +1264,17 @@ namespace Monster.Game
             float L = Length;
             foreach (var tr in trains)
             {
+                // 12-20 轻轨车厢悬空守卫：无论正常行驶、战时停运还是脱轨冲刺，只要脚下高架桥已塌/被拎走，该节车厢立刻自由落体砸向马路，绝不悬浮半空
+                foreach (var c in tr.cars)
+                {
+                    if (c.taken || c.fallen || !c.t) continue;
+                    float cs = Wrap(tr.s - tr.dir * c.idx * CarPitch);
+                    if (!HasDeckAt(cs))
+                    {
+                        Derail(tr, c.t.position, false);
+                        DropTrainCar(tr, c, Vector3.zero);
+                    }
+                }
                 if (tr.derailed)
                 {
                     if (tr.derailT >= 0 && tr.derailT < 0.85f)
@@ -1182,13 +1378,13 @@ namespace Monster.Game
             if (sp == null) return null;
             sp.taken = true; sp.state = 4;
             if (sp.obs != null) { Traffic.Obstacles.Remove(sp.obs); sp.obs = null; }
-            // 让桥面上的车随被拎起的桥跨甩脱坠落
-            foreach (var rc in cars) if (!rc.gone && rc.s >= sp.s0 && rc.s <= sp.s1) rc.gone = true;
+            // 12-20 拎起高架桥跨时：桥面上的汽车与轻轨车厢全部真实转为自由落体砸向马路并防穿模分离，绝不原地冻结悬空
+            foreach (var rc in cars) if (!rc.gone && ArcInSpan(rc.s, sp, 0.03f)) DropRoadCar(rc, Vector3.up * 0.05f);
             foreach (var tr2 in trains) foreach (var tc in tr2.cars)
                 if (!tc.taken && !tc.fallen && tc.t)
                 {
                     float cs = Wrap(tr2.s - tr2.dir * tc.idx * CarPitch);
-                    if (cs >= sp.s0 - 0.05f && cs <= sp.s1 + 0.05f) { tc.fallen = true; Derail(tr2, tc.t.position, false); }
+                    if (ArcInSpan(cs, sp, 0.05f)) { Derail(tr2, tc.t.position, false); DropTrainCar(tr2, tc, Vector3.up * 0.06f); }
                 }
             CrushPiersUnderSpan(sp);
             var grabRoot = new GameObject("GrabbedViaductSpan").transform;
@@ -1223,6 +1419,7 @@ namespace Monster.Game
             TickCars(dt);
             DrawCars();
             TickTrains(dt);
+            TickFallVehicles(dt);
         }
         void OnDestroy() { foreach (var sp in spans) if (sp.obs != null) Traffic.Obstacles.Remove(sp.obs); }
 

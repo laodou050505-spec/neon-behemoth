@@ -143,29 +143,29 @@ namespace Monster.Game
             var mug = NeonKit.Tex("mugshot");
             if (mug)
             {
-                var pm = NeonKit.Mat(Color.white, 3153); pm.mainTexture = mug;
+                var pm = NeonKit.Mat(Color.white, 3023); pm.mainTexture = mug;
                 float ph = H - 0.05f, pw = ph * mug.width / Mathf.Max(1f, mug.height); posterR = -W / 2 + Pad + 0.004f + pw;
                 var poster = NeonKit.Shape(wanted, "Poster", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2, -0.0015f), pm);
                 poster.localScale = new Vector3(pw, ph, 1); poster.localRotation = Quaternion.identity;
                 var tape = NeonKit.Tex("tape_b");
-                if (tape) { var tm = NeonKit.Mat(Color.white, 3154); tm.mainTexture = tape; float th = 0.012f, tw = th * tape.width / Mathf.Max(1f, tape.height); var tq = NeonKit.Shape(wanted, "Tape", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2 + ph / 2 - 0.001f, -0.002f), tm); tq.localScale = new Vector3(tw, th, 1); tq.localRotation = Quaternion.Euler(0, 0, 6); }
+                if (tape) { var tm = NeonKit.Mat(Color.white, 3024); tm.mainTexture = tape; float th = 0.012f, tw = th * tape.width / Mathf.Max(1f, tape.height); var tq = NeonKit.Shape(wanted, "Tape", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2 + ph / 2 - 0.001f, -0.002f), tm); tq.localScale = new Vector3(tw, th, 1); tq.localRotation = Quaternion.Euler(0, 0, 6); }
             }
-            // 右半区：三行（标题 / 星灯 / 体力条），整组左右居中
+            // 右半区：三行（标题 / 星灯 / 体力条），整组左右居中（12-20 全套牌面队列 3021..3026，低于 UI 纸页 3100+，受前景物体正常遮挡）
             float rx0 = posterR + 0.02f, rx1 = W / 2 - Pad, gx = (rx0 + rx1) / 2;
-            wantedLabel = NeonKit.Text(wanted, new Vector3(gx, Y0 + H - 0.042f, -0.0015f), 30, new Color(1f, 0.36f, 0.72f), 3153);
-            NeonKit.SetText(wantedLabel, "通缉", 3153);
-            wantedLabel.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); wantedLabel.fontMaterial.renderQueue = 3153;
+            wantedLabel = NeonKit.Text(wanted, new Vector3(gx, Y0 + H - 0.042f, -0.0015f), 30, new Color(1f, 0.36f, 0.72f), 3023);
+            NeonKit.SetText(wantedLabel, "通缉", 3023);
+            wantedLabel.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); wantedLabel.fontMaterial.renderQueue = 3023;
             wantedLabel.outlineWidth = 0.22f; wantedLabel.outlineColor = new Color32(20, 12, 30, 255);
             wantedLabel.transform.localRotation = Quaternion.identity;
-            for (int i = 0; i < 5; i++) beacons.Add(Billboard.Lamp(wanted, new Vector3(gx + (i - 2) * 0.031f, Y0 + H * 0.47f, -0.0015f), 0.02f, 3152));
-            hpBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.036f, -0.0015f), rx1 - rx0, 0.013f, 3152);
-            rageBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.02f, -0.0015f), rx1 - rx0, 0.008f, 3152, true);
+            for (int i = 0; i < 5; i++) beacons.Add(Billboard.Lamp(wanted, new Vector3(gx + (i - 2) * 0.031f, Y0 + H * 0.47f, -0.0015f), 0.02f, 3022));
+            hpBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.036f, -0.0015f), rx1 - rx0, 0.013f, 3022);
+            rageBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.02f, -0.0015f), rx1 - rx0, 0.008f, 3022, true);
             // 12-19 加大核打击数码屏与字号（0.21×0.038，字号 22）+ 左右两盏警示红灯（最后 30 秒呼吸红闪）
-            NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.21f, 0.038f, 0.007f), new Vector3(0, Y0 - 0.044f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3151));
-            nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.044f, -0.0325f), 22, new Color(1f, 0.28f, 0.34f), 3153);
-            nukeText.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); nukeText.fontMaterial.renderQueue = 3153;
-            nukeLamps[0] = Billboard.Lamp(wanted, new Vector3(-0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3152);
-            nukeLamps[1] = Billboard.Lamp(wanted, new Vector3(0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3152);
+            NeonKit.Shape(wanted, "NukeBox", NeonKit.RoundRect(0.21f, 0.038f, 0.007f), new Vector3(0, Y0 - 0.044f, -0.031f), NeonKit.Mat(new Color(0.05f, 0.03f, 0.06f), 3021));
+            nukeText = NeonKit.Text(wanted, new Vector3(0, Y0 - 0.044f, -0.0325f), 22, new Color(1f, 0.28f, 0.34f), 3023);
+            nukeText.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); nukeText.fontMaterial.renderQueue = 3023;
+            nukeLamps[0] = Billboard.Lamp(wanted, new Vector3(-0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3022);
+            nukeLamps[1] = Billboard.Lamp(wanted, new Vector3(0.092f, Y0 - 0.044f, -0.0325f), 0.014f, 3022);
             BuildGoalTags(Y0);
         }
         TextMeshPro nukeText; HpBar rageBar; int lastSec = -99; readonly Material[] nukeLamps = new Material[2];
@@ -189,8 +189,8 @@ namespace Monster.Game
                 (new Vector3(0.176f, hangTop, -0.03f), 0.028f, 2f),
                 (new Vector3(0.004f, Y0 - 0.044f - 0.019f, -0.033f), 0.020f, -1.5f),   // 数码屏底边
             };
-            var chainM = NeonKit.Mat(new Color(0.42f, 0.44f, 0.55f), 3150);
-            var rimM = NeonKit.Mat(new Color(0.55f, 0.57f, 0.7f), 3150);
+            var chainM = NeonKit.Mat(new Color(0.42f, 0.44f, 0.55f), 3020);
+            var rimM = NeonKit.Mat(new Color(0.55f, 0.57f, 0.7f), 3020);
             for (int i = 0; i < game.goals.list.Count && i < spots.Count; i++)
             {
                 var (hang, drop, tilt) = spots[i]; var g = game.goals.list[i];
@@ -205,11 +205,11 @@ namespace Monster.Game
                     c.localRotation = Quaternion.FromToRotation(Vector3.up, d);
                 }
                 NeonKit.Shape(t.plate, "Rim", NeonKit.RoundRect(TW + 0.004f, TH + 0.004f, 0.006f), new Vector3(0, 0, 0.0006f), rimM);
-                t.board = NeonKit.Mat(NeonKit.Board, 3151);
+                t.board = NeonKit.Mat(NeonKit.Board, 3021);
                 NeonKit.Shape(t.plate, "Board", NeonKit.RoundRect(TW, TH, 0.005f), Vector3.zero, t.board);
-                foreach (int sx in new[] { -1, 1 }) NeonKit.Shape(t.plate, "Hole", NeonKit.RoundRect(0.003f, 0.003f, 0.0015f), new Vector3(sx * TW * 0.32f, TH / 2 - 0.004f, -0.0004f), NeonKit.Mat(new Color(0.05f, 0.04f, 0.07f), 3152));
-                t.lamp = Billboard.Lamp(t.plate, new Vector3(-TW / 2 + 0.013f, -0.002f, -0.0005f), 0.013f, 3152);
-                t.text = NeonKit.Text(t.plate, new Vector3(0.009f, -0.002f, -0.0008f), 18, Color.white, 3156);
+                foreach (int sx in new[] { -1, 1 }) NeonKit.Shape(t.plate, "Hole", NeonKit.RoundRect(0.003f, 0.003f, 0.0015f), new Vector3(sx * TW * 0.32f, TH / 2 - 0.004f, -0.0004f), NeonKit.Mat(new Color(0.05f, 0.04f, 0.07f), 3022));
+                t.lamp = Billboard.Lamp(t.plate, new Vector3(-TW / 2 + 0.013f, -0.002f, -0.0005f), 0.013f, 3022);
+                t.text = NeonKit.Text(t.plate, new Vector3(0.009f, -0.002f, -0.0008f), 18, Color.white, 3026);
                 tags.Add(t);
             }
         }

@@ -272,38 +272,36 @@ namespace Monster.Game
                     {
                         pc.state = 2; pc.t = 0; pc.vy = 0;
                         MonsterAudio.Play("sfx_collapse", c, 0.8f, 1f);
-                        if (view) { view.Sparks(pc.hitAt, 12, new Color(1f, 0.85f, 0.5f), 0.35f); view.Shake(0.12f); }
+                        if (view) { view.Sparks(pc.hitAt, 12, new Color(1f, 0.85f, 0.5f), 0.35f); view.Shake(0.14f); }
+                        // 12-20 严格水陆分离：陆地大件（隧道/桥头堡/工地楼/车站/牌坊/雕塑）绝不往地底下沉！预警震颤后直接原地爆裂瓦解并现出钢筋地基
+                        if (float.IsNaN(pc.waterY)) Land(pc);
                     }
                 }
                 else if (pc.state == 2 && !float.IsNaN(pc.waterY))
-                {   // 12-20 水中桥塔/桥墩：不再像木棍刚性侧翻 84°，改为结构受压断裂、自然微倾(≤14°)并重力垂直坍缩砸入水中激起大片水花
+                {   // 12-20 水上建筑（桥塔/水域桥墩）：受压折断入水，持续激起多圈醒目白色水花与扩散水面涟漪并沉没
                     pc.vy += 1.45f * dt;
                     float sink = (pc.p0.y - pc.pivot.position.y) + pc.vy * dt;
                     float prevTilt = pc.tilt;
                     pc.tilt = Mathf.Min(14f, pc.tilt + (12f + 24f * pc.t) * dt);
                     pc.pivot.SetPositionAndRotation(pc.p0 + Vector3.down * sink, Quaternion.AngleAxis(pc.tilt, pc.axis) * pc.q0);
                     var s = pc.pivot.localScale; s.y = Mathf.Max(0.45f, 1f - sink / Mathf.Max(0.05f, pc.box.size.y * 1.4f)); pc.pivot.localScale = s;
-                    if (view && Random.value < dt * 14f)
+                    if (view && Random.value < dt * 5.2f)
                     {
-                        var sp = new Vector3(c.x + Random.Range(-pc.box.extents.x, pc.box.extents.x), pc.waterY, c.z + Random.Range(-pc.box.extents.z, pc.box.extents.z));
-                        view.Splash(sp, 0.045f + pc.box.extents.x * 0.35f);
-                        if (Random.value < 0.5f) view.Sparks(sp + Vector3.up * 0.04f, 4, new Color(1f, 0.8f, 0.45f), 0.25f);
+                        var sp = new Vector3(c.x + Random.Range(-pc.box.extents.x * 0.7f, pc.box.extents.x * 0.7f), pc.waterY, c.z + Random.Range(-pc.box.extents.z * 0.7f, pc.box.extents.z * 0.7f));
+                        view.Splash(sp, Mathf.Min(0.11f, 0.055f + pc.box.extents.x * 0.35f));
+                        if (Random.value < 0.45f) view.Sparks(sp + Vector3.up * 0.04f, 4, new Color(1f, 0.8f, 0.45f), 0.25f);
                     }
                     if (view && prevTilt < 4f && pc.tilt >= 4f)
                     {
+                        view.Splash(new Vector3(c.x, pc.waterY, c.z), 0.14f + pc.box.extents.x * 0.6f);
                         view.Shake(0.32f); MonsterAudio.Play("sfx_splash", new Vector3(c.x, pc.waterY, c.z), 1f, 0.65f);
                         MonsterAudio.Play("sfx_collapse", c, 0.85f, 0.72f);
                     }
                     if (sink > pc.box.size.y * 0.95f + 0.06f) { pc.state = 3; Destroy(pc.pivot.gameObject); }
                 }
                 else if (pc.state == 2)
-                {   // 12-20 陆地大件（桥头堡/隧道/车站/工地楼/雕塑）：重力垂直压垮坍缩（仅自然微倾 ≤9°，绝不侧翻）
-                    pc.vy += 3.0f * dt;
-                    float sink = Mathf.Min(pc.box.size.y * 0.75f, (pc.p0.y - pc.pivot.position.y) + pc.vy * dt);
-                    pc.tilt = Mathf.Min(9f, pc.tilt + (12f + 35f * pc.t) * dt);
-                    pc.pivot.SetPositionAndRotation(pc.p0 + Vector3.down * sink, Quaternion.AngleAxis(pc.tilt, pc.axis) * pc.q0);
-                    var s = pc.pivot.localScale; s.y = Mathf.Max(0.28f, 1 - sink / Mathf.Max(0.001f, pc.box.size.y)); pc.pivot.localScale = s;
-                    if (pc.t > 0.52f || sink >= pc.box.size.y * 0.74f) Land(pc);
+                {
+                    Land(pc);
                 }
             }
         }
@@ -316,8 +314,8 @@ namespace Monster.Game
             {
                 int n = Mathf.Clamp(Mathf.RoundToInt(pc.box.size.x * pc.box.size.z * 1400), 14, 60);
                 view.ShatterChunk(pc.pivot, pc.tint, pc.hitDir * 0.08f, n, pc.solid);
-                // 12-20 任何隧道/桥头堡/车站/工地楼/牌坊/雕塑摧毁后原地留存厚实钢筋混凝土地基残骸，绝不凭空消失
-                view.AddGenericRubbleBase(g, Mathf.Clamp(pc.box.size.x * 0.92f, 0.04f, 0.36f), Mathf.Clamp(pc.box.size.z * 0.92f, 0.04f, 0.36f), pc.tint);
+                // 12-20 任何陆地隧道/桥头堡/车站/工地楼/牌坊/雕塑摧毁后原地强制留存厚实钢筋混凝土地基残骸（forceLand=true 绝不被岸线误判跳过）
+                view.AddGenericRubbleBase(g, Mathf.Clamp(pc.box.size.x * 0.94f, 0.045f, 0.38f), Mathf.Clamp(pc.box.size.z * 0.94f, 0.045f, 0.38f), pc.tint, false, true);
                 view.AddDust(g, Mathf.Clamp(Mathf.Max(pc.box.extents.x, pc.box.extents.z) * 0.9f, 0.04f, 0.14f));
                 view.Shake(0.18f);
                 view.PanicAt(g, 0.2f);

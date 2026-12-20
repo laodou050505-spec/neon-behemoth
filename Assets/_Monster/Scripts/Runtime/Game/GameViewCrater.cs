@@ -91,19 +91,19 @@ namespace Monster.Game
             return dentSharedMat;
         }
 
-        /// <summary>12-20 判定坐标 p 是否落在港口/跨海/河道水域之上（水域绝不允许生成混凝土弹坑与明火）</summary>
+        /// <summary>12-20 精确判定坐标 p 是否落在海域/河道水域之上（严禁误判岸堤上的桥头堡与码头陆地）</summary>
         public bool IsOverWater(Zone z, Vector3 p)
         {
             if (z == null) return false;
             if (z.harbor)
             {
                 float b = Vector3.Dot(p - z.origin, z.v);
-                if (b >= z.WaterB - 0.02f) return true;
+                if (b >= z.WaterB + 0.025f) return true;
             }
             if (VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water))
             {
-                // 港湾/跨海大桥水域：在陆地界外或明确落在海域侧
-                if (!z.LandNear(p, 0.005f)) return true;
+                // 跨海大桥水域在桥头堡外侧海域（离陆地边缘 > 0.14m 才算真正水域，不误伤岸边桥头堡）
+                if (!z.LandNear(p, 0.14f)) return true;
             }
             return false;
         }
@@ -362,7 +362,7 @@ namespace Monster.Game
         }
         readonly List<StumpRec> stumps = new();
         FxBatch stumpBatch, rebarBatch;
-        const int StumpMax = 85;
+        const int StumpMax = 260;
 
         /// <summary>12-18 大楼被拦腰截断后，在剩余半截楼顶面生成焦灰混凝土断茬与外露短钢筋（告别削平的切豆腐平面）</summary>
         public void AddCutCap(Building b, int toStoreys)
@@ -420,8 +420,8 @@ namespace Monster.Game
             var rng = new System.Random(b.id * 97 + 13);
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
 
-            // 0) 厚实灰黑混凝土地基承台（清楚呈现建筑底层根基，绝不光秃秃平地）
-            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.005f, bc.z), rot, new Vector3(hw * 2.04f, 0.010f, hd * 2.04f)), new Color(0.22f, 0.21f, 0.23f, 1f)));
+            // 0) 厚实灰黑混凝土地基承台（抬高至人行道/地砖上方 8mm，清楚呈现建筑底层根基，绝不被地砖遮成光地）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.008f, bc.z), rot, new Vector3(hw * 2.04f, 0.012f, hd * 2.04f)), new Color(0.22f, 0.21f, 0.23f, 1f)));
             // 1) 4–5 块高低参差、带断裂倾角的混凝土碎墙残块（彻底告别光滑规整长方体）
             Vector2[] slots = { new(-0.46f, -0.44f), new(0.45f, -0.42f), new(-0.44f, 0.45f), new(0.46f, 0.44f), new(0f, 0f) };
             for (int i = 0; i < slots.Length; i++)
@@ -466,23 +466,23 @@ namespace Monster.Game
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
         }
 
-        /// <summary>12-20 通用钢筋地基废墟（给隧道/桥头堡/高架桥墩/工地楼/塔吊/码头岸桥/车站/雕塑等拆毁后统一留痕，水域自动跳过）</summary>
-        public void AddGenericRubbleBase(Vector3 pos, float w, float d, Color tint, bool isSteel = false)
+        /// <summary>12-20 通用钢筋地基废墟（给隧道/桥头堡/高架桥墩/工地楼/塔吊/码头岸桥/车站/雕塑等拆毁后统一留痕；forceLand=true 强制陆地留痕不被岸线误杀）</summary>
+        public void AddGenericRubbleBase(Vector3 pos, float w, float d, Color tint, bool isSteel = false, bool forceLand = false)
         {
             if (game == null || game.city == null || game.city.zones.Count == 0) return;
             var z = NearestZone(pos);
-            if (z == null || IsOverWater(z, pos)) return;
+            if (z == null || (!forceLand && IsOverWater(z, pos))) return;
             float gy = z.origin.y;
-            float hw = Mathf.Clamp(w * 0.5f, 0.018f, 0.18f), hd = Mathf.Clamp(d * 0.5f, 0.018f, 0.18f);
-            float sh = Mathf.Clamp(Mathf.Min(hw, hd) * 0.65f, 0.014f, 0.048f);
+            float hw = Mathf.Clamp(w * 0.5f, 0.020f, 0.22f), hd = Mathf.Clamp(d * 0.5f, 0.020f, 0.22f);
+            float sh = Mathf.Clamp(Mathf.Min(hw, hd) * 0.68f, 0.016f, 0.055f);
             var rot = Quaternion.LookRotation(z.v, Vector3.up);
             var baseCol = Color.Lerp(tint, new Color(0.36f, 0.34f, 0.36f), 0.65f);
             var darkCol = new Color(0.20f, 0.19f, 0.22f, 1f);
             var rec = new StumpRec { bId = -1, isCutCap = false, isStation = isSteel, emitPos = new Vector3(pos.x, gy + sh * 0.65f, pos.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.5f, 2.2f) };
             var rng = new System.Random(Mathf.RoundToInt(pos.x * 913 + pos.z * 577));
             float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
-            // 混凝土地基承台
-            rec.blocks.Add((Matrix4x4.TRS(new Vector3(pos.x, gy + 0.005f, pos.z), rot, new Vector3(hw * 2.05f, 0.010f, hd * 2.05f)), darkCol));
+            // 混凝土地基承台（抬高 8mm 绝不被铺装遮挡）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(pos.x, gy + 0.008f, pos.z), rot, new Vector3(hw * 2.05f, 0.012f, hd * 2.05f)), darkCol));
             // 4 块高低参差断裂块（钢结构件额外带倾斜钢梁色块）
             Vector2[] slots = { new(-0.44f, -0.42f), new(0.42f, -0.44f), new(-0.42f, 0.44f), new(0.44f, 0.42f) };
             for (int i = 0; i < slots.Length; i++)

@@ -503,6 +503,9 @@ namespace Monster.Game
             }
             var top = b.Base + Vector3.up * (b.TopH(to) + b.modH * 0.5f);
             AddDust(top, 0.035f + Mathf.Min(8, from - to) * 0.01f);
+            // 12-20 无论剩余楼层克隆列表是否为空，只要整栋归零就必留钢筋混凝土地基，彻底杜绝光秃秃地块
+            if (ev.to == 0) AddStump(b);
+            else if (ev.to > 0) AddCutCap(b, ev.to);
             if (go.Count == 0) return;
             if (ev.dir.HasValue && from - to >= 2)
             {
@@ -631,34 +634,38 @@ namespace Monster.Game
                     if (heavy && Random.value < dt * 16f) Sparks(F.pivot.position + Vector3.up * 0.012f, 3, new Color(1f, 0.78f, 0.35f), 0.28f);
                     continue;
                 }
-                // 12-20 真实物理垂直解体坍塌：重力加速垂直下坠 + 仅微小自然失稳偏斜（上限 12°），同时从下往上逐层压碎迸瓦砾与烟尘
-                F.vy += 2.8f * dt;
-                F.sink += F.vy * dt;
-                F.ang = Mathf.Min(0.21f, F.ang + (0.35f + F.w * 0.45f) * dt); // 最多微倾 ~12°，绝不整块纸板式 86° 侧翻
-                float drift = F.sink * 0.14f;
-                F.pivot.SetPositionAndRotation(F.p0 + Vector3.down * F.sink + F.dir * drift, Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot);
-                // 每下沉一层，底层先在重压下炸碎崩散，上层继续砸下
-                while (F.storeys.Count > 0 && F.sink >= F.brokenH + F.layerStep * 0.65f)
+                // 12-20 严禁把完整陆地楼体往地底下沉！改为原地逐层爆裂解体：从下往上每 0.065s 炸碎一层，上层只在重力下坠至地面即止绝不穿地
+                F.brokenH += dt;
+                float gy = F.b.zone.origin.y;
+                if (F.pivot.position.y > gy + 0.005f)
                 {
+                    F.vy += 2.2f * dt;
+                    float dropY = Mathf.Max(gy, F.pivot.position.y - F.vy * dt);
+                    F.ang = Mathf.Min(0.14f, F.ang + 0.25f * dt);
+                    F.pivot.SetPositionAndRotation(new Vector3(F.p0.x, dropY, F.p0.z) + F.dir * (F.ang * 0.04f), Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot);
+                }
+                while (F.storeys.Count > 0 && F.brokenH >= 0.065f)
+                {
+                    F.brokenH -= 0.065f;
                     var bot = F.storeys[0]; F.storeys.RemoveAt(0);
-                    F.brokenH += F.layerStep;
                     if (bot)
                     {
+                        var bp = bot.position;
                         bot.SetParent(fxRoot, true);
-                        Shatter(bot, F.b, F.dir * 0.08f + Vector3.down * 0.05f);
-                        AddDust(F.p0 + F.dir * (drift * 0.5f) + Vector3.up * 0.015f, 0.036f);
-                        EmitMaterialDebris(F.p0 + Vector3.up * 0.02f, F.b.style, F.dir, 6);
+                        Shatter(bot, F.b, F.dir * 0.14f + Vector3.up * 0.06f);
+                        AddDust(new Vector3(bp.x, Mathf.Max(gy + 0.01f, bp.y), bp.z), 0.042f);
+                        EmitMaterialDebris(bp, F.b.style, F.dir, 7);
+                        MonsterAudio.Play("sfx_collapse", bp, 0.38f, Random.Range(0.82f, 1.08f));
                     }
                 }
-                if (F.storeys.Count > 0 && F.sink < F.len * 1.05f) continue;
-                foreach (var s in F.storeys) if (s) { s.SetParent(fxRoot, true); Shatter(s, F.b, F.dir * 0.10f); }
+                if (F.storeys.Count > 0) continue;
                 {
-                    float gy = F.b.zone.origin.y, half = Mathf.Max(F.b.fw, F.b.fd) * 0.65f;
+                    float half = Mathf.Max(F.b.fw, F.b.fd) * 0.65f;
                     var a = F.p0; a.y = gy; var b2 = a + F.dir * Mathf.Min(F.len * 0.25f, half * 1.4f); b2.y = gy;
                     FlattenCarsAlong(a, b2, half, F.b.zone);
                 }
                 pow?.Show("crash", F.p0 + Vector3.up * 0.06f);
-                AddDust(F.p0 + Vector3.up * 0.02f, 0.055f + F.n * 0.008f);
+                AddDust(new Vector3(F.p0.x, gy + 0.015f, F.p0.z), 0.055f + F.n * 0.008f);
                 Destroy(F.pivot.gameObject);
                 falling.RemoveAt(i);
             }
@@ -2640,7 +2647,24 @@ namespace Monster.Game
             {
                 if (InPlay(key, true)) continue;
                 var t = props[key]; props.Remove(key);
-                if (t) AddWreck(t, new Vector3(Random.Range(-0.15f, 0.15f), 0.15f, Random.Range(-0.15f, 0.15f)));   // 落地：翻滚一下变残骸，再碎掉
+                if (!t) continue;
+                // 12-20 扔出的集装箱落地绝不消失：交回 VrDocks 变为压扁压缩报废残骸（落海则溅水花涟漪）
+                if (Docks && t.name.Contains("Container"))
+                {
+                    Docks.KeepDroppedContainer(t);
+                    continue;
+                }
+                // 12-20 扔出的整段高架桥跨落地：炸碎成大瓦砾堆并在原地留下钢筋废墟
+                if (t.name.Contains("GrabbedViaductSpan"))
+                {
+                    var p0 = t.position;
+                    AddGenericRubbleBase(p0, 0.14f, 0.09f, new Color(0.52f, 0.52f, 0.56f), false);
+                    ShatterChunk(t, new Color(0.52f, 0.52f, 0.56f), Vector3.up * 0.08f, 24, 0.65f);
+                    AddDust(p0, 0.08f);
+                    MonsterAudio.Play("sfx_collapse", p0, 0.85f, 0.85f);
+                    continue;
+                }
+                AddWreck(t, new Vector3(Random.Range(-0.15f, 0.15f), 0.15f, Random.Range(-0.15f, 0.15f)));   // 其他小道具：翻滚一下变残骸
             }
         }
         static Bounds PropBounds(Transform t)

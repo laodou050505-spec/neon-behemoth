@@ -60,7 +60,7 @@ namespace Monster.Game
             if (headFar)
             {
                 var pcf = br.Add("BridgeHeadFar", headFar.GetComponentsInChildren<MeshRenderer>(), 6, new Color(0.55f, 0.52f, 0.5f));
-                if (pcf != null) pcf.solid = 0.7f;
+                if (pcf != null) { pcf.solid = 0.7f; pcf.onBreak = bridge.FarDown; }
             }
             var py = bridge.transform.Find("BridgePylon") ?? GameObject.Find("BridgePylon")?.transform;
             if (py)
@@ -68,13 +68,19 @@ namespace Monster.Game
                 var pp = br.Add("BridgePylon", py.GetComponentsInChildren<MeshRenderer>(), 8, new Color(0.5f, 0.52f, 0.56f));
                 if (pp != null) { pp.waterY = bridge.WaterY; pp.onBreak = bridge.PylonDown; pp.fallDir = VrLevels.Front; }
             }
-            // 12-20 跨海大桥 3 座水域辅助桥墩：受击出裂纹，打碎或桥塌时落水沉没，绝不留孤立柱子
+            // 12-20 跨海大桥 3 座水域辅助桥墩：受击出裂纹，打碎落水沉没时同步联动无柱桥跨坠海，绝不留无柱悬空桥面
             for (int pi = 0; pi < 3; pi++)
             {
                 var pier = bridge.transform.Find("BridgePier_" + pi);
                 if (!pier) continue;
                 var ppc = br.Add("BridgePier_" + pi, pier.GetComponentsInChildren<MeshRenderer>(), 4, new Color(0.54f, 0.55f, 0.58f));
-                if (ppc != null) { ppc.waterY = bridge.WaterY; ppc.solid = 0.6f; }
+                if (ppc != null)
+                {
+                    ppc.waterY = bridge.WaterY;
+                    ppc.solid = 0.6f;
+                    int pierId = pi;
+                    ppc.onBreak = pierId < 2 ? (System.Action)bridge.HeadNearDown : bridge.FarDown;
+                }
             }
             br.Done();
         }

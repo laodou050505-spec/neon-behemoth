@@ -21,7 +21,7 @@ namespace Monster.Game
         readonly List<KnockAfter> knockAfter = new();
         readonly List<Drop> drops = new(); readonly List<WaterRing> wrings = new(); readonly List<Column> columns = new(); readonly List<Knock> knocks = new();
         readonly HashSet<Flying> flyHit = new();
-        static readonly Color WaterC = new(0.62f, 0.86f, 0.98f, 0.6f), FoamC = new(0.8f, 0.95f, 1f, 0.5f);
+        static readonly Color WaterC = new(0.62f, 0.86f, 0.98f, 0.65f), FoamC = new(0.90f, 0.98f, 1f, 0.85f);
         VrDocks docks; bool docksLooked;
         VrBridge bridge; float bridgeLookT;   // 2-2 大桥（换关时城被清掉，bridge 变成 null，每秒重新找一次）
         /// <summary>12-15 场景件统一接口（高架 / 轻轨 / 总站 / 穹顶……）：登记进 hittables 后，手快速打到、扔出去的东西砸到都自动问它</summary>
@@ -42,8 +42,11 @@ namespace Monster.Game
                 drops.Add(new Drop { p = p + new Vector3(d.x, 0, d.y) * size * 0.25f, v = new Vector3(d.x, 0, d.y) * up * Random.Range(0.25f, 0.6f) + Vector3.up * up * Random.Range(0.55f, 1f), s = size * Random.Range(0.05f, 0.09f), y0 = p.y });
             }
             columns.Add(new Column { p = p, w = size * 0.18f, h = size * 1.1f, life = 0.5f });
-            wrings.Add(new WaterRing { p = p + Vector3.up * 0.0005f, r0 = size * 0.25f, r1 = size * 1.5f, life = 0.9f });
-            wrings.Add(new WaterRing { p = p + Vector3.up * 0.0005f, r0 = size * 0.1f, r1 = size * 0.9f, life = 1.2f, age = -0.25f });
+            // 12-20 克制自然的水面涟漪：3 圈逐次荡开的轻透白波，封顶半径避免近岸水花越界画上人行道与马路
+            float rCap = Mathf.Min(size * 1.15f, 0.22f);
+            wrings.Add(new WaterRing { p = p + Vector3.up * 0.0030f, r0 = rCap * 0.22f, r1 = rCap, life = 1.25f });
+            wrings.Add(new WaterRing { p = p + Vector3.up * 0.0027f, r0 = rCap * 0.14f, r1 = rCap * 0.76f, life = 1.45f, age = -0.22f });
+            wrings.Add(new WaterRing { p = p + Vector3.up * 0.0024f, r0 = rCap * 0.08f, r1 = rCap * 0.54f, life = 1.65f, age = -0.46f });
         }
 
         void UpdateDockFx(float dt)
