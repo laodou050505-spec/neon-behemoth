@@ -291,27 +291,37 @@ namespace Monster
             }
             return dirtyQ.Count + remergeQ.Count;
         }
-        /// <summary>要拆这栋楼（倒塌 / 着火 / 被抓起）之前调用：把它从合批网格里拿出来，恢复成一层层独立渲染。</summary>
-        public void Detach(BuildingView view)
+        /// <summary>要拆这栋楼（倒塌 / 着火 / 被抓起）之前调用：把它从合批网格里拿出来，恢复成一层层独立渲染。now=true 时利用已缓存顶点当帧立刻重建合批块，杜绝拔楼/拆平后旧楼幻影滞留盖住钢筋地基</summary>
+        public void Detach(BuildingView view, bool now = false)
         {
             if (!view || !chunkOf.TryGetValue(view, out var list)) return;
             foreach (var c in list)
             {
                 foreach (var p in c.parts) if (p.owner == view) { p.r.enabled = true; baked.Remove((p.r, p.sub, false)); baked.Remove((p.r, p.sub, true)); }
                 c.parts.RemoveAll(p => p.owner == view);
-                if (Immediate) Rebuild(c); else if (dirty.Add(c)) dirtyQ.Enqueue(c);
+                if (Immediate || now)
+                {
+                    dirty.Remove(c);
+                    if (c.mf) Rebuild(c);
+                }
+                else if (dirty.Add(c)) dirtyQ.Enqueue(c);
             }
             chunkOf.Remove(view);
         }
-        /// <summary>12-11：单独一个零件（停着的车）要被抓走 / 压扁：从它所在的合批网格里剔掉，打开它自己的渲染器</summary>
-        public void DetachPart(MeshRenderer r)
+        /// <summary>12-11：单独一个零件（停着的车/岸桥/可拆建筑）要被抓走/破坏：从它所在的合批网格里剔掉；now=true 时当帧同步重烘避免旧幻影挡住刚露出的钢筋地基</summary>
+        public void DetachPart(MeshRenderer r, bool now = false)
         {
             if (!r) return;
             foreach (var c in chunks)
             {
                 if (c.parts.RemoveAll(p => p.r == r) == 0) continue;
                 for (int s = 0; s < 8; s++) { baked.Remove((r, s, false)); baked.Remove((r, s, true)); }
-                if (Immediate) Rebuild(c); else if (dirty.Add(c)) dirtyQ.Enqueue(c);
+                if (Immediate || now)
+                {
+                    dirty.Remove(c);
+                    if (c.mf) Rebuild(c);
+                }
+                else if (dirty.Add(c)) dirtyQ.Enqueue(c);
             }
             r.enabled = true;
         }

@@ -359,7 +359,7 @@ namespace Monster.Game
 
         void HitCrane(Crane c, Vector3 at, Vector3 v, int dmg)
         {
-            if (!c.detached && builder != null) { builder.DetachPart(c.r); c.detached = true; }
+            if (!c.detached && builder != null) { builder.DetachPart(c.r, true); c.detached = true; }
             c.hp -= dmg; c.cd = Time.time + 0.3f;
             var f = Flat(v); if (f.sqrMagnitude < 1e-6f) f = seaDir;
             c.axis = Vector3.Cross(Vector3.up, f.normalized);
@@ -370,6 +370,8 @@ namespace Monster.Game
             {
                 c.fallT = 0; c.shakeT = -1; c.axis = Vector3.Cross(Vector3.up, seaDir);
                 MonsterAudio.Play("sfx_creak", at, 0.9f, 0.55f);   // 先吱呀一声往海那边歪
+                // 12-20 岸桥起倾脱离轨道的当帧立刻显露断裂钢轨与钢筋底座，绝不等 5.6 秒沉完海再凭空长出！
+                view?.AddGenericRubbleBase(c.p0, 0.085f * cityK, 0.045f * cityK, new Color(0.55f, 0.22f, 0.18f), true, true);
                 // 倒的方向（往海里）沿线放推不走的路障：船道上的船停下等，等它沉下去再撤
                 var basePt = c.p0 + seaDir * c.foot;
                 for (float d = c.foot; d < c.height; d += 0.03f * cityK)
@@ -503,9 +505,6 @@ namespace Monster.Game
                     c.gone = true; c.r.enabled = false; if (c.beacon.g) c.beacon.g.gameObject.SetActive(false);
                     foreach (var ob in c.obs) { Traffic.Obstacles.Remove(ob); if (ob.t) Destroy(ob.t.gameObject); }
                     c.obs.Clear();
-                    // 12-20 岸桥倒塌后在码头原地留下断裂钢轨底座与扭曲钢筋地基残骸（绝不凭空消失）
-                    // 12-20 岸桥轨道底座在陆地岸边，强制留钢筋钢构底座残骸（forceLand=true 防被水岸误判跳过）
-                    view?.AddGenericRubbleBase(c.p0, 0.085f * cityK, 0.045f * cityK, new Color(0.55f, 0.22f, 0.18f), true, true);
                 }
             }
             foreach (var mo in moored)

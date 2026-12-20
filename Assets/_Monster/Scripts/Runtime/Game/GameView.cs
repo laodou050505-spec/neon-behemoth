@@ -466,7 +466,8 @@ namespace Monster.Game
             var b = B(game, ev.id); var v = builder.View(ev.id);
             if (b == null || !v) return;
             PanicAt(b.Base, 0.12f + 0.06f * Mathf.Max(0, ev.from - ev.to));   // 12-14 楼塌了：附近的车慌了（GameViewPanic）
-            builder.Detach(v); builder.Unmerge(v);   // 还原成一层层的（下面要按层克隆、关掉）；改完再排队重新合（见 CityBuilder.Remerge）
+            // 12-20 拔楼或整栋归零时当帧立刻重烘合批块（now: true），消除旧楼幻影延迟滞留盖住钢筋地基导致“过一会才长出地基”的错觉
+            builder.Detach(v, ev.to == 0 || ev.cause == "uproot"); builder.Unmerge(v);   // 还原成一层层的（下面要按层克隆、关掉）；改完再排队重新合（见 CityBuilder.Remerge）
             if (ev.to > 0) builder.QueueRemerge(v);
             int from = Mathf.Min(ev.from, v.storeys.Length), to = Mathf.Clamp(ev.to, 0, from);
             var go = new List<Transform>();
@@ -523,11 +524,9 @@ namespace Monster.Game
             }
             else Crumble(b, go, ev.dir);
             leaningBldgs.Remove(b.id);
-            if (ev.to > 0) AddCutCap(b, ev.to);
             if (ev.to == 0)
             {
-                // 12-18 楼塌改为厚重 3D 锯齿残桩 + 碎石焦土底垫（不再往楼基贴重复假黑蜘蛛弹坑贴纸），同步触发周边汽车防盗警报与小火
-                AddStump(b);
+                // 钢筋地基已在上方 507 行当帧生成，此处不再重复删建，直接处理街道连锁与警报余波
                 BreakStreetProps(b.Base, Mathf.Max(b.fw, b.fd) * 0.9f, ev.dir ?? Vector3.forward);
                 float alarmR = VrLevels.On ? 0.65f : 0.35f;
                 if (Traffic.TriggerCarAlarms(b.Base, alarmR, out var carPos) > 0 && Time.time > carAlarmAudioCd)
@@ -2698,7 +2697,7 @@ namespace Monster.Game
                 if (t.name.Contains("GrabbedViaductSpan"))
                 {
                     var p0 = t.position;
-                    AddGenericRubbleBase(p0, 0.14f, 0.09f, new Color(0.52f, 0.52f, 0.56f), false);
+                    AddGenericRubbleBase(p0, 0.14f, 0.09f, new Color(0.52f, 0.52f, 0.56f), false, true);
                     ShatterChunk(t, new Color(0.52f, 0.52f, 0.56f), Vector3.up * 0.08f, 24, 0.65f);
                     AddDust(p0, 0.08f);
                     MonsterAudio.Play("sfx_collapse", p0, 0.85f, 0.85f);

@@ -1183,7 +1183,14 @@ namespace Monster.Game
                     float sag = u * u * 4.5f;
                     sp.pivot.SetPositionAndRotation(sp.p2, Quaternion.AngleAxis(sag, sp.axis) * sp.q2);
                     if (Random.value < dt * 10f && view) view.Sparks(Random.value < 0.65f ? sp.drop : sp.hinge, 3, new Color(1f, 0.75f, 0.4f), 0.22f);
-                    if (sp.t >= TWarn) { sp.state = 2; sp.t = 0; sp.q2 = sp.pivot.rotation; MonsterAudio.Play("sfx_clang", sp.drop, 0.6f, 0.6f); if (view) { view.Sparks(sp.drop, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.AddDust(sp.drop, 0.05f); } }
+                    if (sp.t >= TWarn)
+                    {
+                        sp.state = 2; sp.t = 0; sp.q2 = sp.pivot.rotation;
+                        // 12-20 桥跨断裂脱开瞬间，立刻同步压碎不再撑桥的孤立桥墩显现钢筋地基，绝不等 1.8 秒落地后才突然冒出
+                        CrushPiersUnderSpan(sp);
+                        MonsterAudio.Play("sfx_clang", sp.drop, 0.6f, 0.6f);
+                        if (view) { view.Sparks(sp.drop, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.AddDust(sp.drop, 0.05f); }
+                    }
                 }
                 else if (sp.state == 2)
                 {   // 断开那头往下栽（绕铰点，越来越快）

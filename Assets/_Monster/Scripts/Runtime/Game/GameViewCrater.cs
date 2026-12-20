@@ -653,7 +653,7 @@ namespace Monster.Game
                     Sparks(c, 16, new Color(1f, 0.8f, 0.35f), 0.38f);
                     MonsterAudio.Play("sfx_creak", c, 0.7f, 0.85f);
                     MonsterAudio.Play("sfx_clang", c, 0.75f, 0.55f);
-                    AddGenericRubbleBase(new Vector3(c.x, gy, c.z), Mathf.Max(0.036f, bb.size.x * 0.55f), Mathf.Max(0.036f, bb.size.z * 0.55f), new Color(0.85f, 0.64f, 0.22f), true);
+                    AddGenericRubbleBase(new Vector3(c.x, gy, c.z), Mathf.Max(0.036f, bb.size.x * 0.55f), Mathf.Max(0.036f, bb.size.z * 0.55f), new Color(0.85f, 0.64f, 0.22f), true, true);
                     Shatter(prop, null, Vector3.down * 0.08f + fly * 0.06f, 14);
                     AddDust(new Vector3(c.x, gy + 0.01f, c.z), 0.045f);
                 }

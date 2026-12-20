@@ -24,6 +24,7 @@ namespace Monster.Game
             public Transform pivot; public Vector3 p0; public Quaternion q0; public Vector3 axis;
             public readonly List<int> nb = new();
             public System.Action onBreak;   // 开始塌的那一刻（灯灭、断电之类）
+            public bool basePlaced;
         }
         public readonly List<Piece> pieces = new();
         GameView view; CityBuilder builder; float groundY;
@@ -333,8 +334,8 @@ namespace Monster.Game
         void StartBreak(Piece pc, int depth)
         {
             pc.state = 1; pc.t = 0; pc.depth = depth;
-            // 合批过的：从合批网格里剔掉，用它自己的渲染器（才能抖、能塌）
-            if (builder != null) foreach (var r in pc.rs) if (r is MeshRenderer mr) builder.DetachPart(mr);
+            // 合批过的：从合批网格里当帧立即剔掉（now: true），消除旧模型幻影盖住刚显露的钢筋地基
+            if (builder != null) foreach (var r in pc.rs) if (r is MeshRenderer mr) builder.DetachPart(mr, true);
             // 支点放在底面、倒向那一侧的边上（没方向就在底面中心，原地坐下去）
             var c = pc.box.center; var d = pc.fallDir.sqrMagnitude > 1e-6f ? pc.fallDir : pc.hitDir;
             if (d.sqrMagnitude < 1e-6f) { d = c - (view && view.game != null ? view.game.headPos : Vector3.zero); d.y = 0; d = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward; }
@@ -344,6 +345,13 @@ namespace Monster.Game
             pv.position = new Vector3(c.x, pc.box.min.y, c.z);
             foreach (var r in pc.rs) if (r) { r.enabled = true; r.transform.SetParent(pv, true); }
             pc.pivot = pv; pc.p0 = pv.position; pc.q0 = pv.rotation; pc.axis = Vector3.Cross(Vector3.up, d);
+            // 12-20 陆地大型建筑（隧道/桥头堡/工地楼/车站/牌楼/厂房/雕塑）在破坏启动当帧立刻铺出底面钢筋地基，随建筑倾倒自然从底缝显露，绝不等半秒后凭空“长”出来！
+            if (float.IsNaN(pc.waterY) && !pc.basePlaced && view)
+            {
+                pc.basePlaced = true;
+                var g0 = new Vector3(c.x, groundY, c.z);
+                view.AddGenericRubbleBase(g0, Mathf.Clamp(pc.box.size.x * 0.94f, 0.045f, 0.38f), Mathf.Clamp(pc.box.size.z * 0.94f, 0.045f, 0.38f), pc.tint, false, true);
+            }
             MonsterAudio.Play("sfx_creak", c, 0.75f, 0.9f);
             pc.onBreak?.Invoke();
         }
@@ -429,8 +437,12 @@ namespace Monster.Game
             {
                 int n = Mathf.Clamp(Mathf.RoundToInt(pc.box.size.x * pc.box.size.z * 1400), 14, 60);
                 view.ShatterChunk(pc.pivot, pc.tint, pc.hitDir * 0.08f, n, pc.solid);
-                // 12-20 任何陆地隧道/桥头堡/车站/工地楼/牌坊/雕塑摧毁后原地强制留存厚实钢筋混凝土地基残骸（forceLand=true 绝不被岸线误判跳过）
-                view.AddGenericRubbleBase(g, Mathf.Clamp(pc.box.size.x * 0.94f, 0.045f, 0.38f), Mathf.Clamp(pc.box.size.z * 0.94f, 0.045f, 0.38f), pc.tint, false, true);
+                // 若启动帧未铺地基（兜底），此处仅补铺不重复
+                if (!pc.basePlaced && float.IsNaN(pc.waterY))
+                {
+                    pc.basePlaced = true;
+                    view.AddGenericRubbleBase(g, Mathf.Clamp(pc.box.size.x * 0.94f, 0.045f, 0.38f), Mathf.Clamp(pc.box.size.z * 0.94f, 0.045f, 0.38f), pc.tint, false, true);
+                }
                 view.AddDust(g, Mathf.Clamp(Mathf.Max(pc.box.extents.x, pc.box.extents.z) * 0.9f, 0.04f, 0.14f));
                 view.Shake(0.18f);
                 view.PanicAt(g, 0.2f);
