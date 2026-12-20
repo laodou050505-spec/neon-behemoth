@@ -198,21 +198,33 @@ namespace Monster.Game
             }
             cur = 0;
 
-            // ── 桥墩：边跨两座辅助墩 + 对岸岸边一座（主跨中间留给航道）：承台 + 双柱 + 盖梁 + 支座
-            foreach (float L in new[] { 1.15f, 1.8f, VrLevels.FarShore - 0.12f })
+            // ── 12-20 跨海大桥 3 座辅助桥墩拆成独立物体（BridgePier_0/1/2），接入 VrBreakable 受击出裂纹且桥塌联动落水沉没 ──
+            float[] pierLs = { 1.15f, 1.8f, VrLevels.FarShore - 0.12f };
+            for (int pi = 0; pi < pierLs.Length; pi++)
             {
-                cur = L > 4 ? 4 : 0;
+                float L = pierLs[pi];
                 float top = waterY + H(L) - Depth;   // 箱梁底
                 var bp = C + F * fwd0 + Lv * L; bp.y = waterY - 0.02f;
-                Box(bp, new Vector3(0.07f, 0.03f, 0.26f), concD);                                   // 承台（露出水面 1cm）
+                var pierGo = new GameObject("BridgePier_" + pi); pierGo.transform.SetParent(transform, true);
+                pierGo.transform.position = bp;
+                void AddPierPart(Mesh mesh, Material mat, Vector3 wp, Vector3 sc, string pn)
+                {
+                    var pg = new GameObject(pn); pg.transform.SetParent(pierGo.transform, true);
+                    pg.transform.SetPositionAndRotation(wp, Quaternion.LookRotation(Lv, Vector3.up));
+                    pg.transform.localScale = sc;
+                    pg.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    pg.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                }
+                AddPierPart(CityMeshes.Box(), concD, bp, new Vector3(0.07f, 0.03f, 0.26f), "Foot");
                 foreach (var sx in new[] { -1f, 1f })
                 {
                     var cp = bp + F * (sx * 0.075f); cp.y = waterY + 0.01f;
-                    Add(CityMeshes.Cylinder(10), Matrix4x4.TRS(cp, Quaternion.identity, new Vector3(0.024f, top - 0.012f - cp.y, 0.024f)), conc);
+                    AddPierPart(CityMeshes.Cylinder(10), conc, cp, new Vector3(0.024f, Mathf.Max(0.02f, top - 0.012f - cp.y), 0.024f), "Col");
                     var bb = bp + F * (sx * 0.075f); bb.y = top - 0.0022f;
-                    Box(bb, new Vector3(0.014f, 0.0024f, 0.014f), steel);                            // 支座
+                    AddPierPart(CityMeshes.Box(), steel, bb, new Vector3(0.014f, 0.0024f, 0.014f), "Bearing");
                 }
-                var cap = bp; cap.y = top - 0.012f; Box(cap, new Vector3(0.04f, 0.0098f, 0.24f), conc);   // 盖梁
+                var cap = bp; cap.y = top - 0.012f;
+                AddPierPart(CityMeshes.Box(), conc, cap, new Vector3(0.04f, 0.0098f, 0.24f), "Cap");
             }
 
             // ── 桥塔 + 两头桥头堡（Blender 模型）
@@ -333,6 +345,45 @@ namespace Monster.Game
                 if (d < r + 0.006f) { Snap(c, at, true); if (++n >= 2) break; }
             }
             return n;
+        }
+
+        /// <summary>12-20 近岸桥头堡摧毁：立刻让靠岸段 segs[0] 失稳落水，并把靠岸段/断口上的所有桥面车辆释放做重力坠落，彻底消除断桥与车辆悬空</summary>
+        bool headNearBroken;
+        class DropCar { public Transform t; public Vector3 vel, spin; public bool splashed; }
+        readonly List<DropCar> dropCars = new();
+        public void HeadNearDown()
+        {
+            if (headNearBroken) return;
+            headNearBroken = true;
+            // 把靠岸段（L <= segs[1].b）所有桥面车辆转为自由落体翻滚坠海/坠地，绝不悬空
+            for (int i = cars.Count - 1; i >= 0; i--)
+            {
+                var c = cars[i];
+                if (c.L > segs[1].b + 0.15f) continue;
+                if (c.t)
+                {
+                    c.t.SetParent(transform, true);
+                    dropCars.Add(new DropCar { t = c.t, vel = Lv * (c.dir * 0.12f) + Vector3.up * 0.05f, spin = new Vector3(Random.Range(-4f, 4f), Random.Range(-2f, 2f), Random.Range(-5f, 5f)) });
+                }
+                cars.RemoveAt(i);
+            }
+            // 联动摧毁边跨两座水域辅助桥墩入水
+            var br = GetComponentInChildren<VrBreakable>();
+            if (br)
+            {
+                for (int pi = 0; pi < 2; pi++)
+                {
+                    var pier = transform.Find("BridgePier_" + pi);
+                    if (pier) br.HitArea(pier.position + Vector3.up * 0.06f, 0.14f, 10, 0);
+                }
+            }
+            // 启动边跨 segs[0] 失稳倾倒落水
+            if (segs[0] != null && !segs[0].gone)
+            {
+                segs[0].axis = F;
+                segs[0].tip = P(segs[0].a);
+                segs[0].angV = 22f;
+            }
         }
 
         /// <summary>12-17 桥塔被打倒（SceneryBreak）：塔一歪，主跨的索一根接一根崩（够 MainBreak 根就走原来的塌桥流程）</summary>
@@ -499,6 +550,16 @@ namespace Monster.Game
                 c.t.SetParent(segs[c.L < segs[2].b ? 2 : 3].holder, true); cars.RemoveAt(i);
             }
             foreach (var h in halves) if (h.seg == 2 || h.seg == 3) { h.frozen = true; h.t.SetParent(segs[h.seg].holder, true); }
+            // 12-20 主跨坍塌时联动震毁水域辅助桥墩入水（绝不留孤立桥墩柱子戳在水面）
+            var br = GetComponentInChildren<VrBreakable>();
+            if (br)
+            {
+                for (int pi = 0; pi < 3; pi++)
+                {
+                    var pier = transform.Find("BridgePier_" + pi);
+                    if (pier) br.HitArea(pier.position + Vector3.up * 0.06f, 0.16f, 10, 0);
+                }
+            }
             MonsterAudio.Play("sfx_tower_down", P(3.4f), 1f, 0.9f);
             if (view)
             {
@@ -569,7 +630,23 @@ namespace Monster.Game
             }
             UpdateHalves(dt);
             UpdateCollapse(dt);
-            float ring = CarL1 - CarL0, gapA = segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;
+            // 12-20 靠岸桥头堡摧毁后：边跨 segs[0] 随重力倾倒落水，自由落体车辆真实翻滚坠海/坠地
+            if (headNearBroken && segs[0] != null && !segs[0].gone) { FallSeg(segs[0], dt); PoseSeg(segs[0]); }
+            for (int di = dropCars.Count - 1; di >= 0; di--)
+            {
+                var dc = dropCars[di];
+                if (!dc.t) { dropCars.RemoveAt(di); continue; }
+                dc.vel.y -= 1.8f * dt;
+                dc.t.position += dc.vel * dt;
+                dc.t.Rotate(dc.spin * dt * Mathf.Rad2Deg, Space.World);
+                if (!dc.splashed && dc.t.position.y <= waterY)
+                {
+                    dc.splashed = true;
+                    Splash(new Vector3(dc.t.position.x, waterY, dc.t.position.z), 0.055f);
+                }
+                if (dc.t.position.y < waterY - 0.15f) { Destroy(dc.t.gameObject); dropCars.RemoveAt(di); }
+            }
+            float ring = CarL1 - CarL0, gapA = headNearBroken ? segs[1].a - 0.08f : segs[2].a - 0.06f, gapB = segs[3].b + 0.06f;
             if (Traffic.Halt) bridgeHaltT += dt; else bridgeHaltT = 0;
             for (int ci = 0; ci < cars.Count; ci++)
             {

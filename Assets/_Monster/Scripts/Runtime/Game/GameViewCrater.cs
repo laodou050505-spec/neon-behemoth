@@ -91,11 +91,35 @@ namespace Monster.Game
             return dentSharedMat;
         }
 
-        /// <summary>在地面 p 处砸出一个永久弹坑（半径 r），附带碎沥青迸飞、偶发井盖弹跳与消防栓喷水</summary>
+        /// <summary>12-20 判定坐标 p 是否落在港口/跨海/河道水域之上（水域绝不允许生成混凝土弹坑与明火）</summary>
+        public bool IsOverWater(Zone z, Vector3 p)
+        {
+            if (z == null) return false;
+            if (z.harbor)
+            {
+                float b = Vector3.Dot(p - z.origin, z.v);
+                if (b >= z.WaterB - 0.02f) return true;
+            }
+            if (VrLevels.On && VrLevels.Cur != null && !string.IsNullOrEmpty(VrLevels.Cur.water))
+            {
+                // 港湾/跨海大桥水域：在陆地界外或明确落在海域侧
+                if (!z.LandNear(p, 0.005f)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>在地面 p 处砸出一个永久弹坑（半径 r），附带碎沥青迸飞、偶发井盖弹跳与消防栓喷水；水域仅出水花涟漪</summary>
         public void AddCrater(Vector3 p, float r, bool extras = true)
         {
             if (game == null || game.city == null || game.city.zones.Count == 0) return;
-            var z = NearestZone(p); if (z == null || !z.LandNear(p, 0.01f)) return;
+            var z = NearestZone(p);
+            if (z == null) return;
+            if (IsOverWater(z, p))
+            {
+                Splash(new Vector3(p.x, z.origin.y - 0.01f, p.z), Mathf.Clamp(r * 0.75f, 0.04f, 0.14f));
+                return;
+            }
+            if (!z.LandNear(p, 0.01f)) return;
             float gy = z.origin.y;
             float rad = Mathf.Clamp(r, 0.035f * game.S, 0.22f * (VrLevels.On ? 1.5f : 1f));
             // 抬高至人行道/广场铺装之上（8.5mm），杜绝被地砖遮挡或 Z-fighting；12-19 走真实对象池复用避免运行时建删 GO
@@ -379,10 +403,11 @@ namespace Monster.Game
             stumps.Add(rec);
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
         }
+
         public void AddStump(Building b)
         {
-            // 12-18 无论大楼被拔起、压瘪还是倒塌，均保留厚重的最底层钢筋混凝土地基残基（仅跳过悬浮封印塔）
-            if (b == null || b.kind == BuildingKind.Tower) return;
+            // 12-20 无论普通大楼、高层地标还是封印塔，拆毁或连根拔起后原地均保留厚重钢筋混凝土地基残基，绝不凭空消失
+            if (b == null) return;
             stumps.RemoveAll(s => s.bId == b.id);
             BuildingFoot(b, out var bc, out float hw, out float hd);
             float gy = b.zone.origin.y;
@@ -436,6 +461,51 @@ namespace Monster.Game
                 float len2 = len1 * Rn(0.38f, 0.62f);
                 var rq2 = rq1 * Quaternion.Euler(Rn(42f, 78f), Rn(0f, 360f), 0);
                 rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.92f, len2, tk * 0.92f)));
+            }
+            stumps.Add(rec);
+            if (stumps.Count > StumpMax) stumps.RemoveAt(0);
+        }
+
+        /// <summary>12-20 通用钢筋地基废墟（给隧道/桥头堡/高架桥墩/工地楼/塔吊/码头岸桥/车站/雕塑等拆毁后统一留痕，水域自动跳过）</summary>
+        public void AddGenericRubbleBase(Vector3 pos, float w, float d, Color tint, bool isSteel = false)
+        {
+            if (game == null || game.city == null || game.city.zones.Count == 0) return;
+            var z = NearestZone(pos);
+            if (z == null || IsOverWater(z, pos)) return;
+            float gy = z.origin.y;
+            float hw = Mathf.Clamp(w * 0.5f, 0.018f, 0.18f), hd = Mathf.Clamp(d * 0.5f, 0.018f, 0.18f);
+            float sh = Mathf.Clamp(Mathf.Min(hw, hd) * 0.65f, 0.014f, 0.048f);
+            var rot = Quaternion.LookRotation(z.v, Vector3.up);
+            var baseCol = Color.Lerp(tint, new Color(0.36f, 0.34f, 0.36f), 0.65f);
+            var darkCol = new Color(0.20f, 0.19f, 0.22f, 1f);
+            var rec = new StumpRec { bId = -1, isCutCap = false, isStation = isSteel, emitPos = new Vector3(pos.x, gy + sh * 0.65f, pos.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.5f, 2.2f) };
+            var rng = new System.Random(Mathf.RoundToInt(pos.x * 913 + pos.z * 577));
+            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
+            // 混凝土地基承台
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(pos.x, gy + 0.005f, pos.z), rot, new Vector3(hw * 2.05f, 0.010f, hd * 2.05f)), darkCol));
+            // 4 块高低参差断裂块（钢结构件额外带倾斜钢梁色块）
+            Vector2[] slots = { new(-0.44f, -0.42f), new(0.42f, -0.44f), new(-0.42f, 0.44f), new(0.44f, 0.42f) };
+            for (int i = 0; i < slots.Length; i++)
+            {
+                float bh = sh * Rn(0.58f, 1.25f);
+                var bp = new Vector3(pos.x, gy + bh * 0.42f, pos.z) + z.u * (slots[i].x * hw) + z.v * (slots[i].y * hd);
+                var bq = rot * Quaternion.Euler(Rn(-14f, 14f), Rn(-12f, 12f), Rn(-14f, 14f));
+                rec.blocks.Add((Matrix4x4.TRS(bp, bq, new Vector3(hw * Rn(0.72f, 1.05f), bh, hd * Rn(0.72f, 1.05f))), (i & 1) == 0 ? baseCol : darkCol));
+            }
+            // 8 根 L 形折弯外露暗锈钢筋
+            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.06f, 0.0020f, 0.0046f);
+            for (int i = 0; i < 8; i++)
+            {
+                float ang = i * (Mathf.PI * 2f / 8f) + Rn(-0.25f, 0.25f);
+                float rr = Rn(0.28f, 0.78f);
+                var rp = new Vector3(pos.x, gy + sh * 0.55f, pos.z) + z.u * (Mathf.Cos(ang) * hw * rr) + z.v * (Mathf.Sin(ang) * hd * rr);
+                float len1 = Mathf.Clamp(sh * Rn(0.85f, 1.45f), 0.014f, 0.055f);
+                var rq1 = Quaternion.Euler(Rn(-24f, 24f), Rn(0f, 360f), Rn(-24f, 24f));
+                var tip = rp + rq1 * (Vector3.up * len1);
+                rec.rebars.Add(Matrix4x4.TRS(rp + rq1 * (Vector3.up * len1 * 0.5f), rq1, new Vector3(tk, len1, tk)));
+                float len2 = len1 * Rn(0.38f, 0.62f);
+                var rq2 = rq1 * Quaternion.Euler(Rn(42f, 76f), Rn(0f, 360f), 0);
+                rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.9f, len2, tk * 0.9f)));
             }
             stumps.Add(rec);
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
@@ -531,11 +601,13 @@ namespace Monster.Game
                 }
                 else if (kind == "TowerCrane")
                 {
-                    // 塔吊：吱嘎声 + 大钢架翻滚砸地 + 火星
-                    Sparks(c, 14, new Color(1f, 0.8f, 0.35f), 0.38f);
+                    // 12-20 工地塔吊折断坍塌：原地爆火花并留下混凝土基座与弯折钢筋钢架废墟（不再侧飞消失）
+                    Sparks(c, 16, new Color(1f, 0.8f, 0.35f), 0.38f);
                     MonsterAudio.Play("sfx_creak", c, 0.7f, 0.85f);
-                    MonsterAudio.Play("sfx_clang", c, 0.65f, 0.7f);
-                    AddWreck(prop, fly * 0.22f + Vector3.up * 0.1f, 2.2f);
+                    MonsterAudio.Play("sfx_clang", c, 0.75f, 0.55f);
+                    AddGenericRubbleBase(new Vector3(c.x, gy, c.z), Mathf.Max(0.036f, bb.size.x * 0.55f), Mathf.Max(0.036f, bb.size.z * 0.55f), new Color(0.85f, 0.64f, 0.22f), true);
+                    Shatter(prop, null, Vector3.down * 0.08f + fly * 0.06f, 14);
+                    AddDust(new Vector3(c.x, gy + 0.01f, c.z), 0.045f);
                 }
                 else
                 {
@@ -601,7 +673,7 @@ namespace Monster.Game
         {
             // 12-18 电站被毁波纹扩散停电：变压器爆出蓝白电弧光 + 全区断电低沉轰鸣 + 停电环由近及远扩散
             Sparks(p + Vector3.up * 0.04f, 22, new Color(0.55f, 0.92f, 1f), 0.45f);
-            rings.Add(p + Vector3.up * 0.015f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.08f, new Color(0.45f, 0.88f, 1f, 0.95f), 1);
+            rings.Add(p + Vector3.up * 0.015f, Quaternion.identity, new Vector3(0.08f, 0.012f, 0.08f), new Color(0.45f, 0.88f, 1f, 0.95f), 1);
             MonsterAudio.Play("sfx_blackout", p, 0.9f, 0.78f);
             // 合并相近的停电区，最多保留 8 个
             foreach (var o in outages)
@@ -617,6 +689,11 @@ namespace Monster.Game
         float carAlarmAudioCd;
         public void AddSmallFire(Vector3 p, float life = 8f)
         {
+            if (game != null && game.city != null && game.city.zones.Count > 0)
+            {
+                var z = NearestZone(p);
+                if (IsOverWater(z, p)) return;
+            }
             if (smallFires.Count >= 12) smallFires.RemoveAt(0);
             smallFires.Add(new SmallFire { p = p, life = life });
         }
@@ -756,7 +833,7 @@ namespace Monster.Game
                 if (o.curR < o.r * 0.98f && o.curR > prevR)
                 {
                     float fade = 1f - o.curR / Mathf.Max(0.01f, o.r);
-                    rings.Add(o.p + Vector3.up * 0.014f, Quaternion.Euler(90f, 0, 0), Vector3.one * o.curR, new Color(0.4f, 0.85f, 1f, 0.65f * fade), 1);
+                    rings.Add(o.p + Vector3.up * 0.014f, Quaternion.identity, new Vector3(o.curR, 0.014f, o.curR), new Color(0.4f, 0.85f, 1f, 0.65f * fade), 1);
                     if (Random.value < dt * 16f)
                     {
                         float ang = Random.value * Mathf.PI * 2f;

@@ -132,7 +132,14 @@ namespace Monster
                 yield return null;
                 // 12-11 用户：所有车都要能抓 —— 停车场 / 院子里停着的车不跟路灯、长椅一起合成一块死网格（合了就摘不下来），
                 // 单独放到 “Parked” 下面；之后由 CityBatch 按区块合批（DetachPart 能单独剔出来），抓取见 Game/StaticCars
-                if (!AuditMode) { var parked = ZoneRoot(z, "Parked"); foreach (var t in props.GetComponentsInChildren<Transform>(true).Where(x => x.name == "ParkedCar" || x.name == "YardCar").ToList()) t.SetParent(parked, true); }
+                if (!AuditMode)
+                {
+                    var parked = ZoneRoot(z, "Parked");
+                    foreach (var t in props.GetComponentsInChildren<Transform>(true).Where(x => x.name == "ParkedCar" || x.name == "YardCar").ToList()) t.SetParent(parked, true);
+                    // 12-20 用户：正在施工的在建楼房拆出到 Breakables 节点，不被合批成死网格，完整接入 VrBreakable 可拆除并留钢筋地基
+                    var brk = ZoneRoot(z, "Breakables");
+                    foreach (var t in props.GetComponentsInChildren<Transform>(true).Where(x => x.name == "ConstructionBuilding").ToList()) t.SetParent(brk, true);
+                }
                 if (!AuditMode) { var trees = SplitTrees(props, z); CombineStatic(props); CombineTreeCells(trees); }
                 yield return null;
                 if (z.kind != ZoneKind.Cabinet) BuildTraffic(z);
@@ -751,21 +758,41 @@ namespace Monster
             }
         }
 
-        // 工地：围挡 + 半盖的混凝土框架（柱 + 几层楼板，最上一层只有柱子）+ 塔吊 + 工地板房 + 砂堆
+        // 12-20 精细化在建工地楼（独立节点 ConstructionBuilding 接入可拆除体系）：混凝土框架 + 核心筒剪力墙 + 脚手架横纵杆 + 绿色防尘安全网 + 顶层钢筋柱 + 塔吊
         void Construction(Transform g, OpenLot o, Rng rng)
         {
             var z = o.zone;
             float a0 = o.a - o.w / 2, b0 = o.b - o.d / 2;
             Fence(g, z, a0, b0, o.w, o.d, PM("#2f6fb0", 0.0012f), 0.014f);
-            var con = PM("#b9b4aa", 0.0018f); var rebar = PM("#7a5a48", 0.0012f);
+            var con = PM("#b9b4aa", 0.0018f); var conD = PM("#8d8982", 0.0015f); var rebar = PM("#7a5a48", 0.0012f);
+            var scaf = PM("#5d626e", 0.0010f); var netM = PM("#2b6e52", 0.0010f);
             float fw = o.w * 0.55f, fd = o.d * 0.5f, fa = a0 + o.w * 0.4f, fb = b0 + o.d * 0.45f, sh = 3.4f * K;
             int floors = rng.Int(3, 5);
+            var bldg = new GameObject("ConstructionBuilding").transform; bldg.SetParent(g, false);
+            var faceQ = Face(z, Vector2.up);
+            // 中央混凝土核心筒电梯井（贯穿至顶层下方，增加真实建筑结构层次）
+            Part(bldg, CityMeshes.Box(), conD, z.Point(fa, fb, 0f), new Vector3(fw * 0.28f, sh * (floors - 0.5f), fd * 0.28f), "CoreShaft", faceQ);
             for (int f = 0; f < floors; f++)
             {
                 float y = f * sh;
                 for (int i = 0; i <= 3; i++) for (int j = 0; j <= 2; j++)
-                    Part(g, CityMeshes.Box(), f == floors - 1 ? rebar : con, z.Point(fa - fw / 2 + fw * i / 3f, fb - fd / 2 + fd * j / 2f, y), new Vector3(0.0035f, f == floors - 1 ? sh : sh - 0.0015f, 0.0035f), "Column");
-                if (f < floors - 1) Part(g, CityMeshes.Box(), con, z.Point(fa, fb, y + sh - 0.0015f), new Vector3(fw + 0.004f, 0.0015f, fd + 0.004f), "Slab", Face(z, Vector2.up));
+                    Part(bldg, CityMeshes.Box(), f == floors - 1 ? rebar : con, z.Point(fa - fw / 2 + fw * i / 3f, fb - fd / 2 + fd * j / 2f, y), new Vector3(0.0036f, f == floors - 1 ? sh : sh - 0.0015f, 0.0036f), "Column");
+                if (f < floors - 1)
+                {
+                    Part(bldg, CityMeshes.Box(), con, z.Point(fa, fb, y + sh - 0.0015f), new Vector3(fw + 0.004f, 0.0018f, fd + 0.004f), "Slab", faceQ);
+                    // 外立面一圈脚手架横梁 + 中层绿色防尘安全网（告别光秃柱子+平板）
+                    float edgeY = y + sh * 0.52f;
+                    foreach (int sgn in new[] { -1, 1 })
+                    {
+                        Part(bldg, CityMeshes.Box(), scaf, z.Point(fa, fb + sgn * (fd * 0.5f + 0.003f), edgeY), new Vector3(fw + 0.008f, 0.0012f, 0.0012f), "ScafBar", faceQ);
+                        Part(bldg, CityMeshes.Box(), scaf, z.Point(fa + sgn * (fw * 0.5f + 0.003f), fb, edgeY), new Vector3(0.0012f, 0.0012f, fd + 0.008f), "ScafBar", faceQ);
+                    }
+                    if (f >= 1 && f <= floors - 2)
+                    {
+                        foreach (int sgn in new[] { -1, 1 })
+                            Part(bldg, CityMeshes.Box(), netM, z.Point(fa, fb + sgn * (fd * 0.5f + 0.0022f), y + 0.002f), new Vector3(fw * 0.96f, sh * 0.72f, 0.0010f), "SafetyNet", faceQ);
+                    }
+                }
             }
             // 塔吊：塔身（黄色，带横撑的方截面用实心细柱代替）+ 回转平台 + 起重臂 + 平衡臂 + 配重 + 驾驶室 + 吊钩
             var yel = PM("#f2b632", 0.0016f);

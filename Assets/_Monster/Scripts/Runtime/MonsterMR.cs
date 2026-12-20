@@ -505,15 +505,18 @@ namespace Monster
             rs.onVr = i => StartCoroutine(VrGo(i));
         }
         static MonsterMR inst;
-        /// <summary>局内菜单用：重开某一关（-1 = 回标题）。VR 里先合眼再走</summary>
+        /// <summary>局内菜单用：重开某一关（-1 = 返回首页）。VR 里先合眼再走</summary>
         public static void Restart(int level)
         {
+            Monster.Game.MonsterAudio.StopAll(level < 0);
             if (VrLevels.On && inst) { inst.StartCoroutine(inst.VrGo(level < 0 ? -1 : VrLevels.Current)); return; }
             PendingLevel = level; Reload();
         }
-        /// <summary>VR：眼皮合上 → 换到第 i 个 VR 关（−1 = 回标题）重新加载；新场景第一帧就闭着眼（Start 里 StartClosed）</summary>
+        /// <summary>VR：眼皮合上 → 换到第 i 个 VR 关（−1 = 返回首页）重新加载；新场景第一帧就闭着眼（Start 里 StartClosed）</summary>
         System.Collections.IEnumerator VrGo(int i)
         {
+            // 12-20 切关或返回首页前立刻停掉上一关残留语音/音效/环境音（回首页时连关卡背景乐也切断）
+            Monster.Game.MonsterAudio.StopAll(i < 0);
             if (!vrEntry) { vrEntry = GetComponent<Monster.Game.VrEntry>() ?? gameObject.AddComponent<Monster.Game.VrEntry>(); vrEntry.cam = cam; }
             if (handView) handView.hidden = true;
             yield return vrEntry.CloseEyes();
@@ -521,7 +524,11 @@ namespace Monster
             VrLevels.Current = Mathf.Clamp(i, 0, VrLevels.All.Length - 1); PendingLevel = VrLevels.Cur.rules; Reload();
         }
         public int CurrentLevel => curLevel;
-        static void Reload() => UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+        static void Reload()
+        {
+            Monster.Game.MonsterAudio.StopAll(PendingLevel < 0);
+            UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+        }
 
         void Update()
         {

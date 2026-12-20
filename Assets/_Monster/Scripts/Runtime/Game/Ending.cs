@@ -388,7 +388,7 @@ namespace Monster.Game
             paper.Text(Loc.F("全部星星：{0} / {1}", total, max), Ink.Face.Corp, new Vector2(XL(starY), starY), 0.016f, Ink.Black, PR);
             // 选项
             float oy = Mathf.Min(starY - 0.055f, -0.1f);
-            menu.items.Add(new NoticeItem(paper, "回到标题", new Vector2(XL(oy) + 0.004f, oy), 0.032f, 0.16f, () => onTitle?.Invoke(), PR));
+            menu.items.Add(new NoticeItem(paper, "返回首页", new Vector2(XL(oy) + 0.004f, oy), 0.032f, 0.16f, () => onTitle?.Invoke(), PR));
             menu.items.Add(new NoticeItem(paper, "再战最后一区", new Vector2(XL(oy - 0.05f) + 0.004f, oy - 0.05f), 0.032f, 0.2f, () => onLevel?.Invoke(level), PR));
             // 涂鸦层（都放在纸面的空处，不压公文的字）：“自由！”抬到页眉黑条上沿之外；爪印像盖章一样拍在正文和选项之间的右侧空白；
             // 选项下面一行手写“欢迎回家，深潮。”；右下角一只水母

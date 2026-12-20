@@ -431,8 +431,9 @@ namespace Monster.Game
             else { root.position = wall + o * (gap + s.d * 0.5f); root.rotation = Quaternion.LookRotation(-o, Vector3.up); }
             s.t = root; s.c0 = root.position; s.r0 = root.rotation;
 
-            // 1) 12-19 铁框改用全局共享单位立方体 + Instancing 合批（消灭 150 份独立 new Mesh，SetPass 大幅压降）
+            // 1) 12-19 铁框改用全局共享单位立方体 + Instancing 合批；12-20 修正 CityMeshes.Box() 底面原点(y=0..1)偏移半高，杜绝招牌背后露半截黑板
             var bodyGo = new GameObject("Frame"); bodyGo.transform.SetParent(root, false);
+            bodyGo.transform.localPosition = new Vector3(0f, -h * 0.5f, 0f);
             bodyGo.transform.localScale = new Vector3(w, h, s.d);
             bodyGo.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
             var bodyR = bodyGo.AddComponent<MeshRenderer>(); bodyR.sharedMaterial = matFrame;

@@ -428,7 +428,7 @@ namespace Monster.Game
                 if (win && level + 1 < Level.All.Length) row.Add(("下一区", () => onLevel?.Invoke(level + 1)));
                 row.Add(("再来一次", () => onLevel?.Invoke(level)));
             }
-            row.Add(("回到标题", () => onTitle?.Invoke()));
+            row.Add(("返回首页", () => onTitle?.Invoke()));
             for (int i = 0; i < row.Count; i++) menu.items.Add(new NoticeItem(paper, row[i].Item1, new Vector2(XL(-0.13f - i * 0.05f) + 0.004f, -0.13f - i * 0.05f), 0.032f, 0.15f, row[i].Item2, -1.5f));
             // 涂鸦层：爪印拍在照片上、大字喊一句、手写一句剧情
             var graf = NewSheet("Graffiti", 3300);

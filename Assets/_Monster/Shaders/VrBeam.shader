@@ -30,10 +30,16 @@ Shader "Monster/VrBeam"
             }
             half4 frag(V i) : SV_Target
             {
+                // 12-20 探照灯光锥自然柔化：软化边缘指数(2.8) + 纵深真实平方衰减 + 柔和空气散射，告别塑料硬边光锥
                 float3 vd = normalize(GetWorldSpaceViewDir(i.wp));
-                float edge = pow(saturate(abs(dot(normalize(i.n), vd))), 1.6);
-                float k = _K * edge * (0.25 + 0.75 * pow(1 - saturate(i.along), 0.9)) * smoothstep(0, 0.04, i.along) * (1 - smoothstep(0.85, 1, i.along));
-                return half4(_Color.rgb * k * 0.9, 1);
+                float ndv = saturate(abs(dot(normalize(i.n), vd)));
+                float edge = pow(ndv, 2.8);
+                float along = saturate(i.along);
+                float falloff = pow(1.0 - along, 1.85);
+                float tip = smoothstep(0.0, 0.08, along);
+                float endFade = 1.0 - smoothstep(0.68, 1.0, along);
+                float k = _K * edge * (0.12 + 0.88 * falloff) * tip * endFade;
+                return half4(_Color.rgb * k * 0.62, 1);
             }
             ENDHLSL
         }

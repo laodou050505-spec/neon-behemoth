@@ -448,18 +448,18 @@ namespace Monster.Game
                     view?.Shake(0.7f); view?.HitStop(0.08f);
                     MonsterAudio.Play("sfx_splash", pivot + seaDir * c.height * 0.6f, 1f, 0.8f);
                     MonsterAudio.Play("sfx_clang", pivot, 0.8f, 0.4f);
-                    // 12-19 码头连锁奇观：岸桥砸海直接击翻附近停泊货轮，同时掀起海啸冲垮沿岸敌军与车辆
-                    var crashCenter = pivot + seaDir * (c.height * 0.62f);
+                    // 12-20 收紧岸桥倒塌爆炸与连锁波及范围（仅精准砸中倒塌正前方的货轮与小范围浪涌，不再夸张炸翻半个码头）
+                    var crashCenter = pivot + seaDir * (c.height * 0.55f);
                     foreach (var mo in moored)
                     {
                         if (mo.hp <= 0 || mo.sinkT >= 0 || !mo.t) continue;
-                        if (Vector3.Distance(Flat(mo.t.position), Flat(crashCenter)) < 0.95f * cityK)
+                        if (Vector3.Distance(Flat(mo.t.position), Flat(crashCenter)) < 0.36f * cityK)
                             HitMoored(mo, mo.t.position + Vector3.up * 0.04f, 3);
                     }
                     if (view && view.game != null)
                     {
-                        view.game.Blast(pivot + Vector3.up * 0.03f, 0.42f * cityK, 0, "crane_wave");
-                        view.AddDust(pivot + Vector3.up * 0.02f, 0.11f * cityK);
+                        view.game.Blast(pivot + Vector3.up * 0.02f, 0.16f * cityK, 0, "crane_wave");
+                        view.AddDust(pivot + Vector3.up * 0.02f, 0.065f * cityK);
                     }
                     // 被砸中的：线上的船撞开（多晃一会儿，等岸桥沉下去再回来）、靠港货轮跟着沉
                     for (float k = 0.2f; k <= 1.001f; k += 0.1f) HitBoats(pivot + seaDir * (c.height * k) + Vector3.up * 0.01f * cityK, Vector3.Cross(c.axis, Vector3.up), 0.03f * cityK, 4);
@@ -476,6 +476,8 @@ namespace Monster.Game
                     c.gone = true; c.r.enabled = false; if (c.beacon.g) c.beacon.g.gameObject.SetActive(false);
                     foreach (var ob in c.obs) { Traffic.Obstacles.Remove(ob); if (ob.t) Destroy(ob.t.gameObject); }
                     c.obs.Clear();
+                    // 12-20 岸桥倒塌后在码头原地留下断裂钢轨底座与扭曲钢筋地基残骸（绝不凭空消失）
+                    view?.AddGenericRubbleBase(c.p0, 0.085f * cityK, 0.045f * cityK, new Color(0.55f, 0.22f, 0.18f));
                 }
             }
             foreach (var mo in moored)
@@ -511,11 +513,49 @@ namespace Monster.Game
                     if (wb.t.position.y <= wb.floor)
                     {
                         wb.landed = true;
-                        var p = wb.t.position; p.y = wb.floor; wb.t.position = p;
-                        // 落地凹陷微瘪一点点，保留废弃歪斜铁箱废墟感（绝不消失）
-                        wb.t.localScale = new Vector3(wb.s0.x * 1.03f, wb.s0.y * 0.72f, wb.s0.z * 1.02f);
+                        // 12-20 落地防穿模分离：对已有压缩集装箱和存活堆箱做水平推离，避免互相插进彼此体内
+                        var p = wb.t.position;
+                        float minSep = Mathf.Max(wb.s0.x, wb.s0.z) * 0.055f + 0.028f * cityK;
+                        for (int pass = 0; pass < 3; pass++)
+                        {
+                            foreach (var other in wreckBoxes)
+                            {
+                                if (other == wb || !other.landed || !other.t) continue;
+                                var d = p - other.t.position; d.y = 0f;
+                                float dist = d.magnitude;
+                                if (dist < minSep)
+                                {
+                                    var push = dist > 1e-4f ? d / dist : new Vector3(Mathf.Cos(i * 1.7f), 0f, Mathf.Sin(i * 1.7f));
+                                    p += push * (minSep - dist + 0.004f);
+                                }
+                            }
+                            foreach (var bx in boxes)
+                            {
+                                if (bx.gone || !bx.t) continue;
+                                var d = p - bx.t.position; d.y = 0f;
+                                float dist = d.magnitude;
+                                if (dist < minSep * 0.9f)
+                                {
+                                    var push = dist > 1e-4f ? d / dist : Vector3.right;
+                                    p += push * (minSep * 0.9f - dist + 0.004f);
+                                }
+                            }
+                        }
+                        // 明显压扁/压缩报废形变（高度压到 42%、横纵略挤胀），稳稳贴地不歪斜互插
+                        wb.t.localScale = new Vector3(wb.s0.x * 1.12f, wb.s0.y * 0.42f, wb.s0.z * 1.06f);
+                        p.y = wb.floor - wb.s0.y * 0.14f;
+                        wb.t.position = p;
                         var eul = wb.t.eulerAngles;
-                        wb.t.rotation = Quaternion.Euler(Random.Range(-14f, 14f), eul.y, Random.Range(-16f, 16f));
+                        wb.t.rotation = Quaternion.Euler(Random.Range(-2.5f, 2.5f), eul.y, Random.Range(-3.0f, 3.0f));
+                        // 受压后箱体略熏黑做旧，一眼区分不可再捡起的压缩报废箱
+                        var mr = wb.t.GetComponentInChildren<MeshRenderer>();
+                        if (mr)
+                        {
+                            var mp = new MaterialPropertyBlock();
+                            mr.GetPropertyBlock(mp);
+                            mp.SetColor("_BaseColor", new Color(0.32f, 0.31f, 0.34f, 1f));
+                            mr.SetPropertyBlock(mp);
+                        }
                         if (view) { view.AddDust(p, 0.032f); view.Sparks(p, 5, new Color(1f, 0.8f, 0.4f), 0.16f); }
                         MonsterAudio.Play("sfx_clang", p, 0.42f, 0.55f);
                     }

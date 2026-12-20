@@ -310,12 +310,15 @@ namespace Monster.Game
         // ───── 跨 / 块 ─────
         public class Span
         {
-            public float s0, s1; public int i0, i1; public bool city; public Transform pivot, holder; public MeshRenderer r;
+            public float s0, s1; public int i0, i1; public bool city, taken; public Transform pivot, holder; public MeshRenderer r;
             public int hp, depth; public int state; public float t, cd, shake; public Vector3 hinge, drop, axis; public float tiltMax; public Quaternion q2; public Vector3 p2;
             public Quaternion qEnd; public Vector3 pEnd; public bool lit; public readonly List<Transform> riders = new(); public Traffic.Obstacle obs;
         }
+        /// <summary>12-20 城区独立可毁高架桥墩：受击出火花，桥塌/被拎起/直击时同步压成钢筋地基，绝不残留柱子</summary>
+        class PierObj { public float s; public Vector3 pos; public Transform t; public MeshRenderer r; public int hp = 3; public bool gone; public float cd; }
         public readonly List<Span> spans = new();
         readonly List<float> piers = new();
+        readonly List<PierObj> cityPiers = new();
         public static bool OnRoadAxis(float c) => Mathf.Abs(Mathf.Repeat(c, 0.6f) - 0.3f) < 0.1f;
         static float RoadOff(float c) => Mathf.Abs(Mathf.Repeat(c, 0.6f) - 0.3f);
         System.Func<Vector2, bool> openBlock;   // 城里允许立墩的空街区（匝道穿过的街区）
@@ -348,7 +351,9 @@ namespace Monster.Game
             var z = view.game.city.zones[0];
             e.C = z.Center; e.groundY = e.C.y; e.R = VrLevels.Right; e.F = VrLevels.Front;
             e.BuildPath(); e.BuildMeshes(); if (spec.cars && spec.kind == "road") e.BuildCars();
-            if (spec.cars && spec.kind == "rail") { e.BuildTrains(); if (view) view.propSources.Add(e); }
+            if (spec.cars && spec.kind == "rail") e.BuildTrains();
+            // 12-20 公路高架桥与轻轨高架桥统一接入 propSources：既可抓起轻轨车厢，也可直接用手把整段高架桥拎起扯断扔出去
+            if (view) view.propSources.Add(e);
             // 桥面投影范围里的行道树拿掉（树冠会戳进桥面；高架底下本来也不种树）
             int cut = builder.ClearTreesWhere((p, r) => e.Covers(p, r + 0.035f));   // 棕榈斜着长、树冠偏向马路，多留 3.5cm
             if (cut > 0) Debug.Log($"[怪兽][VR] 高架 {spec.name} 底下拿掉 {cut} 棵树");
@@ -386,11 +391,30 @@ namespace Monster.Game
                 chunkCity = false;
                 if (b - chunkStart >= 6f || k + 2 == bounds.Count) { MakeSpan(chunkStart, b, false); chunkStart = b; }
             }
-            // 桥墩：全部合进一块静态网格（城里城外各一块：城里的离玩家近、要描边）
-            var near = new MB(); var farM = new MB();
-            foreach (var ps in piers) BuildPier(InCity(FlatAt(ps)) ? near : farM, ps);
-            BuildEmbankment(near);
-            if (!near.Empty) Static(near.Make("piers_city"), "PiersCity");
+            // 12-20 城区桥墩按墩独立建块（共享材质、可单独破坏并随桥跨坍塌/拎起同步压成钢筋地基）；城外桥墩保持静态合批
+            var emb = new MB(); var farM = new MB();
+            cityPiers.Clear();
+            int pierIdx = 0;
+            foreach (var ps in piers)
+            {
+                if (InCity(FlatAt(ps)))
+                {
+                    var pm = new MB();
+                    BuildPier(pm, ps);
+                    if (!pm.Empty)
+                    {
+                        var go = new GameObject("CityPier_" + (pierIdx++)); go.transform.SetParent(transform, false);
+                        go.AddComponent<MeshFilter>().sharedMesh = pm.Make("city_pier_" + pierIdx);
+                        var pr = go.AddComponent<MeshRenderer>(); pr.sharedMaterial = DarkMat;
+                        ledChunks.Add((pr, 0));
+                        var pp = At(ps); pp.y = groundY;
+                        cityPiers.Add(new PierObj { s = ps, pos = pp, t = go.transform, r = pr, hp = 3 });
+                    }
+                }
+                else BuildPier(farM, ps);
+            }
+            BuildEmbankment(emb);
+            if (!emb.Empty) Static(emb.Make("piers_emb"), "PiersEmb");
             if (!farM.Empty) Static(farM.Make("piers_far"), "PiersFar");
         }
         void Static(Mesh m, string n)
@@ -690,34 +714,44 @@ namespace Monster.Game
         {
             int n = 0;
             int np = 1 + (h.pts != null ? Mathf.Min(h.nPts, 7) : 0);
-            for (int i = 0; i < np && n == 0; i++) { var p = i == 0 ? h.palm : h.pts[i - 1]; var tc = CarAt(p, 0.006f, out var tr); if (tc != null && !tr.derailed) { Derail(tr, p, true); n++; } }
+            // 12-20 仅在高速挥击(>=0.90)时才把列车拍脱轨，玩家慢速伸手抓列车时不再误拍飞
+            if (speed >= 0.90f)
+                for (int i = 0; i < np && n == 0; i++) { var p = i == 0 ? h.palm : h.pts[i - 1]; var tc = CarAt(p, 0.008f, out var tr); if (tc != null && !tr.derailed) { Derail(tr, p, true); n++; } }
             foreach (var sp in spans)
             {
-                if (!sp.city || sp.state > 0 || sp.cd > Time.time) continue;
+                if (!sp.city || sp.state > 0 || sp.taken || sp.cd > Time.time) continue;
                 for (int i = 0; i < np; i++)
                 {
                     var p = i == 0 ? h.palm : h.pts[i - 1];
-                    if (Inside(sp, p, 0.008f)) { Damage(sp, p, h.vel, 1); n++; break; }
+                    if (Inside(sp, p, 0.010f)) { Damage(sp, p, h.vel, 1); n++; break; }
                 }
+            }
+            // 12-20 高架桥墩也可直接击碎（打碎柱子直接变钢筋地基并震塌上面支撑的桥跨）
+            for (int i = 0; i < np; i++)
+            {
+                var p = i == 0 ? h.palm : h.pts[i - 1];
+                if (HitPierPoint(p, 0.032f, 1)) n++;
             }
             return n;
         }
         public bool HitFly(Vector3 p, Vector3 v, float r)
         {
             { var tc = CarAt(p, r, out var tr); if (tc != null && !tr.derailed) { Derail(tr, p, true); return true; } }
+            if (HitPierPoint(p, r + 0.025f, 2)) return true;
             foreach (var sp in spans)
             {
-                if (!sp.city || sp.state > 0) continue;
+                if (!sp.city || sp.state > 0 || sp.taken) continue;
                 if (Inside(sp, p, r)) { Damage(sp, p, v, 2); return true; }
             }
             return false;
         }
-        /// <summary>12-17 范围伤害（楼倒下来砸到 / 别的东西塌下来压到 / 震地 / 爆炸）：c 周围 r 内的城里跨挨 dmg（连锁层数由 MonsterGame 控）</summary>
+        /// <summary>12-17 范围伤害（楼倒下来砸到 / 别的东西塌下来压到 / 震地 / 爆炸）：c 周围 r 内的城里跨与桥墩挨 dmg</summary>
         public void HitArea(Vector3 c, float r, int dmg, int depth)
         {
+            HitPierPoint(c, r, dmg);
             foreach (var sp in spans)
             {
-                if (!sp.city || sp.state > 0) continue;
+                if (!sp.city || sp.state > 0 || sp.taken) continue;
                 var a = At(sp.s0); var b = At(sp.s1);
                 var ab = b - a; float t = Mathf.Clamp01(Vector3.Dot(c - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude));
                 var q = a + ab * t; if (At((sp.s0 + sp.s1) * 0.5f).y - groundY < 0.1f) continue;
@@ -726,16 +760,71 @@ namespace Monster.Game
                 sp.cd = 0; Damage(sp, q, q - c, dmg, depth);
             }
         }
-        /// <summary>12-17 大招光束扫到：光束穿过的城里跨直接塌</summary>
+        /// <summary>12-17 大招光束扫到：光束穿过的城里跨与桥墩直接塌</summary>
         public bool HitBeam(Vector3 a, Vector3 b, float r)
         {
             bool any = false;
             foreach (var sp in spans)
             {
-                if (!sp.city || sp.state > 0) continue;
+                if (!sp.city || sp.state > 0 || sp.taken) continue;
                 for (int i = 0; i <= 24; i++) { var p = Vector3.Lerp(a, b, i / 24f); if (Inside(sp, p, r)) { sp.cd = 0; Damage(sp, p, b - a, sp.hp); any = true; break; } }
             }
+            for (int i = 0; i <= 20; i++) if (HitPierPoint(Vector3.Lerp(a, b, i / 20f), r + 0.02f, 5)) any = true;
             return any;
+        }
+
+        bool HitPierPoint(Vector3 p, float r, int dmg)
+        {
+            bool any = false;
+            foreach (var pier in cityPiers)
+            {
+                if (pier.gone || pier.cd > Time.time || !pier.t) continue;
+                var d = p - pier.pos; float h = At(pier.s).y - groundY;
+                if (d.y < -0.02f || d.y > h + 0.02f) continue;
+                d.y = 0f;
+                if (d.magnitude > r + 0.026f) continue;
+                pier.cd = Time.time + 0.25f;
+                pier.hp -= dmg;
+                any = true;
+                if (view) { view.Sparks(p, 6, new Color(1f, 0.82f, 0.45f), 0.22f); view.AddDust(pier.pos + Vector3.up * 0.02f, 0.03f); }
+                MonsterAudio.Play("sfx_smash", p, 0.5f, 0.78f);
+                if (pier.hp <= 0) CrushPier(pier, true);
+            }
+            return any;
+        }
+
+        /// <summary>12-20 压碎/摧毁城区桥墩：销毁柱体、原地留下钢筋地基废墟，若由直击触发则震塌上方关联桥跨</summary>
+        void CrushPier(PierObj pier, bool collapseAbove)
+        {
+            if (pier == null || pier.gone) return;
+            pier.gone = true;
+            if (pier.t) pier.t.gameObject.SetActive(false);
+            if (view)
+            {
+                view.Sparks(pier.pos + Vector3.up * 0.04f, 12, new Color(1f, 0.82f, 0.45f), 0.32f);
+                view.AddDust(pier.pos + Vector3.up * 0.015f, 0.055f);
+                view.AddGenericRubbleBase(pier.pos, 0.056f, 0.056f, new Color(0.50f, 0.50f, 0.54f), false);
+            }
+            MonsterAudio.Play("sfx_collapse", pier.pos, 0.6f, 1.15f);
+            if (collapseAbove)
+            {
+                foreach (var sp in spans)
+                {
+                    if (!sp.city || sp.state > 0 || sp.taken) continue;
+                    if (Mathf.Abs(sp.s0 - pier.s) < 0.08f || Mathf.Abs(sp.s1 - pier.s) < 0.08f)
+                        Damage(sp, At(pier.s), Vector3.down, sp.hp);
+                }
+            }
+        }
+
+        void CrushPiersUnderSpan(Span sp)
+        {
+            foreach (var pier in cityPiers)
+            {
+                if (pier.gone) continue;
+                bool touches = (pier.s >= sp.s0 - 0.08f && pier.s <= sp.s1 + 0.08f);
+                if (touches) CrushPier(pier, false);
+            }
         }
 
         /// <summary>点在这一跨的桥身里（含护栏，往外 pad）</summary>
@@ -754,14 +843,65 @@ namespace Monster.Game
         void Damage(Span sp, Vector3 p, Vector3 v, int dmg, int depth = 0)
         {
             sp.depth = depth; sp.cd = Time.time + 0.35f; sp.hp -= dmg; sp.shake = 1;
+            // 12-20 用户：高架桥受击必须出现肉眼清晰的 3D 裂纹与碎碴反馈，让玩家一眼知道桥能破坏
+            AddSpanCrack(sp, p);
             if (view)
             {
-                view.Sparks(p, 6, new Color(1f, 0.8f, 0.45f), 0.25f);
-                view.FxSmoke(p, Vector3.up * 0.02f, 0.025f, 0.9f, new Color(0.78f, 0.74f, 0.82f));
+                view.Sparks(p, 8, new Color(1f, 0.8f, 0.45f), 0.28f);
+                view.FxSmoke(p, Vector3.up * 0.02f, 0.028f, 0.95f, new Color(0.78f, 0.74f, 0.82f));
             }
-            MonsterAudio.Play("sfx_smash", p, 0.45f, 0.8f);
+            MonsterAudio.Play("sfx_smash", p, 0.52f, 0.78f);
             if (game != null) game.AddRage(Cfg.RageMax * 0.01f);
             if (sp.hp <= 0) StartCollapse(sp, p);
+        }
+
+        /// <summary>12-20 在高架桥面受击点贴附深黑锯齿裂缝与崩起混凝土碎块（随桥跨一起抖动、坍塌或被拎起）</summary>
+        void AddSpanCrack(Span sp, Vector3 hitPos)
+        {
+            if (sp == null || !sp.holder) return;
+            float bestS = (sp.s0 + sp.s1) * 0.5f, bestD = float.MaxValue;
+            for (float s = sp.s0 + 0.02f; s <= sp.s1 - 0.02f; s += 0.025f)
+            {
+                float d = (At(s) - hitPos).sqrMagnitude;
+                if (d < bestD) { bestD = d; bestS = s; }
+            }
+            var o = At(bestS);
+            var tDir = Tan(bestS);
+            var crRoot = new GameObject("BridgeCrack").transform;
+            crRoot.SetParent(sp.holder, true);
+            crRoot.SetPositionAndRotation(o + Vector3.up * 0.002f, Quaternion.LookRotation(tDir, Vector3.up));
+            var darkM = CityMaterials.Solid("#0d0e12");
+            var chipM = CityMaterials.Solid("#9a989c");
+            var rebarM = CityMaterials.Solid("#5a3e30");
+            // 12-20 醒目双色裂纹反馈：浅灰混凝土崩边底衬 + 深黑锯齿主裂口 + 外露断钢筋，头显俯视一眼清晰可见
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = (i == 0 ? 0f : (i - 1.5f) * 32f) + Random.Range(-8f, 8f);
+                float len = HalfW * (i == 0 ? 1.92f : Random.Range(0.85f, 1.45f));
+                var lp = new Vector3(Random.Range(-HalfW * 0.22f, HalfW * 0.22f), 0.0042f, Random.Range(-0.020f, 0.020f));
+                var lq = Quaternion.Euler(0f, ang, 0f);
+                // 浅灰混凝土崩边（略宽）
+                var rim = new GameObject("CrackRim").transform; rim.SetParent(crRoot, false);
+                rim.localPosition = lp; rim.localRotation = lq;
+                rim.localScale = new Vector3(len * 1.04f, 0.0022f, Random.Range(0.011f, 0.016f));
+                rim.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
+                rim.gameObject.AddComponent<MeshRenderer>().sharedMaterial = chipM;
+                // 深黑断裂主缝（叠在崩边之上）
+                var line = new GameObject("CrackLine").transform; line.SetParent(crRoot, false);
+                line.localPosition = lp + Vector3.up * 0.0022f; line.localRotation = lq;
+                line.localScale = new Vector3(len, 0.0024f, Random.Range(0.0052f, 0.0085f));
+                line.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
+                line.gameObject.AddComponent<MeshRenderer>().sharedMaterial = darkM;
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                var ch = new GameObject("CrackChip").transform; ch.SetParent(crRoot, false);
+                ch.localPosition = new Vector3(Random.Range(-HalfW * 0.72f, HalfW * 0.72f), 0.005f, Random.Range(-0.032f, 0.032f));
+                ch.localRotation = Quaternion.Euler(Random.Range(-24f, 24f), Random.Range(0f, 360f), Random.Range(-24f, 24f));
+                ch.localScale = new Vector3(Random.Range(0.009f, 0.018f), Random.Range(0.005f, 0.010f), Random.Range(0.009f, 0.016f));
+                ch.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
+                ch.gameObject.AddComponent<MeshRenderer>().sharedMaterial = i % 3 == 0 ? rebarM : chipM;
+            }
         }
         void StartCollapse(Span sp, Vector3 hit)
         {
@@ -850,6 +990,8 @@ namespace Monster.Game
                 var z = game != null && game.city.zones.Count > 0 ? game.city.zones[0] : null;
                 if (z != null) view.FlattenCarsAlong(a, b, HalfW, z);
             }
+            // 12-20 桥跨砸地时同步压毁下方的城区桥墩柱子并化为钢筋地基废墟（绝不留下竖在马路上的孤立 T 型柱）
+            CrushPiersUnderSpan(sp);
             // 12-17 连锁：整跨砸下来压到两边的楼（砸掉上面一截）和相邻的跨 / 别的场景件（排队、限层数，见 MonsterGame.ChainArea）
             if (game != null) game.ChainArea(mid, (b - a).magnitude * 0.5f + HalfW * 0.5f, null, sp.depth + 1, this);
             // 残骸横在马路上：车过不去
@@ -996,20 +1138,73 @@ namespace Monster.Game
             {
                 if (c.taken || c.fallen || !c.t) continue;
                 var q = c.t.InverseTransformPoint(p);
-                var o = new Vector3(Mathf.Max(0, Mathf.Abs(q.x) - 0.034f), Mathf.Max(0, Mathf.Abs(q.y - 0.035f) - 0.025f), Mathf.Max(0, Mathf.Abs(q.z) - CarLenT * 0.5f));
-                float d = o.magnitude; if (d < r && d < bd) { bd = d; best = c; owner = tr; }
+                // 12-20 放宽轻轨车厢抓取容差（横向 ±0.058m、纵向 ±0.055m），玩家伸手一捏轻松拎起
+                var o = new Vector3(Mathf.Max(0, Mathf.Abs(q.x) - 0.058f), Mathf.Max(0, Mathf.Abs(q.y - 0.032f) - 0.055f), Mathf.Max(0, Mathf.Abs(q.z) - CarLenT * 0.55f));
+                float d = o.magnitude; if (d < r + 0.025f && d < bd) { bd = d; best = c; owner = tr; }
             }
             return best;
         }
-        public bool Peek(Vector3 p, float r, out Vector3 at) { var c = CarAt(p, r, out _); at = c != null ? c.t.position + c.t.up * 0.035f : default; return c != null; }
+        /// <summary>12-20 查找手附近可直接抓起/拎起的城区高架桥面段（优先完整跨或刚塌落地面跨）</summary>
+        Span SpanAt(Vector3 p, float r, out Vector3 mid)
+        {
+            mid = default; Span best = null; float bd = float.MaxValue;
+            foreach (var sp in spans)
+            {
+                if (!sp.city || sp.taken || (sp.state > 0 && sp.state < 4) || !sp.pivot) continue;
+                var m = sp.state == 0 ? At((sp.s0 + sp.s1) * 0.5f) : sp.pivot.position;
+                if (sp.state == 0 && m.y - groundY < 0.08f) continue;   // 跳过落地路堤引道
+                float d = sp.state == 0 ? (Inside(sp, p, r + 0.035f) ? Vector3.Distance(p, m) : float.MaxValue) : Vector3.Distance(p, m);
+                if (d < Mathf.Max(r + 0.14f, 0.22f) && d < bd) { bd = d; best = sp; mid = m; }
+            }
+            return best;
+        }
+        public bool Peek(Vector3 p, float r, out Vector3 at)
+        {
+            var c = CarAt(p, r, out _);
+            if (c != null) { at = c.t.position + c.t.up * 0.035f; return true; }
+            var sp = SpanAt(p, r, out var sm);
+            if (sp != null) { at = sm; return true; }
+            at = default; return false;
+        }
         public Transform Take(Vector3 p, float r)
         {
-            var c = CarAt(p, r, out var tr); if (c == null) return null;
-            c.taken = true; c.t.SetParent(null, true); if (c.r) c.r.enabled = true;
-            MonsterAudio.Play("sfx_clang", c.t.position, 0.55f, 0.7f);
-            if (view) view.Sparks(c.t.position, 8, new Color(1f, 0.82f, 0.45f), 0.2f);
-            Derail(tr, c.t.position, false);
-            return c.t;
+            var c = CarAt(p, r, out var tr);
+            if (c != null)
+            {
+                c.taken = true; c.t.SetParent(null, true); if (c.r) c.r.enabled = true;
+                MonsterAudio.Play("sfx_clang", c.t.position, 0.55f, 0.7f);
+                if (view) view.Sparks(c.t.position, 8, new Color(1f, 0.82f, 0.45f), 0.2f);
+                Derail(tr, c.t.position, false);
+                return c.t;
+            }
+            // 12-20 用户：直接把整段高架桥面从桥墩上硬生生扯断拎在手里（桥墩同步变钢筋地基、断口迸火星、桥面汽车随跨滑落）
+            var sp = SpanAt(p, r, out var sm);
+            if (sp == null) return null;
+            sp.taken = true; sp.state = 4;
+            if (sp.obs != null) { Traffic.Obstacles.Remove(sp.obs); sp.obs = null; }
+            // 让桥面上的车随被拎起的桥跨甩脱坠落
+            foreach (var rc in cars) if (!rc.gone && rc.s >= sp.s0 && rc.s <= sp.s1) rc.gone = true;
+            foreach (var tr2 in trains) foreach (var tc in tr2.cars)
+                if (!tc.taken && !tc.fallen && tc.t)
+                {
+                    float cs = Wrap(tr2.s - tr2.dir * tc.idx * CarPitch);
+                    if (cs >= sp.s0 - 0.05f && cs <= sp.s1 + 0.05f) { tc.fallen = true; Derail(tr2, tc.t.position, false); }
+                }
+            CrushPiersUnderSpan(sp);
+            var grabRoot = new GameObject("GrabbedViaductSpan").transform;
+            grabRoot.position = sm;
+            sp.pivot.SetParent(grabRoot, true);
+            if (view)
+            {
+                view.Sparks(At(sp.s0), 14, new Color(1f, 0.82f, 0.42f), 0.35f);
+                view.Sparks(At(sp.s1), 14, new Color(1f, 0.82f, 0.42f), 0.35f);
+                view.AddDust(new Vector3(sm.x, groundY + 0.02f, sm.z), 0.07f);
+                view.Shake(0.28f);
+            }
+            MonsterAudio.Play("sfx_creak", sm, 0.8f, 0.72f);
+            MonsterAudio.Play("sfx_clang", sm, 0.75f, 0.58f);
+            if (game != null) game.AddRage(Cfg.RageMax * 0.08f);
+            return grabRoot;
         }
         /// <summary>开场：第 i 列车（离玩家最近、正朝玩家开过来的那列）现在的车头位置</summary>
         public Vector3 TrainHead(int i) => i < trains.Count ? At(trains[i].s) : C;

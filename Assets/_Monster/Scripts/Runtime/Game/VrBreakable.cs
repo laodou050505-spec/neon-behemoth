@@ -231,8 +231,8 @@ namespace Monster.Game
             if (d.sqrMagnitude < 1e-6f) { d = c - (view && view.game != null ? view.game.headPos : Vector3.zero); d.y = 0; d = d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward; }
             pc.hitDir = d;
             var pv = new GameObject("Breaking_" + pc.name).transform; pv.SetParent(transform, true);
-            float edge = Mathf.Abs(d.x) * pc.box.extents.x + Mathf.Abs(d.z) * pc.box.extents.z;
-            pv.position = new Vector3(c.x, pc.box.min.y, c.z) + d * edge * 0.6f;
+            // 12-20 支点放底面中心而非外缘，配合重力垂直解体坍塌（告别整栋侧翻假动画）
+            pv.position = new Vector3(c.x, pc.box.min.y, c.z);
             foreach (var r in pc.rs) if (r) { r.enabled = true; r.transform.SetParent(pv, true); }
             pc.pivot = pv; pc.p0 = pv.position; pc.q0 = pv.rotation; pc.axis = Vector3.Cross(Vector3.up, d);
             MonsterAudio.Play("sfx_creak", c, 0.75f, 0.9f);
@@ -276,28 +276,34 @@ namespace Monster.Game
                     }
                 }
                 else if (pc.state == 2 && !float.IsNaN(pc.waterY))
-                {   // 水里的（桥塔）：像大树一样绕塔脚越倒越快（重力矩 ∝ sin）；塔尖砸进水面 → 一排水花 + 震屏；倒平后慢慢沉下去，没进水里就删掉
-                    float ang = pc.tilt * Mathf.Deg2Rad;
-                    pc.vy += (0.5f + 4f * Mathf.Sin(ang)) * dt;   // 这里 vy 当角速度用（弧度 / 秒）
-                    float prev = pc.tilt; pc.tilt = Mathf.Min(84f, pc.tilt + pc.vy * Mathf.Rad2Deg * dt);
-                    float sink = pc.tilt >= 84f ? (pc.p0.y - pc.pivot.position.y) + 0.06f * dt : 0;
+                {   // 12-20 水中桥塔/桥墩：不再像木棍刚性侧翻 84°，改为结构受压断裂、自然微倾(≤14°)并重力垂直坍缩砸入水中激起大片水花
+                    pc.vy += 1.45f * dt;
+                    float sink = (pc.p0.y - pc.pivot.position.y) + pc.vy * dt;
+                    float prevTilt = pc.tilt;
+                    pc.tilt = Mathf.Min(14f, pc.tilt + (12f + 24f * pc.t) * dt);
                     pc.pivot.SetPositionAndRotation(pc.p0 + Vector3.down * sink, Quaternion.AngleAxis(pc.tilt, pc.axis) * pc.q0);
-                    var up = Quaternion.AngleAxis(pc.tilt, pc.axis) * Vector3.up; var tip = pc.pivot.position + up * pc.box.size.y;
-                    if (view && prev < 84f && pc.tilt >= 84f)
-                    {   // 砸进水里：沿着塔身一排水花（塔尖那头最大）
-                        for (int k = 1; k <= 6; k++) { var q = Vector3.Lerp(pc.pivot.position, tip, k / 6f); view.Splash(new Vector3(q.x, pc.waterY, q.z), 0.05f + 0.04f * k); }
-                        view.Shake(0.35f); MonsterAudio.Play("sfx_splash", tip, 1f, 0.6f); MonsterAudio.Play("sfx_collapse", tip, 0.8f, 0.7f);
+                    var s = pc.pivot.localScale; s.y = Mathf.Max(0.45f, 1f - sink / Mathf.Max(0.05f, pc.box.size.y * 1.4f)); pc.pivot.localScale = s;
+                    if (view && Random.value < dt * 14f)
+                    {
+                        var sp = new Vector3(c.x + Random.Range(-pc.box.extents.x, pc.box.extents.x), pc.waterY, c.z + Random.Range(-pc.box.extents.z, pc.box.extents.z));
+                        view.Splash(sp, 0.045f + pc.box.extents.x * 0.35f);
+                        if (Random.value < 0.5f) view.Sparks(sp + Vector3.up * 0.04f, 4, new Color(1f, 0.8f, 0.45f), 0.25f);
                     }
-                    if (sink > pc.box.size.x * 0.8f + 0.05f) { pc.state = 3; Destroy(pc.pivot.gameObject); }
+                    if (view && prevTilt < 4f && pc.tilt >= 4f)
+                    {
+                        view.Shake(0.32f); MonsterAudio.Play("sfx_splash", new Vector3(c.x, pc.waterY, c.z), 1f, 0.65f);
+                        MonsterAudio.Play("sfx_collapse", c, 0.85f, 0.72f);
+                    }
+                    if (sink > pc.box.size.y * 0.95f + 0.06f) { pc.state = 3; Destroy(pc.pivot.gameObject); }
                 }
                 else if (pc.state == 2)
-                {   // 塌：绕底边歪下去、往下坐、被压扁
-                    pc.vy += 2.6f * dt;
-                    float sink = Mathf.Min(pc.box.size.y * 0.7f, (pc.p0.y - pc.pivot.position.y) + pc.vy * dt);
-                    pc.tilt = Mathf.Min(28f, pc.tilt + (40 + 160 * pc.t) * dt);
+                {   // 12-20 陆地大件（桥头堡/隧道/车站/工地楼/雕塑）：重力垂直压垮坍缩（仅自然微倾 ≤9°，绝不侧翻）
+                    pc.vy += 3.0f * dt;
+                    float sink = Mathf.Min(pc.box.size.y * 0.75f, (pc.p0.y - pc.pivot.position.y) + pc.vy * dt);
+                    pc.tilt = Mathf.Min(9f, pc.tilt + (12f + 35f * pc.t) * dt);
                     pc.pivot.SetPositionAndRotation(pc.p0 + Vector3.down * sink, Quaternion.AngleAxis(pc.tilt, pc.axis) * pc.q0);
-                    var s = pc.pivot.localScale; s.y = Mathf.Max(0.35f, 1 - sink / Mathf.Max(0.001f, pc.box.size.y)); pc.pivot.localScale = s;
-                    if (pc.t > 0.55f || sink >= pc.box.size.y * 0.69f) Land(pc);
+                    var s = pc.pivot.localScale; s.y = Mathf.Max(0.28f, 1 - sink / Mathf.Max(0.001f, pc.box.size.y)); pc.pivot.localScale = s;
+                    if (pc.t > 0.52f || sink >= pc.box.size.y * 0.74f) Land(pc);
                 }
             }
         }
@@ -310,6 +316,8 @@ namespace Monster.Game
             {
                 int n = Mathf.Clamp(Mathf.RoundToInt(pc.box.size.x * pc.box.size.z * 1400), 14, 60);
                 view.ShatterChunk(pc.pivot, pc.tint, pc.hitDir * 0.08f, n, pc.solid);
+                // 12-20 任何隧道/桥头堡/车站/工地楼/牌坊/雕塑摧毁后原地留存厚实钢筋混凝土地基残骸，绝不凭空消失
+                view.AddGenericRubbleBase(g, Mathf.Clamp(pc.box.size.x * 0.92f, 0.04f, 0.36f), Mathf.Clamp(pc.box.size.z * 0.92f, 0.04f, 0.36f), pc.tint);
                 view.AddDust(g, Mathf.Clamp(Mathf.Max(pc.box.extents.x, pc.box.extents.z) * 0.9f, 0.04f, 0.14f));
                 view.Shake(0.18f);
                 view.PanicAt(g, 0.2f);

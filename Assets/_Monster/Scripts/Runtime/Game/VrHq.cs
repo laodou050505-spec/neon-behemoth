@@ -35,10 +35,14 @@ namespace Monster.Game
             var tower = builder.ModuleTower(Style, null, W(X, Y, 0), -F, Sw, towerH, 9017, out float frontZ, out float topY, "HqTower");
             if (!tower) return null;
             Top = W(X, Y, 0) + Vector3.up * topY;
-            // 大屏的铁框（屏幕贴图 hq_corp/hq_alert 为 1024×1024 1:1，严格保持正方形零拉伸变形）
-            const float SW = 0.27f, SH = 0.27f, S0 = 0.435f; float face = Y - frontZ - 0.004f;
-            mb.Box(W(X, face - 0.012f, S0 - 0.012f), q, new Vector3(SW + 0.024f, SH + 0.024f, 0.022f), VrElevated.CConcD);
-            mb.Box(W(X, face - 0.024f, S0 - 0.03f), q, new Vector3(0.05f, 0.018f, 0.02f), VrElevated.CSteel);   // 底下的检修托架
+            // 12-20 大屏改为紧贴四边的镂空细钢边框（不再背后垫一整块大黑板），严丝合缝贴合大楼立面
+            const float SW = 0.27f, SH = 0.27f, S0 = 0.435f, fw = 0.008f; float face = Y - frontZ - 0.004f;
+            float fz = face - 0.010f;
+            mb.Box(W(X, fz, S0 + SH), q, new Vector3(SW + fw * 2f, fw, 0.014f), VrElevated.CSteel);                 // 上钢框
+            mb.Box(W(X, fz, S0 - fw), q, new Vector3(SW + fw * 2f, fw, 0.014f), VrElevated.CSteel);                 // 下钢框
+            mb.Box(W(X - (SW + fw) * 0.5f, fz, S0), q, new Vector3(fw, SH, 0.014f), VrElevated.CSteel);             // 左钢框
+            mb.Box(W(X + (SW + fw) * 0.5f, fz, S0), q, new Vector3(fw, SH, 0.014f), VrElevated.CSteel);             // 右钢框
+            mb.Box(W(X, face - 0.016f, S0 - 0.022f), q, new Vector3(0.06f, 0.012f, 0.014f), VrElevated.CSteel);     // 底下检修托架
 
             var root = new GameObject("VrHq");
             void Add(VrElevated.MB m, string n)
@@ -221,87 +225,111 @@ namespace Monster.Game
             var greens = new List<CombineInstance>();
             void AddGreen(Vector3 p, Vector3 sz) => greens.Add(new CombineInstance { mesh = CityMeshes.Box(), transform = Matrix4x4.TRS(p, q, sz) });
 
-            // 1) (4,5) 中心水景雕塑广场（y = 0.60）；12-19 5-2 霓湾中心改为猩红紫金「终极能量汇聚祭坛」，彻底拉开与 4-2 华辰广场的视觉差异
+            // 1) (4,5) 12-20 重做为赛博工业风「城市能源配电 / 雕塑塔」（多层检修平台+栏杆+4座带散热鳍片与电缆管道的高压变电柜+桁架能源核心塔+顶冠天线阵，走单网格零额外DrawCall）
             bool isSummit = VrLevels.On && VrLevels.Cur != null && VrLevels.Cur.id == "5-2";
             const float y0 = 0.60f;
             int accentLed = isSummit ? VrElevated.CLedPink : VrElevated.CLedCyan;
             int coreLed = isSummit ? VrElevated.CYellow : VrElevated.CLedCyan;
-            // 三阶石台基 + 镜面水池光环（5-2 为暗黑能量聚能池）+ 四肋螺旋金属塔架 + 三道发光悬环 + 悬浮能量晶核
-            mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.005f, 0.36f), isSummit ? VrElevated.CDark : VrElevated.CConcD);
-            mb.Box(W(0, y0, 0.005f), q, new Vector3(0.33f, 0.004f, 0.33f), isSummit ? VrElevated.CConcD : VrElevated.CTile);
-            mb.Box(W(0, y0, 0.009f), q, new Vector3(0.195f, 0.010f, 0.195f), isSummit ? VrElevated.CDark : VrElevated.CConc);
-            mb.Box(W(0, y0, 0.016f), q, new Vector3(0.165f, 0.005f, 0.165f), isSummit ? VrElevated.CDark : VrElevated.CGlass);
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.172f, 0.0025f, 0.006f), accentLed);
-            mb.Box(W(0, y0, 0.0195f), q, new Vector3(0.006f, 0.0025f, 0.172f), accentLed);
-            // 中心双层八角台座
-            mb.Box(W(0, y0, 0.019f), q, new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
-            mb.Box(W(0, y0, 0.019f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.088f, 0.012f, 0.088f), VrElevated.CConcD);
-            mb.Box(W(0, y0, 0.031f), q, new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
-            mb.Box(W(0, y0, 0.031f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.062f, 0.012f, 0.062f), VrElevated.CDark);
-            // 5-2：四角竖起倾斜警戒能量锚柱；4-2：四根优雅螺旋不锈钢肋
-            if (isSummit)
+            int bodyMetal = isSummit ? VrElevated.CDark : VrElevated.CSteel;
+
+            // A) 三层工业基座 + 四向检修踏步 + 外圈防坠护栏
+            mb.Box(W(0, y0, 0f), q, new Vector3(0.36f, 0.006f, 0.36f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.006f), q, new Vector3(0.32f, 0.005f, 0.32f), VrElevated.CConc);
+            mb.Box(W(0, y0, 0.011f), q, new Vector3(0.24f, 0.008f, 0.24f), VrElevated.CDark);
+            mb.Box(W(0, y0, 0.011f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.23f, 0.008f, 0.23f), VrElevated.CDark);
+            // 平台边缘一圈发光导引细灯槽 + 四向检修阶梯与严丝合缝护栏
+            for (int d = 0; d < 4; d++)
             {
-                for (int k = 0; k < 4; k++)
-                {
-                    float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
-                    var p0 = W(Mathf.Cos(a0) * 0.105f, y0 + Mathf.Sin(a0) * 0.105f, 0.018f);
-                    var p1 = W(Mathf.Cos(a0) * 0.068f, y0 + Mathf.Sin(a0) * 0.068f, 0.155f);
-                    var p2 = W(Mathf.Cos(a0) * 0.042f, y0 + Mathf.Sin(a0) * 0.042f, 0.205f);
-                    mb.Beam(p0, p1, 0.014f, 0.014f, VrElevated.CDark);
-                    mb.Beam(p1, p2, 0.009f, 0.009f, VrElevated.CLedPink);
-                }
-                for (int s = 0; s < 8; s++)
-                {
-                    float a = s * Mathf.PI * 0.25f, b = (s + 1) * Mathf.PI * 0.25f;
-                    mb.Beam(W(Mathf.Cos(a) * 0.072f, y0 + Mathf.Sin(a) * 0.072f, 0.125f), W(Mathf.Cos(b) * 0.072f, y0 + Mathf.Sin(b) * 0.072f, 0.125f), 0.006f, 0.006f, VrElevated.CLedPink);
-                }
-                mb.Box(W(0, y0, 0.128f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.036f, 0.036f, 0.036f), VrElevated.CLedPink);
-                mb.Box(W(0, y0, 0.128f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.036f, 0.036f, 0.036f), VrElevated.CYellow);
+                float ang = d * Mathf.PI * 0.5f;
+                float cx = Mathf.Cos(ang), sy = Mathf.Sin(ang);
+                var qd = q * Quaternion.Euler(0, -d * 90f, 0);
+                mb.Box(W(cx * 0.145f, y0 + sy * 0.145f, 0.006f), qd, new Vector3(0.022f, 0.005f, 0.056f), VrElevated.CSteel);
+                mb.Box(W(cx * 0.130f, y0 + sy * 0.130f, 0.011f), qd, new Vector3(0.016f, 0.005f, 0.052f), VrElevated.CConcD);
+                float rx = cx * 0.116f, ry = y0 + sy * 0.116f;
+                mb.Box(W(rx, ry, 0.032f), qd, new Vector3(0.0024f, 0.0024f, 0.104f), VrElevated.CSteel);
+                mb.Box(W(rx, ry, 0.025f), qd, new Vector3(0.0020f, 0.0020f, 0.104f), VrElevated.CSteel);
+                for (int p = -1; p <= 1; p++)
+                    mb.Box(W(rx - sy * (p * 0.048f), ry + cx * (p * 0.048f), 0.019f), qd, new Vector3(0.0028f, 0.014f, 0.0028f), VrElevated.CSteel);
             }
-            else
+
+            // B) 中心重型八角法兰盘 + 4 根工业桁架立柱 + 交叉斜撑 + 内部多段发光能源芯与散热鳍片
+            mb.Box(W(0, y0, 0.019f), q, new Vector3(0.105f, 0.014f, 0.105f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.019f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.105f, 0.014f, 0.105f), VrElevated.CConcD);
+            mb.Box(W(0, y0, 0.033f), q, new Vector3(0.082f, 0.010f, 0.082f), VrElevated.CSteel);
+            // 中心高能反应器核心（三层约束磁环 + 12 片径向金属散热鳍片 + 内部发光源柱）
+            mb.Box(W(0, y0, 0.043f), q, new Vector3(0.034f, 0.125f, 0.034f), coreLed);
+            mb.Box(W(0, y0, 0.043f), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.034f, 0.125f, 0.034f), accentLed);
+            for (int f = 0; f < 6; f++)
             {
-                for (int k = 0; k < 4; k++)
-                {
-                    float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
-                    float a1 = a0 + 0.38f, a2 = a1 + 0.38f, a3 = a2 + 0.34f;
-                    var p0 = W(Mathf.Cos(a0) * 0.036f, y0 + Mathf.Sin(a0) * 0.036f, 0.042f);
-                    var p1 = W(Mathf.Cos(a1) * 0.048f, y0 + Mathf.Sin(a1) * 0.048f, 0.088f);
-                    var p2 = W(Mathf.Cos(a2) * 0.030f, y0 + Mathf.Sin(a2) * 0.030f, 0.138f);
-                    var p3 = W(Mathf.Cos(a3) * 0.012f, y0 + Mathf.Sin(a3) * 0.012f, 0.172f);
-                    mb.Beam(p0, p1, 0.0085f, 0.0085f, VrElevated.CSteel);
-                    mb.Beam(p1, p2, 0.0075f, 0.0075f, VrElevated.CSteel);
-                    mb.Beam(p2, p3, 0.0060f, 0.0060f, accentLed);
-                }
-                foreach (var (rh, rr, rc) in new[] { (0.088f, 0.048f, VrElevated.CSteel), (0.136f, 0.031f, accentLed), (0.168f, 0.014f, accentLed) })
-                    for (int s = 0; s < 8; s++)
-                    {
-                        float a = s * Mathf.PI * 0.25f, b = (s + 1) * Mathf.PI * 0.25f;
-                        mb.Beam(W(Mathf.Cos(a) * rr, y0 + Mathf.Sin(a) * rr, rh), W(Mathf.Cos(b) * rr, y0 + Mathf.Sin(b) * rr, rh), 0.0045f, 0.0045f, rc);
-                    }
-                mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(45f, 45f, 0), new Vector3(0.022f, 0.022f, 0.022f), coreLed);
-                mb.Box(W(0, y0, 0.106f), q * Quaternion.Euler(0, 45f, 45f), new Vector3(0.022f, 0.022f, 0.022f), VrElevated.CLamp);
+                float fy = 0.052f + f * 0.020f;
+                mb.Box(W(0, y0, fy), q, new Vector3(0.058f, 0.0042f, 0.058f), bodyMetal);
+                mb.Box(W(0, y0, fy), q * Quaternion.Euler(0, 45f, 0), new Vector3(0.056f, 0.0042f, 0.056f), bodyMetal);
+                if (f % 2 == 1)
+                    mb.Box(W(0, y0, fy + 0.005f), q, new Vector3(0.064f, 0.0024f, 0.064f), accentLed);
             }
-            // 四角精致圆角削边花坛 + 庭院灯柱（改双层八角错落，告别死板正方绿块）
+            // 四角重型钢骨外框立柱 + 三层环梁 + X 型抗震斜撑 + 顶部汇流冠环与通信避雷针阵
+            Vector3[] cBot = new Vector3[4], cMid = new Vector3[4], cTop = new Vector3[4];
+            for (int k = 0; k < 4; k++)
+            {
+                float a0 = k * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
+                float cx = Mathf.Cos(a0), sy = Mathf.Sin(a0);
+                cBot[k] = W(cx * 0.072f, y0 + sy * 0.072f, 0.026f);
+                cMid[k] = W(cx * 0.058f, y0 + sy * 0.058f, 0.108f);
+                cTop[k] = W(cx * 0.044f, y0 + sy * 0.044f, 0.178f);
+                mb.Beam(cBot[k], cMid[k], 0.011f, 0.011f, bodyMetal);
+                mb.Beam(cMid[k], cTop[k], 0.009f, 0.009f, VrElevated.CSteel);
+                // 顶部向外斜探的集电翼片 + 发光端头
+                var wing = W(cx * 0.062f, y0 + sy * 0.062f, 0.194f);
+                mb.Beam(cTop[k], wing, 0.006f, 0.006f, VrElevated.CSteel);
+                mb.Box(wing, q, new Vector3(0.009f, 0.010f, 0.009f), accentLed);
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                int nk = (k + 1) % 4;
+                mb.Beam(cMid[k], cMid[nk], 0.0065f, 0.0065f, VrElevated.CSteel);
+                mb.Beam(cTop[k], cTop[nk], 0.0065f, 0.0065f, accentLed);
+                mb.Beam(cBot[k], cMid[nk], 0.0040f, 0.0040f, VrElevated.CConcD);
+                mb.Beam(cMid[k], cTop[nk], 0.0038f, 0.0038f, VrElevated.CConcD);
+            }
+            // 顶部汇流盖板 + 避雷针天线阵
+            mb.Box(W(0, y0, 0.172f), q, new Vector3(0.064f, 0.010f, 0.064f), VrElevated.CDark);
+            mb.Box(W(0, y0, 0.182f), q, new Vector3(0.042f, 0.008f, 0.042f), VrElevated.CSteel);
+            mb.Box(W(0, y0, 0.190f), q, new Vector3(0.0055f, 0.056f, 0.0055f), VrElevated.CSteel);
+            mb.Box(W(0, y0, 0.246f), q, new Vector3(0.009f, 0.009f, 0.009f), accentLed);
+            foreach (float ox in new[] { -0.016f, 0.016f })
+                mb.Box(W(ox, y0, 0.190f), q, new Vector3(0.0035f, 0.032f, 0.0035f), VrElevated.CSteel);
+
+            // C) 四角 4 座工业高压变电散热柜 + 绝缘子串 + 粗黑高压电缆弯管接入主塔（彻底替换原简单方墩插紫块）
             foreach (float sx in new[] { -0.128f, 0.128f })
                 foreach (float sy in new[] { -0.128f, 0.128f })
                 {
-                    mb.Box(W(sx, y0 + sy, 0.009f), q * Quaternion.Euler(0, 22.5f, 0), new Vector3(0.068f, 0.012f, 0.068f), VrElevated.CConcD);
-                    mb.Box(W(sx, y0 + sy, 0.019f), q * Quaternion.Euler(0, 22.5f, 0), new Vector3(0.072f, 0.003f, 0.072f), VrElevated.CConc);
-                    if (isSummit)
+                    var bPos = W(sx, y0 + sy, 0.009f);
+                    // 混凝土防震台座 + 变电主箱体
+                    mb.Box(bPos, q, new Vector3(0.062f, 0.010f, 0.062f), VrElevated.CConcD);
+                    mb.Box(W(sx, y0 + sy, 0.019f), q, new Vector3(0.046f, 0.044f, 0.042f), bodyMetal);
+                    // 侧面 4 片工业散热鳍片
+                    for (int fi = -1; fi <= 2; fi++)
+                        mb.Box(W(sx, y0 + sy + (fi - 0.5f) * 0.009f, 0.024f), q, new Vector3(0.054f, 0.032f, 0.0032f), VrElevated.CSteel);
+                    // 顶部两座高压陶瓷绝缘子柱 + 顶部告警状态灯条
+                    foreach (float ix in new[] { -0.011f, 0.011f })
                     {
-                        mb.Box(W(sx, y0 + sy, 0.022f), q, new Vector3(0.018f, 0.048f, 0.018f), VrElevated.CDark);
-                        mb.Box(W(sx, y0 + sy, 0.070f), q, new Vector3(0.022f, 0.010f, 0.022f), VrElevated.CLedPink);
+                        mb.Box(W(sx + ix, y0 + sy, 0.063f), q, new Vector3(0.007f, 0.016f, 0.007f), VrElevated.CConc);
+                        mb.Box(W(sx + ix, y0 + sy, 0.072f), q, new Vector3(0.012f, 0.003f, 0.012f), VrElevated.CSteel);
+                        mb.Box(W(sx + ix, y0 + sy, 0.079f), q, new Vector3(0.008f, 0.006f, 0.008f), accentLed);
                     }
-                    else
+                    // 高压电缆管道：从变电柜顶部斜拉至中心能源塔中腰汇流环
+                    var cabA = W(sx * 0.84f, y0 + sy * 0.84f, 0.064f);
+                    var cabMid = W(sx * 0.58f, y0 + sy * 0.58f, 0.042f);
+                    var cabB = W(sx * 0.42f, y0 + sy * 0.42f, 0.072f);
+                    mb.Beam(cabA, cabMid, 0.0065f, 0.0065f, VrElevated.CDark);
+                    mb.Beam(cabMid, cabB, 0.0065f, 0.0065f, VrElevated.CDark);
+                    // 地面低压电缆槽连回主座
+                    mb.Beam(W(sx * 0.78f, y0 + sy * 0.78f, 0.014f), W(sx * 0.36f, y0 + sy * 0.36f, 0.014f), 0.010f, 0.005f, VrElevated.CConcD);
+                    if (!isSummit)
                     {
-                        AddGreen(W(sx, y0 + sy, 0.021f), new Vector3(0.048f, 0.014f, 0.048f));
-                        AddGreen(W(sx + sx * 0.05f, y0 + sy - sy * 0.05f, 0.031f), new Vector3(0.030f, 0.014f, 0.030f));
+                        // 4-2 广场在配电柜外角点缀紧凑绿化带，兼顾都市商业广场气息
+                        AddGreen(W(sx * 1.18f, y0 + sy * 0.52f, 0.011f), new Vector3(0.022f, 0.012f, 0.048f));
                     }
-                    float lx = sx * 0.72f, ly = y0 + sy * 0.72f;
-                    mb.Box(W(lx, ly, 0.009f), q, new Vector3(0.014f, 0.007f, 0.014f), VrElevated.CConcD);
-                    mb.Box(W(lx, ly, 0.016f), q, new Vector3(0.006f, 0.026f, 0.006f), VrElevated.CDark);
-                    mb.Box(W(lx, ly, 0.042f), q, new Vector3(0.009f, 0.008f, 0.009f), isSummit ? VrElevated.CLedPink : VrElevated.CLamp);
-                    mb.Box(W(lx, ly, 0.050f), q, new Vector3(0.013f, 0.003f, 0.013f), VrElevated.CDark);
                 }
 
             // 2) (4,6) 总部前庭迎宾石砖步道 + 两侧对称树池与地灯（y = 1.20）
@@ -380,11 +408,11 @@ namespace Monster.Game
         {
             var m = new Mesh { name = "hq_screen_quad" };
             float hw = w * 0.5f, hh = h * 0.5f;
-            // 面向 -Z（玩家方向），左 -X -> u=0，右 +X -> u=1，保证文字与标志正向不镜像
+            // 12-20 面向 -Z（玩家方向）顺时针正面绕序 (0,3,2, 0,2,1)，配合 Cull Back 正面高清显示且背面绝不透黑板裂纹
             m.SetVertices(new[] { new Vector3(-hw, -hh, 0), new Vector3(hw, -hh, 0), new Vector3(hw, hh, 0), new Vector3(-hw, hh, 0) });
             m.SetNormals(new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back });
             m.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) });
-            m.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0);
+            m.SetTriangles(new[] { 0, 3, 2, 0, 2, 1 }, 0);
             m.RecalculateBounds();
             return m;
         }

@@ -42,11 +42,7 @@ namespace Monster.Game
             {
                 var h = game.Raycast(mouseRay, 4);
                 if (h.HasValue && h.Value.e != null) game.GrabEnemy("right", h.Value.e);
-                else if (RayGroundPoint(out var gp) && game.TakeProp != null)
-                {
-                    var prop = game.TakeProp(gp, 0.14f);
-                    if (prop != null) game.GrabProp("right", prop, gp);
-                }
+                else if (TryRayTakeProp(0.14f, out var prop, out var gp)) game.GrabProp("right", prop, gp);
             }
             if (ms != null && ms.rightButton.isPressed) game.HoldAt("right", HoldPoint());
             if (ms != null && ms.rightButton.wasReleasedThisFrame) game.Release("right", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
@@ -54,16 +50,31 @@ namespace Monster.Game
             {
                 var h = game.Raycast(mouseRay, 4, false);
                 if (h.HasValue && h.Value.b != null && h.Value.b.kind != BuildingKind.Station) game.Uproot("both", h.Value.b);
-                else if (RayGroundPoint(out var gp) && game.TakeProp != null)
-                {
-                    var prop = game.TakeProp(gp, 0.16f);
-                    if (prop != null) game.GrabProp("both", prop, gp);
-                }
+                else if (TryRayTakeProp(0.16f, out var prop, out var gp)) game.GrabProp("both", prop, gp);
             }
             if (kb != null && kb.eKey.isPressed) game.HoldAt("both", HoldPoint());
             if (kb != null && kb.eKey.wasReleasedThisFrame) game.Release("both", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
             if (kb != null && kb.spaceKey.wasPressedThisFrame) game.StartBreath();
             return gi;
+        }
+
+        /// <summary>12-20 沿视线射线步进抓取空中可抓道具（高架桥段、轻轨列车），未命中时兜底地面点抓汽车/集装箱</summary>
+        bool TryRayTakeProp(float r, out object prop, out Vector3 at)
+        {
+            prop = null; at = default;
+            if (game == null || game.TakeProp == null) return false;
+            for (float d = 0.25f; d <= 3.6f; d += 0.14f)
+            {
+                var pt = mouseRay.GetPoint(d);
+                var got = game.TakeProp(pt, r);
+                if (got != null) { prop = got; at = pt; return true; }
+            }
+            if (RayGroundPoint(out var gp))
+            {
+                var got = game.TakeProp(gp, r);
+                if (got != null) { prop = got; at = gp; return true; }
+            }
+            return false;
         }
 
         Vector3 HoldPoint() => cam.transform.position + cam.transform.forward * 0.35f - Vector3.up * 0.12f;

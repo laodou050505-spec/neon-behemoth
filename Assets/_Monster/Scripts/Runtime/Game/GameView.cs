@@ -28,7 +28,7 @@ namespace Monster.Game
             public Renderer[] rs;                                  // 落地按真实包围盒算（只看原点会插进地面）
             public Pile pile;
         }
-        class Falling { public Transform pivot; public Quaternion baseRot; public Vector3 axis, dir; public float ang, w, len, warn; public Building b; public int n; public List<Transform> storeys; }
+        class Falling { public Transform pivot; public Quaternion baseRot; public Vector3 axis, dir, p0; public float ang, w, len, warn, sink, vy, layerStep, brokenH; public Building b; public int n; public List<Transform> storeys; }
         class Puff { public Vector3 pos, vel; public float age, life, size, grow; public Color col; public float glow; public bool cartoon; }
         class Burst { public Vector3 pos; public float r, age, life; public string kind; public Vector3[] dirs; }
         readonly List<Piece> pieces = new();
@@ -195,7 +195,7 @@ namespace Monster.Game
                         var colSpk = caught ? new Color(0.45f, 0.95f, 1f) : new Color(1f, 0.72f, 0.25f);
                         Sparks(pp, caught ? 18 : 14, colSpk, 0.38f);
                         rings.Add(pp, Quaternion.identity, Vector3.one * (caught ? 0.068f : 0.055f), colRing, 1);
-                        if (caught) { rings.Add(pp, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.055f, new Color(1f, 1f, 1f, 0.85f), 1); MonsterAudio.Play("sfx_clang", pp, 0.9f, 1.35f); }
+                        if (caught) { rings.Add(pp, Quaternion.identity, Vector3.one * 0.082f, new Color(1f, 1f, 1f, 0.85f), 1); MonsterAudio.Play("sfx_clang", pp, 0.9f, 1.35f); }
                         FxSmoke(pp, Vector3.up * 0.045f, 0.022f, 0.85f, new Color(0.72f, 0.76f, 0.82f));
                         handView?.Surge("both", 1f);
                     }
@@ -206,7 +206,7 @@ namespace Monster.Game
                         var wp = ev.pos.Value;
                         pow?.Show("smash", wp + Vector3.up * 0.05f);
                         Sparks(wp, 16, new Color(1f, 0.78f, 0.32f), 0.42f);
-                        rings.Add(wp, Quaternion.LookRotation(ev.dir ?? Vector3.forward), Vector3.one * 0.095f, new Color(1f, 0.82f, 0.45f, 0.85f), 1);
+                        rings.Add(wp, Quaternion.identity, new Vector3(0.095f, 0.015f, 0.095f), new Color(1f, 0.82f, 0.45f, 0.85f), 1);
                         MonsterAudio.Play("sfx_smash", wp, 0.95f, Random.Range(0.72f, 0.88f));
                         handView?.Surge("both", 0.9f);
                         Shake(0.28f);
@@ -226,7 +226,7 @@ namespace Monster.Game
                             if (rem == 0)
                             {
                                 slowMoT = 0.55f;
-                                rings.Add(tb.Base + Vector3.up * 0.04f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.45f, new Color(0.3f, 0.95f, 1f, 0.9f), 1);
+                                rings.Add(tb.Base + Vector3.up * 0.02f, Quaternion.identity, new Vector3(0.45f, 0.05f, 0.45f), new Color(0.3f, 0.95f, 1f, 0.9f), 1);
                                 Sparks(tb.Base + Vector3.up * 0.12f, 24, new Color(1f, 0.45f, 0.85f), 0.55f);
                                 Shake(0.5f);
                             }
@@ -237,7 +237,7 @@ namespace Monster.Game
                     if (ev.pos.HasValue)
                     {
                         slowMoT = 0.55f;
-                        rings.Add(ev.pos.Value + Vector3.up * 0.03f, Quaternion.Euler(90f, 0, 0), Vector3.one * 0.36f, new Color(1f, 0.4f, 0.75f, 0.9f), 1);
+                        rings.Add(ev.pos.Value + Vector3.up * 0.02f, Quaternion.identity, new Vector3(0.36f, 0.04f, 0.36f), new Color(1f, 0.4f, 0.75f, 0.9f), 1);
                         Sparks(ev.pos.Value + Vector3.up * 0.06f, 22, new Color(1f, 0.72f, 0.25f), 0.5f);
                         Shake(0.45f);
                     }
@@ -252,7 +252,7 @@ namespace Monster.Game
                         if (ev.kind == "chunk" || ev.cause == "heli_crash")
                         {
                             float blastR = Mathf.Clamp(0.14f + ev.n * 0.035f, 0.18f, 0.38f) * game.S;
-                            rings.Add(ip + Vector3.up * 0.012f, Quaternion.Euler(90f, 0, 0), Vector3.one * blastR, ev.cause == "heli_crash" ? new Color(1f, 0.52f, 0.18f, 0.9f) : new Color(0.95f, 0.86f, 0.72f, 0.85f), 1);
+                            rings.Add(ip + Vector3.up * 0.012f, Quaternion.identity, new Vector3(blastR, blastR * 0.14f, blastR), ev.cause == "heli_crash" ? new Color(1f, 0.52f, 0.18f, 0.9f) : new Color(0.95f, 0.86f, 0.72f, 0.85f), 1);
                             FlattenCars(ip, blastR * 0.95f, 6, false);
                             EmitMaterialDebris(ip + Vector3.up * 0.03f, Style.Glass, Vector3.up, 10);
                             if (ev.cause == "heli_crash") { pow?.Show("boom", ip + Vector3.up * 0.08f); Sparks(ip, 20, new Color(1f, 0.62f, 0.2f), 0.45f); }
@@ -279,7 +279,13 @@ namespace Monster.Game
                             {
                                 beamBlockTold = Time.time + 2.5f;
                                 MonsterAudio.Play("sfx_shield", hp, 0.85f, 0.85f);
-                                pow?.ShowText(Loc.T("总部护盾！先拆掉防御塔"), hp + Vector3.up * 0.12f, new Color(0.45f, 0.95f, 1f), 1.3f, 13, 1.8f, true);
+                                // 12-20 提示字外推到护盾外壳朝玩家一侧清晰上方，彻底避开大屏文字与防护罩穿模重叠
+                                var hqBase = VrHq.Hq != null ? VrHq.Hq.Base : hp;
+                                var toEye = game.headPos - hqBase; toEye.y = 0f;
+                                var outDir = toEye.sqrMagnitude > 1e-4f ? toEye.normalized : -VrLevels.Front;
+                                float pushOut = (VrHq.Hq != null ? VrHq.Hq.Foot * 0.85f : 0.16f) + 0.24f;
+                                var tipPos = new Vector3(hqBase.x, Mathf.Max(hp.y + 0.18f, game.headPos.y - 0.14f), hqBase.z) + outDir * pushOut;
+                                pow?.ShowText(Loc.T("总部护盾！先拆掉防御塔"), tipPos, new Color(0.45f, 0.95f, 1f), 1.25f, 13, 2.0f, true);
                             }
                             break;
                         }
@@ -287,7 +293,13 @@ namespace Monster.Game
                         if (ev.cause == "breath" && ev.pos.HasValue)
                         {
                             Sparks(ev.pos.Value, 8, new Color(0.5f, 0.95f, 1f), 0.3f); rings.Add(ev.pos.Value, Quaternion.identity, Vector3.one * 0.03f, new Color(0.15f, 0.8f, 0.9f, 0.8f), 1);
-                            if (Time.time > beamBlockTold) { beamBlockTold = Time.time + 2.5f; MonsterAudio.Play("sfx_shield", ev.pos, 0.8f); pow?.ShowText(Loc.T("护盾挡住了！先断电"), ev.pos.Value + Vector3.up * 0.1f, new Color(0.45f, 1f, 0.95f), 1.2f, 13, 1.6f, true); }
+                            if (Time.time > beamBlockTold)
+                            {
+                                beamBlockTold = Time.time + 2.5f; MonsterAudio.Play("sfx_shield", ev.pos, 0.8f);
+                                var toEye = game.headPos - ev.pos.Value; toEye.y = 0f;
+                                var outDir = toEye.sqrMagnitude > 1e-4f ? toEye.normalized : Vector3.back;
+                                pow?.ShowText(Loc.T("护盾挡住了！先断电"), ev.pos.Value + outDir * 0.16f + Vector3.up * 0.14f, new Color(0.45f, 1f, 0.95f), 1.2f, 13, 1.8f, true);
+                            }
                         }
                         break;
                     }
@@ -484,7 +496,7 @@ namespace Monster.Game
                 AddStump(b);
                 AddDust(b.Base + Vector3.up * 0.006f, 0.04f + b.Foot * 0.35f);
                 Sparks(b.Base + Vector3.up * 0.014f, 14, new Color(1f, 0.82f, 0.42f), 0.36f);
-                rings.Add(b.Base + Vector3.up * 0.01f, Quaternion.Euler(90f, 0, 0), Vector3.one * Mathf.Clamp(b.Foot * 1.4f, 0.05f, 0.14f), new Color(0.95f, 0.85f, 0.65f, 0.85f), 1);
+                rings.Add(b.Base + Vector3.up * 0.01f, Quaternion.identity, new Vector3(Mathf.Clamp(b.Foot * 1.4f, 0.05f, 0.14f), 0.015f, Mathf.Clamp(b.Foot * 1.4f, 0.05f, 0.14f)), new Color(0.95f, 0.85f, 0.65f, 0.85f), 1);
                 handView?.Surge("both", 1f);
                 MonsterAudio.Play("sfx_clang", b.Base, 0.55f, 0.65f);
                 return;
@@ -579,18 +591,25 @@ namespace Monster.Game
         void Topple(Building b, BuildingView v, List<Transform> parts, int to, Vector3 dir, float w0 = 0.6f)
         {
             var d = new Vector3(dir.x, 0, dir.z).normalized;
-            // 绕倒向那一侧的底边转（绕底面中心转的话，楼底另一半会转进地面 / 下面的楼里）
-            float edge = Mathf.Abs(Vector3.Dot(d, b.zone.u)) * b.fw * 0.5f + Mathf.Abs(Vector3.Dot(d, b.zone.v)) * b.fd * 0.5f;
+            // 12-20 告别“整栋纸板式侧翻”：以底面中心略偏受击向为枢纽，执行真实物理垂直解体/逐层错位崩碎坍塌
+            BuildingFoot(b, out var bc, out _, out _);
             var pivot = new GameObject("Falling").transform; pivot.SetParent(fxRoot, false);
-            pivot.position = b.Base + Vector3.up * b.TopH(to) + d * edge;
+            pivot.position = new Vector3(bc.x, b.Base.y + b.TopH(to), bc.z);
             pivot.rotation = Quaternion.identity;
             foreach (var p in parts) p.SetParent(pivot, true);
             bool heavyTower = b.maxH >= 4 && parts.Count >= 2 && w0 <= 2f;
-            float warnT = w0 > 2f ? 0f : (heavyTower ? 0.24f : 0.14f);
-            falling.Add(new Falling { pivot = pivot, baseRot = pivot.rotation, axis = Vector3.Cross(Vector3.up, d), dir = d, w = w0, b = b, n = parts.Count, storeys = parts, len = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to)), warn = warnT });
+            float warnT = w0 > 2f ? 0f : (heavyTower ? 0.22f : 0.12f);
+            float totalH = Mathf.Max(b.modH, b.TopH(to + parts.Count) - b.TopH(to));
+            falling.Add(new Falling
+            {
+                pivot = pivot, baseRot = pivot.rotation, p0 = pivot.position,
+                axis = Vector3.Cross(Vector3.up, d), dir = d, w = Mathf.Min(w0, 1.1f),
+                b = b, n = parts.Count, storeys = parts, len = totalH,
+                layerStep = Mathf.Max(0.015f, totalH / Mathf.Max(1, parts.Count)),
+                warn = warnT
+            });
             if (w0 <= 2f)
             {
-                // 12-19 高楼（≥4层）拦腰断塌前 0.24s 低沉钢筋嘎吱声 + 浓灰碎渣预兆，坐实几万吨楼体的敦厚感
                 MonsterAudio.Play("sfx_creak", pivot.position, heavyTower ? 0.78f : 0.55f, heavyTower ? Random.Range(0.66f, 0.78f) : Random.Range(0.85f, 1.1f));
                 EmitMaterialDebris(pivot.position, b.style, d, heavyTower ? 10 : 6);
             }
@@ -601,37 +620,45 @@ namespace Monster.Game
             for (int i = falling.Count - 1; i >= 0; i--)
             {
                 var F = falling[i];
-                // 12-19 高楼塌前失稳滞顿预兆：微倾 2.5° + 高频嘎吱震颤 + 断口崩灰迸火星，随后骤然加速轰然砸下
                 if (F.warn > 0)
                 {
                     F.warn -= dt;
                     bool heavy = F.b.maxH >= 4 && F.n >= 2;
-                    float preTilt = heavy ? (1f - Mathf.Clamp01(F.warn / 0.24f)) * 3.2f : 0f;
-                    float j = Mathf.Sin(Time.time * 78f) * (heavy ? 1.8f : 1.2f);
+                    float preTilt = heavy ? (1f - Mathf.Clamp01(F.warn / 0.22f)) * 2.2f : 0f;
+                    float j = Mathf.Sin(Time.time * 78f) * (heavy ? 1.4f : 1.0f);
                     F.pivot.rotation = Quaternion.AngleAxis(preTilt + j, F.axis) * F.baseRot;
-                    if (Random.value < dt * (heavy ? 28f : 18f)) AddDust(F.pivot.position + Vector3.up * 0.01f, heavy ? 0.026f : 0.018f);
+                    if (Random.value < dt * (heavy ? 26f : 16f)) AddDust(F.pivot.position + Vector3.up * 0.01f, heavy ? 0.026f : 0.018f);
                     if (heavy && Random.value < dt * 16f) Sparks(F.pivot.position + Vector3.up * 0.012f, 3, new Color(1f, 0.78f, 0.35f), 0.28f);
                     continue;
                 }
-                // 越倒越快（重力矩 ∝ sin）
-                F.w += (4 + 14 * Mathf.Sin(F.ang)) * dt;
-                F.ang = Mathf.Min(1.5f, F.ang + F.w * dt);
-                F.pivot.rotation = Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot;
-                // 楼尖碰到旁边还立着的楼顶 / 地面就在那儿断开散落（不转进邻楼里）
-                var tip = F.pivot.position + Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * Vector3.up * F.len;
-                bool hit = F.ang > 0.35f && tip.y < Support(F.b.zone, tip, F.b.zone.origin.y) + 0.002f;
-                if (F.ang < 1.5f && !hit) continue;
-                // 落地：每一层带着自己的东西翻滚着散开
-                // 落地 / 砸到邻楼：整截楼当场碎成一地瓦砾（不再整块弹来弹去、最后缩没）
-                foreach (var s in F.storeys) { s.SetParent(fxRoot, true); Shatter(s, F.b, F.dir * 0.12f); }
+                // 12-20 真实物理垂直解体坍塌：重力加速垂直下坠 + 仅微小自然失稳偏斜（上限 12°），同时从下往上逐层压碎迸瓦砾与烟尘
+                F.vy += 2.8f * dt;
+                F.sink += F.vy * dt;
+                F.ang = Mathf.Min(0.21f, F.ang + (0.35f + F.w * 0.45f) * dt); // 最多微倾 ~12°，绝不整块纸板式 86° 侧翻
+                float drift = F.sink * 0.14f;
+                F.pivot.SetPositionAndRotation(F.p0 + Vector3.down * F.sink + F.dir * drift, Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot);
+                // 每下沉一层，底层先在重压下炸碎崩散，上层继续砸下
+                while (F.storeys.Count > 0 && F.sink >= F.brokenH + F.layerStep * 0.65f)
                 {
-                    // 倒下去的那一截碎成瓦砾落在这一条上：路面上（没有楼挡着）的车压扁
-                    float gy = F.b.zone.origin.y, half = Mathf.Max(F.b.fw, F.b.fd) * 0.5f;
-                    var a = F.pivot.position; a.y = gy; var b2 = a + F.dir * (F.len * Mathf.Sin(F.ang)); b2.y = gy;
+                    var bot = F.storeys[0]; F.storeys.RemoveAt(0);
+                    F.brokenH += F.layerStep;
+                    if (bot)
+                    {
+                        bot.SetParent(fxRoot, true);
+                        Shatter(bot, F.b, F.dir * 0.08f + Vector3.down * 0.05f);
+                        AddDust(F.p0 + F.dir * (drift * 0.5f) + Vector3.up * 0.015f, 0.036f);
+                        EmitMaterialDebris(F.p0 + Vector3.up * 0.02f, F.b.style, F.dir, 6);
+                    }
+                }
+                if (F.storeys.Count > 0 && F.sink < F.len * 1.05f) continue;
+                foreach (var s in F.storeys) if (s) { s.SetParent(fxRoot, true); Shatter(s, F.b, F.dir * 0.10f); }
+                {
+                    float gy = F.b.zone.origin.y, half = Mathf.Max(F.b.fw, F.b.fd) * 0.65f;
+                    var a = F.p0; a.y = gy; var b2 = a + F.dir * Mathf.Min(F.len * 0.25f, half * 1.4f); b2.y = gy;
                     FlattenCarsAlong(a, b2, half, F.b.zone);
                 }
-                pow?.Show("crash", F.pivot.position + F.dir * F.len * 0.5f + Vector3.up * 0.05f);
-                AddDust(F.pivot.position + F.dir * F.len * 0.5f, 0.05f + F.n * 0.008f);
+                pow?.Show("crash", F.p0 + Vector3.up * 0.06f);
+                AddDust(F.p0 + Vector3.up * 0.02f, 0.055f + F.n * 0.008f);
                 Destroy(F.pivot.gameObject);
                 falling.RemoveAt(i);
             }
@@ -1860,17 +1887,21 @@ namespace Monster.Game
                         float p2 = (0.65f + 0.35f * e.charge) * (0.82f + 0.18f * Mathf.Sin(now * 32f));
                         blobs.Add(core, (0.032f + 0.022f * e.charge) * p2, new Color(1f, 0.24f, 0.62f, 0.9f), 1);
                     }
-                    // 12-19 武装直升机盘旋斜向聚光灯锁定光锥（低透明度不刺眼，增强猎杀压迫感）
+                    // 12-20 武装直升机盘旋探照灯：柔化双层体积雾感 + 机腹灯珠光晕，彻底去掉生硬塑料圆锥感
                     else if (e.type == "heli")
                     {
                         var aimPos = game.headPos + Vector3.down * 0.28f;
                         var toP = aimPos - e.pos; float dist = toP.magnitude;
-                        if (dist > 0.18f && dist < 2.2f)
+                        if (dist > 0.22f && dist < 2.2f)
                         {
-                            float len = Mathf.Min(dist * 0.82f, 0.95f);
+                            float len = Mathf.Min(dist * 0.65f, 0.72f);
                             var dir = toP / dist;
-                            var tip = e.pos - Vector3.up * 0.015f;
-                            cones.Add(tip + dir * len, Quaternion.FromToRotation(Vector3.up, -dir), new Vector3(len * 0.24f, len, len * 0.24f), new Color(0.82f, 0.92f, 1f, 0.085f), 0.7f);
+                            var tip = e.pos - Vector3.up * 0.014f;
+                            var q = Quaternion.FromToRotation(Vector3.up, -dir);
+                            blobs.Add(tip, 0.011f, new Color(1f, 0.96f, 0.85f, 0.85f), 1f);
+                            // 内芯极细微弱光束 + 外围极淡柔和雾散，随距离自然淡化
+                            cones.Add(tip + dir * (len * 0.72f), q, new Vector3(len * 0.095f, len * 0.72f, len * 0.095f), new Color(0.92f, 0.95f, 1f, 0.058f), 0.6f);
+                            cones.Add(tip + dir * len, q, new Vector3(len * 0.20f, len, len * 0.20f), new Color(0.80f, 0.89f, 1f, 0.026f), 0.5f);
                         }
                     }
                 }
@@ -2060,8 +2091,8 @@ namespace Monster.Game
             if (beamAge < 0.4f)
             {
                 float k = beamAge / 0.4f, ek = 1 - (1 - k) * (1 - k);
-                var c1 = WavePink; c1.a = 1 - k; rings.Add(o + dir * (0.02f + 0.05f * ek), YTo(dir), Vector3.one * (0.035f + 0.085f * ek), c1, 1);
-                var c2 = Color.white; c2.a = 1 - k; rings.Add(o + dir * (0.03f + 0.14f * ek), YTo(dir), Vector3.one * (0.03f + 0.05f * ek), c2, 1);
+                var c1 = WavePink; c1.a = 1 - k; rings.Add(o + dir * (0.02f + 0.05f * ek), Quaternion.identity, new Vector3(0.035f + 0.085f * ek, 0.012f, 0.035f + 0.085f * ek), c1, 1);
+                var c2 = Color.white; c2.a = 1 - k; rings.Add(o + dir * (0.03f + 0.14f * ek), Quaternion.identity, new Vector3(0.03f + 0.05f * ek, 0.01f, 0.03f + 0.05f * ek), c2, 1);
             }
             // 两条螺旋光带缠着光束往前钻（黄 / 白；从源头的球里慢慢张开）
             const float Step = 0.0125f, Pitch = 0.15f, Flow = 0.55f;
@@ -2640,8 +2671,8 @@ namespace Monster.Game
             MarkLayerDamage(b, k, 0.48f);
             AddWallDent(b, k, p, ev.dir ?? Vector3.forward, b.modH * 0.72f);
             EmitMaterialDebris(p, b.style, back, Mathf.Clamp(4 + Mathf.RoundToInt(ev.n), 5, 10));
-            var ringRot = Quaternion.LookRotation(back.sqrMagnitude > 1e-4f ? back.normalized : Vector3.up);
-            rings.Add(p + back.normalized * 0.008f, ringRot, Vector3.one * Mathf.Clamp(b.modH * 1.45f, 0.035f, 0.09f), new Color(0.95f, 0.88f, 0.76f, 0.78f), 1);
+            float ringS = Mathf.Clamp(b.modH * 1.45f, 0.035f, 0.09f);
+            rings.Add(p + back.normalized * 0.008f, Quaternion.identity, new Vector3(ringS, ringS * 0.16f, ringS), new Color(0.95f, 0.88f, 0.76f, 0.78f), 1);
             handView?.Surge("both", 0.65f);
             int n = Mathf.Clamp(4 + Mathf.RoundToInt(ev.n) * 2, 5, 14);
             for (int i = 0; i < n; i++)

@@ -68,7 +68,7 @@ namespace Monster.Game
             menu = new NoticeMenu { page = page };
             menu.items.Add(new NoticeItem(paper, "继续", new Vector2(-0.1f, 0.05f), 0.034f, 0.12f, Close, -2));
             retryIt = new NoticeItem(paper, "重来", new Vector2(-0.1f, -0.025f), 0.034f, 0.22f, () => ConfirmOrRun(0, () => MonsterMR.Restart(level)), -2);
-            titleIt = new NoticeItem(paper, "回到标题", new Vector2(-0.1f, -0.1f), 0.034f, 0.24f, () => ConfirmOrRun(1, () => MonsterMR.Restart(-1)), -2);
+            titleIt = new NoticeItem(paper, "返回首页", new Vector2(-0.1f, -0.1f), 0.034f, 0.24f, () => ConfirmOrRun(1, () => MonsterMR.Restart(-1)), -2);
             menu.items.Add(retryIt);
             menu.items.Add(titleIt);
             var graf = new Sheet(page, "Graffiti", 3440);
@@ -88,7 +88,7 @@ namespace Monster.Game
         {
             confirmIdx = -1; confirmT = 0;
             SetItemLabel(retryIt, "重来", Ink.Black);
-            SetItemLabel(titleIt, "回到标题", Ink.Black);
+            SetItemLabel(titleIt, "返回首页", Ink.Black);
         }
         void ConfirmOrRun(int idx, System.Action act)
         {
@@ -96,7 +96,7 @@ namespace Monster.Game
             ResetConfirm();
             confirmIdx = idx; confirmT = 3.2f;
             if (idx == 0) SetItemLabel(retryIt, "再点确认重来", Ink.Pink);
-            else SetItemLabel(titleIt, "再点确认回标题", Ink.Pink);
+            else SetItemLabel(titleIt, "再点确认回首页", Ink.Pink);
         }
 
         void Tick()

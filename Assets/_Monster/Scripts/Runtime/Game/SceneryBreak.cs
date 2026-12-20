@@ -27,20 +27,55 @@ namespace Monster.Game
                 var cc = c;
                 pc.onBreak = () => CloseLanes(cc.c, cc.along, cc.hw, cc.hd);
             }
+            // 12-20 用户：全城所有正在施工的在建楼房（ConstructionBuilding）统一纳入 VrBreakable 可拆除体系（受击出裂纹+垂直坍塌+留钢筋地基）
+            foreach (var z in view.game.city.zones)
+            {
+                var brk = builder.root.Find(z.id)?.Find("Breakables"); if (!brk) continue;
+                int ci = 0;
+                for (int i = 0; i < brk.childCount; i++)
+                {
+                    var ch = brk.GetChild(i);
+                    if (ch.name != "ConstructionBuilding") continue;
+                    if (!brs.TryGetValue(z, out var br)) { brs[z] = br = VrBreakable.Make("LaneEndsBreak_" + z.id, view, builder, z.origin.y); br.transform.SetParent(brk, true); }
+                    var pc = br.Add("Construction_" + (ci++), ch.GetComponentsInChildren<MeshRenderer>(), 4, new Color(0.68f, 0.66f, 0.62f));
+                    if (pc != null) pc.solid = 0.55f;
+                }
+            }
             foreach (var br in brs.Values) br.Done();
         }
 
-        /// <summary>2-2 近岸桥头堡（6 点血）+ 桥塔（立在海里，8 点血；倒下 → 往海里歪倒、砸起水花沉下去，主跨的索一根接一根崩 → 走原来的塌桥流程）。
-        /// 大桥在开场（VrOpenings "bridge"）才建，所以由 VrBridge.Build 建完后调</summary>
+        /// <summary>2-2 近岸桥头堡（6 点血）+ 对岸桥头堡 + 桥塔（8 点血）+ 全部水域辅助桥墩（4 点血，落水溅水花）：全桥所有结构均可破坏且联动坍塌不留悬空</summary>
         public static void SetupBridge(VrBridge bridge, GameView view, CityBuilder builder)
         {
             if (!bridge || view == null || view.game == null) return;
             var br = VrBreakable.Make("BridgeBreak", view, builder, view.game.city.zones[0].origin.y);
             br.transform.SetParent(bridge.transform, true);
             var head = bridge.transform.Find("BridgeHeadNear") ?? GameObject.Find("BridgeHeadNear")?.transform;
-            if (head) { var pc = br.Add("BridgeHead", head.GetComponentsInChildren<MeshRenderer>(), 6, new Color(0.55f, 0.52f, 0.5f)); if (pc != null) pc.solid = 0.7f; }
+            if (head)
+            {
+                var pc = br.Add("BridgeHead", head.GetComponentsInChildren<MeshRenderer>(), 6, new Color(0.55f, 0.52f, 0.5f));
+                if (pc != null) { pc.solid = 0.7f; pc.onBreak = bridge.HeadNearDown; }
+            }
+            var headFar = bridge.transform.Find("BridgeHeadFar") ?? GameObject.Find("BridgeHeadFar")?.transform;
+            if (headFar)
+            {
+                var pcf = br.Add("BridgeHeadFar", headFar.GetComponentsInChildren<MeshRenderer>(), 6, new Color(0.55f, 0.52f, 0.5f));
+                if (pcf != null) pcf.solid = 0.7f;
+            }
             var py = bridge.transform.Find("BridgePylon") ?? GameObject.Find("BridgePylon")?.transform;
-            if (py) { var pp = br.Add("BridgePylon", py.GetComponentsInChildren<MeshRenderer>(), 8, new Color(0.5f, 0.52f, 0.56f)); if (pp != null) { pp.waterY = bridge.WaterY; pp.onBreak = bridge.PylonDown; pp.fallDir = VrLevels.Front; } }
+            if (py)
+            {
+                var pp = br.Add("BridgePylon", py.GetComponentsInChildren<MeshRenderer>(), 8, new Color(0.5f, 0.52f, 0.56f));
+                if (pp != null) { pp.waterY = bridge.WaterY; pp.onBreak = bridge.PylonDown; pp.fallDir = VrLevels.Front; }
+            }
+            // 12-20 跨海大桥 3 座水域辅助桥墩：受击出裂纹，打碎或桥塌时落水沉没，绝不留孤立柱子
+            for (int pi = 0; pi < 3; pi++)
+            {
+                var pier = bridge.transform.Find("BridgePier_" + pi);
+                if (!pier) continue;
+                var ppc = br.Add("BridgePier_" + pi, pier.GetComponentsInChildren<MeshRenderer>(), 4, new Color(0.54f, 0.55f, 0.58f));
+                if (ppc != null) { ppc.waterY = bridge.WaterY; ppc.solid = 0.6f; }
+            }
             br.Done();
         }
 

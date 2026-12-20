@@ -23,7 +23,7 @@ Shader "Monster/ScreenGlitch"
         Pass
         {
             Tags { "LightMode"="UniversalForward" }
-            Cull Off
+            Cull Back
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag

@@ -35,19 +35,23 @@ namespace Monster.Game
         /// </summary>
         public static Material Build(Transform p, float w, float h, float y0, float postLen, float postFrac = 0.3f, bool thick = false)
         {
-            var steel = CityMaterials.Solid("#6a6f88"); var dark = CityMaterials.Solid("#2a2838"); var rivet = CityMaterials.Solid("#b4b9d0");
-            var grate = CityMaterials.Solid("#3c3f52"); var lampM = CityMaterials.Solid("#23212e");
+            // 12-20 材质色系与周围赛博霓虹城建筑统一：深冷钢架 + 暗曜石背盒 + 顶沿细霓虹青灯线
+            var steel = CityMaterials.Solid("#3a4054"); var dark = CityMaterials.Solid("#191c28"); var rivet = CityMaterials.Solid("#7f89a6");
+            var grate = CityMaterials.Solid("#2b3042"); var lampM = CityMaterials.Solid("#171923");
+            var trimNeon = CityMaterials.Glow("#38d6f0", 1.35f);
             float cy = y0 + h / 2;
             const float F = 0.007f;   // 角钢边框宽
-            // 背盒（比牌面每边大一圈，厚 1.6cm，在牌面后面）
-            Box(p, dark, new Vector3(0, cy, 0.0095f), new Vector3(w + 0.02f, h + 0.02f, 0.016f), "BackBox");
-            // 牌面海报
+            // 背盒（紧贴牌面尺寸，厚 1.4cm，不外露突兀黑边）
+            Box(p, dark, new Vector3(0, cy, 0.0085f), new Vector3(w + 0.012f, h + 0.012f, 0.014f), "BackBox");
+            // 牌面海报（夜景柔和压暗 tint，融入城市夜景光感不再过亮发白）
             var tex = NeonKit.Tex("billboard_face");
-            var face = NeonKit.Mat(tex ? Color.white : new Color(0.1f, 0.08f, 0.17f), 3150); if (tex) face.mainTexture = tex;
+            var face = NeonKit.Mat(tex ? new Color(0.84f, 0.87f, 0.94f, 1f) : new Color(0.08f, 0.09f, 0.15f), 3150); if (tex) face.mainTexture = tex;
             var fq = NeonKit.Shape(p, "Face", NeonKit.Quad(), new Vector3(0, cy, 0.0005f), face); fq.localScale = new Vector3(w, h, 1);
-            // 角钢边框：压住牌面四边，比牌面凸出 5mm
-            Box(p, steel, new Vector3(0, y0 + h + F / 2 - 0.002f, -0.002f), new Vector3(w + 0.022f, F, 0.012f), "FrameT");
-            Box(p, steel, new Vector3(0, y0 - F / 2 + 0.002f, -0.002f), new Vector3(w + 0.022f, F, 0.012f), "FrameB");
+            // 角钢边框：压住牌面四边，比牌面凸出 5mm + 顶底极细赛博灯条融入周围建筑
+            Box(p, steel, new Vector3(0, y0 + h + F / 2 - 0.002f, -0.002f), new Vector3(w + 0.018f, F, 0.012f), "FrameT");
+            Box(p, steel, new Vector3(0, y0 - F / 2 + 0.002f, -0.002f), new Vector3(w + 0.018f, F, 0.012f), "FrameB");
+            Box(p, trimNeon, new Vector3(0, y0 + h + F - 0.001f, -0.007f), new Vector3(w + 0.010f, 0.0018f, 0.002f), "NeonTrimT");
+            Box(p, trimNeon, new Vector3(0, y0 - F + 0.001f, -0.007f), new Vector3(w + 0.010f, 0.0018f, 0.002f), "NeonTrimB");
             foreach (int sx in new[] { -1, 1 }) Box(p, steel, new Vector3(sx * (w / 2 + F / 2 - 0.002f), cy, -0.002f), new Vector3(F, h + 0.008f, 0.012f), "FrameS");
             // 铆钉：上下边框每 4.5cm 一颗，左右边框各 3 颗
             int nx = Mathf.Max(2, Mathf.RoundToInt(w / 0.045f));

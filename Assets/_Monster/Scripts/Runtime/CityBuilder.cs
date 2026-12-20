@@ -845,42 +845,120 @@ namespace Monster
                     float faceW = (Mathf.Abs(nL.z) > 0.5f ? hx : hz) * 2f;
                     float faceD = Mathf.Abs(nL.z) > 0.5f ? hz : hx;
                     int cell = ((b.seed % 8) + 8) % 8;
+                    // 12-20 用户：离玩家近且最显眼的 2–3 栋高层主楼挂规范官方 TRIPO 标志（深底白版原比例无拉伸）
+                    float distToP = b.zone != null ? new Vector2(b.Base.x - b.zone.Center.x, b.Base.z - b.zone.Center.z).magnitude : 99f;
+                    bool useTripo = distToP > 0.25f && distToP < 1.25f && tripoLogoCount < 3;
+                    if (useTripo && !tripoLogoMat)
+                    {
+                        var tb = Resources.Load<Texture2D>("Signs/tripo_corp");
+                        var te = Resources.Load<Texture2D>("Signs/tripo_corp_emis");
+                        if (tb)
+                        {
+                            tripoLogoMat = new Material(Shader.Find("Monster/CityToon")) { name = "tripo_corp_logo", enableInstancing = true };
+                            tripoLogoMat.SetTexture("_BaseMap", tb);
+                            if (te) tripoLogoMat.SetTexture("_EmissionMap", te);
+                            tripoLogoMat.SetColor("_BaseColor", Color.white);
+                            tripoLogoMat.SetColor("_EmissionColor", new Color(2.4f, 2.4f, 2.4f, 1f));
+                            tripoLogoMat.SetFloat("_NightGlow", night ? 1.15f : 0.28f);
+                            tripoLogoMat.SetFloat("_Glow", 0.32f);
+                            tripoLogoMat.SetFloat("_RandomLit", 0f);
+                            tripoLogoMat.SetFloat("_OutlineWidth", 0f);
+                            tripoLogoMat.SetShaderPassEnabled("SRPDefaultUnlit", false);
+                            tripoLogoMat.SetFloat("_RimStrength", 0.05f);
+                        }
+                    }
+                    useTripo = useTripo && tripoLogoMat != null;
+                    if (useTripo) tripoLogoCount++;
                     // 12-18 8 套居中企业 Logo 各自的紧包 UV 水平区间与真实宽高比（多长的字配多宽的面板，左右留白完全对称）
                     float[] u0s = { 0.09131f, 0.58643f, 0.06104f, 0.54883f, 0.06592f, 0.57666f, 0.08447f, 0.56494f };
                     float[] u1s = { 0.40869f, 0.91357f, 0.43896f, 0.95117f, 0.43408f, 0.92334f, 0.41553f, 0.93506f };
                     float[] asps = { 2.257f, 2.326f, 2.688f, 2.861f, 2.618f, 2.465f, 2.354f, 2.632f };
-                    float asp = asps[cell];
+                    float asp = useTripo ? (1024f / 384f) : asps[cell];
                     // 高度按楼宽定基准，宽度严格随字长比例自适应（短字牌紧凑、长字牌加宽，且不超出楼宽 78%）
-                    float lh = Mathf.Clamp(faceW * 0.205f, 0.011f, 0.040f);
+                    float lh = Mathf.Clamp(faceW * (useTripo ? 0.23f : 0.205f), 0.012f, 0.044f);
                     float lw = lh * asp;
-                    if (lw > faceW * 0.78f) { lw = faceW * 0.78f; lh = lw / asp; }
+                    if (lw > faceW * 0.80f) { lw = faceW * 0.80f; lh = lw / asp; }
                     var topHost = storeys[storeys.Count - 2];
                     float localY = (storeys[storeys.Count - 1].localPosition.y - topHost.localPosition.y) * 0.55f;
-                    int lr = cell / 2;
-                    float u0 = u0s[cell], u1 = u1s[cell];
-                    float v1 = 1f - (lr * 160f + 8f) / 640f, v0 = 1f - ((lr + 1) * 160f - 8f) / 640f;
-                    // 12-18 性能稳帧优化：全局复用 8 份单位 1x1 网格 + localScale，让整城写字楼 Logo 全面走 GPU Instancing 合批
-                    var lm = corpLogoMeshes[cell];
-                    if (!lm)
+                    Mesh lm;
+                    if (useTripo)
                     {
-                        lm = new Mesh { name = "corp_logo_unit_" + cell };
-                        lm.SetVertices(new[] { new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) });
-                        lm.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
-                        lm.SetUVs(0, new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
-                        lm.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
-                        lm.RecalculateBounds();
-                        corpLogoMeshes[cell] = lm;
+                        if (!tripoUnitMesh)
+                        {
+                            tripoUnitMesh = new Mesh { name = "tripo_logo_unit" };
+                            tripoUnitMesh.SetVertices(new[] { new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) });
+                            tripoUnitMesh.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+                            tripoUnitMesh.SetUVs(0, new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) });
+                            tripoUnitMesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                            tripoUnitMesh.RecalculateBounds();
+                        }
+                        lm = tripoUnitMesh;
                     }
-                    var posBack = mc + nL * (faceD + 0.0045f) + Vector3.up * localY;
-                    var backGo = Part(topHost, CityMeshes.Box(), CityMaterials.Solid("#14171f"), posBack - Vector3.up * (lh * 0.5f), new Vector3(lw + 0.003f, lh + 0.003f, 0.0035f), "SignCorpBack_" + cell, rotL);
+                    else
+                    {
+                        int lr = cell / 2;
+                        float u0 = u0s[cell], u1 = u1s[cell];
+                        float v1 = 1f - (lr * 160f + 8f) / 640f, v0 = 1f - ((lr + 1) * 160f - 8f) / 640f;
+                        // 12-18 性能稳帧优化：全局复用 8 份单位 1x1 网格 + localScale，让整城写字楼 Logo 全面走 GPU Instancing 合批
+                        lm = corpLogoMeshes[cell];
+                        if (!lm)
+                        {
+                            lm = new Mesh { name = "corp_logo_unit_" + cell };
+                            lm.SetVertices(new[] { new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) });
+                            lm.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+                            lm.SetUVs(0, new[] { new Vector2(u0, v0), new Vector2(u1, v0), new Vector2(u1, v1), new Vector2(u0, v1) });
+                            lm.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                            lm.RecalculateBounds();
+                            corpLogoMeshes[cell] = lm;
+                        }
+                    }
+                    var posBack = mc + nL * (faceD + 0.0040f) + Vector3.up * localY;
+                    var backGo = Part(topHost, CityMeshes.Box(), CityMaterials.Solid("#14171f"), posBack - Vector3.up * (lh * 0.5f), new Vector3(lw + 0.002f, lh + 0.002f, 0.0030f), useTripo ? "SignTripoBack" : ("SignCorpBack_" + cell), rotL);
                     backGo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    var posL = mc + nL * (faceD + 0.0068f) + Vector3.up * localY;
-                    var lgo = Part(topHost, lm, corpLogoMat, posL, new Vector3(lw, lh, 1f), "SignCorpLogo_" + cell, rotL);
+                    var posL = mc + nL * (faceD + 0.0062f) + Vector3.up * localY;
+                    var lgo = Part(topHost, lm, useTripo ? tripoLogoMat : corpLogoMat, posL, new Vector3(lw, lh, 1f), useTripo ? "SignTripoLogo" : ("SignCorpLogo_" + cell), rotL);
                     lgo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+                    // 12-20 用户：城市商圈适当多增设几块质感好的建筑立面大屏幕（紧贴墙面 + 仅细金属围框，无多余黑板）
+                    if (distToP > 0.30f && distToP < 1.65f && storeys.Count >= 6 && cityScreenCount < 4)
+                    {
+                        string[] screenPool = { "wavecola", "kaiju_noodles", "skyhop", "pixel_pals", "moonmilk", "robopup", "turbobike" };
+                        string sName = screenPool[(cityScreenCount + Mathf.Abs(b.seed)) % screenPool.Length];
+                        var smat = SignMaterial(sName);
+                        if (smat && smat.GetTexture("_BaseMap"))
+                        {
+                            int midIdx = Mathf.Clamp(storeys.Count / 2, 2, storeys.Count - 3);
+                            var midHost = storeys[midIdx];
+                            float sw = Mathf.Clamp(faceW * 0.72f, 0.055f, 0.135f);
+                            float sh = sw * (4.66f / 11f);
+                            if (!tripoUnitMesh)
+                            {
+                                tripoUnitMesh = new Mesh { name = "tripo_logo_unit" };
+                                tripoUnitMesh.SetVertices(new[] { new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) });
+                                tripoUnitMesh.SetNormals(new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward });
+                                tripoUnitMesh.SetUVs(0, new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) });
+                                tripoUnitMesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                                tripoUnitMesh.RecalculateBounds();
+                            }
+                            var pScr = mc + nL * (faceD + 0.0055f) + Vector3.up * (sh * 0.35f);
+                            var sgo = Part(midHost, tripoUnitMesh, smat, pScr, new Vector3(sw, sh, 1f), "SignCityScreen_" + cityScreenCount, rotL);
+                            sgo.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                            // 仅在屏幕上下边配极细金属框（不垫背后大黑板）
+                            var rimM = CityMaterials.Solid("#2b3142");
+                            float rh = 0.0022f;
+                            var topR = Part(midHost, CityMeshes.Box(), rimM, pScr + Vector3.up * (sh * 0.5f) - nL * 0.001f, new Vector3(sw + 0.003f, rh, 0.003f), "SignCityScreenRimT", rotL);
+                            var botR = Part(midHost, CityMeshes.Box(), rimM, pScr - Vector3.up * (sh * 0.5f + rh) - nL * 0.001f, new Vector3(sw + 0.003f, rh, 0.003f), "SignCityScreenRimB", rotL);
+                            topR.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                            botR.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                            cityScreenCount++;
+                        }
+                    }
                 }
             }
         }
-        Material shopBoxMat, corpLogoMat; bool shopBoxEn;
+        Material shopBoxMat, corpLogoMat, tripoLogoMat; bool shopBoxEn;
+        int tripoLogoCount, cityScreenCount;
+        static Mesh tripoUnitMesh;
         static readonly Mesh[] corpLogoMeshes = new Mesh[8];
 
         // ───────── 楼上的涂鸦（11-08 用户：涂鸦可以贴在任何地方，比如贴在楼上）─────────

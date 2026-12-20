@@ -120,7 +120,17 @@ namespace Monster.Game
                 sc = vs; lift = Mathf.Max(0.05f, vch - (Y0 + H * 0.5f) * sc);
                 wanted.position = vg + Vector3.up * lift;
                 flat = wanted.position - cam.transform.position; flat.y = 0;
-                wanted.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
+                // 12-20 用户：广告牌与周围建筑保持同一水平正交正方向（不再斜着切过街道），选最正面向玩家的那一侧正立
+                Vector3[] dirs = { z.u, -z.u, z.v, -z.v };
+                Vector3 bestDir = flat.sqrMagnitude > 1e-4f ? flat.normalized : VrLevels.Front;
+                float bestDot = -9f;
+                foreach (var d in dirs)
+                {
+                    var dn = new Vector3(d.x, 0f, d.z).normalized;
+                    float dot = Vector3.Dot(dn, flat.normalized);
+                    if (dot > bestDot) { bestDot = dot; bestDir = dn; }
+                }
+                wanted.rotation = Quaternion.LookRotation(bestDir, Vector3.up);
             }
             wanted.localScale = Vector3.one * sc;
             // 11-12 用户：通缉牌的质感要做好，像真的广告牌（原来是一块发光的平板）→ Billboard.Build：
@@ -136,7 +146,7 @@ namespace Monster.Game
                 var pm = NeonKit.Mat(Color.white, 3153); pm.mainTexture = mug;
                 float ph = H - 0.05f, pw = ph * mug.width / Mathf.Max(1f, mug.height); posterR = -W / 2 + Pad + 0.004f + pw;
                 var poster = NeonKit.Shape(wanted, "Poster", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2, -0.0015f), pm);
-                poster.localScale = new Vector3(pw, ph, 1); poster.localRotation = Quaternion.Euler(0, 0, -2.5f);
+                poster.localScale = new Vector3(pw, ph, 1); poster.localRotation = Quaternion.identity;
                 var tape = NeonKit.Tex("tape_b");
                 if (tape) { var tm = NeonKit.Mat(Color.white, 3154); tm.mainTexture = tape; float th = 0.012f, tw = th * tape.width / Mathf.Max(1f, tape.height); var tq = NeonKit.Shape(wanted, "Tape", NeonKit.Quad(), new Vector3(-W / 2 + Pad + 0.004f + pw / 2, Y0 + H / 2 + ph / 2 - 0.001f, -0.002f), tm); tq.localScale = new Vector3(tw, th, 1); tq.localRotation = Quaternion.Euler(0, 0, 6); }
             }
@@ -146,7 +156,7 @@ namespace Monster.Game
             NeonKit.SetText(wantedLabel, "通缉", 3153);
             wantedLabel.font = Resources.Load<TMP_FontAsset>(Loc.En ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); wantedLabel.fontMaterial.renderQueue = 3153;
             wantedLabel.outlineWidth = 0.22f; wantedLabel.outlineColor = new Color32(20, 12, 30, 255);
-            wantedLabel.transform.localRotation = Quaternion.Euler(0, 0, 3);
+            wantedLabel.transform.localRotation = Quaternion.identity;
             for (int i = 0; i < 5; i++) beacons.Add(Billboard.Lamp(wanted, new Vector3(gx + (i - 2) * 0.031f, Y0 + H * 0.47f, -0.0015f), 0.02f, 3152));
             hpBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.036f, -0.0015f), rx1 - rx0, 0.013f, 3152);
             rageBar = new HpBar(wanted, new Vector3(rx0, Y0 + 0.02f, -0.0015f), rx1 - rx0, 0.008f, 3152, true);
@@ -236,7 +246,8 @@ namespace Monster.Game
         void LateUpdate()
         {
             if (game == null || !wanted) return;
-            bool show = !view.paused && game.result == null && game.tut == null;
+            // 12-20 用户：每关结束后状态广告牌保持常驻在场不消失
+            bool show = !view.paused && game.tut == null;
             wanted.gameObject.SetActive(show);
             if (!show) return;
             // 12-08 用户：通缉牌别跟着玩家视角转，固定立在那里（朝向在 Start 定一次）

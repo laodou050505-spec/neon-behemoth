@@ -166,9 +166,9 @@ namespace Monster
             noOutline[m] = n; return n;
         }
 
-        // ───────── 远近切换：离玩家（相机）1.35 米以外的块用简化版去描边；影子永远用简化版画 ─────────
+        // ───────── 远近切换：12-20 推远至 2.65 米，保证玩家近中景视野内楼房始终完整精致，只有远外圈才切简模去描边 ─────────
         readonly HashSet<Chunk> chunkLod1 = new();
-        public const float LodDistance = 1.35f;
+        public const float LodDistance = 2.65f;
         void ApplyLod(Chunk c, bool far)
         {
             if (far) chunkLod1.Add(c); else chunkLod1.Remove(c);

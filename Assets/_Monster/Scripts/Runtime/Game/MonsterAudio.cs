@@ -132,6 +132,30 @@ namespace Monster.Game
         public static bool Speaking => I.voice && I.voice.isPlaying;
         public static string CurMusic => I.curMusic;
 
+        /// <summary>12-20 切关/重来/返回首页瞬间彻底切断上一关残留语音、待播队列、战斗音效与环境底噪</summary>
+        public static void StopAll(bool stopMusic = false)
+        {
+            if (!inst) return;
+            var me = inst;
+            me.queuedVoiceKey = null;
+            me.curVoiceKey = null;
+            me.voiceGapT = 0f;
+            if (me.voice && me.voice.isPlaying) me.voice.Stop();
+            foreach (var p in me.pool) if (p && p.isPlaying) p.Stop();
+            me.ambOn = false;
+            if (me.amb && me.amb.isPlaying) me.amb.Stop();
+            if (me.amb2 && me.amb2.isPlaying) me.amb2.Stop();
+            WorldDuck = 1f;
+            Strain = false;
+            Intensity = 0f;
+            if (stopMusic)
+            {
+                me.curMusic = null;
+                if (me.musicA && me.musicA.isPlaying) me.musicA.Stop();
+                if (me.musicB && me.musicB.isPlaying) me.musicB.Stop();
+            }
+        }
+
         /// <summary>换背景乐（交叉淡变 1.5 秒）；null = 淡出</summary>
         public static void Music(string name)
         {
