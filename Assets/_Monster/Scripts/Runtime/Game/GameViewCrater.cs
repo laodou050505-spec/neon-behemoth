@@ -308,37 +308,51 @@ namespace Monster.Game
 
             var rec = new WallDentRec { t = decalT, host = host, hostP0 = host.position };
             var rootMat = Matrix4x4.TRS(wp, faceRot, Vector3.one);
-            float holeR = sz * 0.20f;
-            // 2) 贴墙内嵌式锯齿暗腔（走 stumpBatch 批量实例化，零 GO / 零 DrawCall）
-            var cavityCol = new Color(0.082f, 0.090f, 0.118f, 1f);
-            for (int k = 0; k < 3; k++)
+            float holeR = sz * 0.22f;
+            // 2) 12-20 升级复杂立体墙面创口：三层嵌套锯齿暗腔 + 5 条两段折线放射细裂纹 + 9 块带碎窗/外墙原色崩边碎碴 + 5 根弯折纤细钢筋
+            var cavityCol = new Color(0.07f, 0.075f, 0.10f, 1f);
+            var innerWallCol = new Color(0.24f, 0.23f, 0.27f, 1f);
+            var glassShardCol = new Color(0.28f, 0.44f, 0.56f, 1f);
+            for (int k = 0; k < 4; k++)
             {
-                float a = k * 58f + Random.Range(-18f, 18f);
-                var lp = new Vector3(Random.Range(-0.15f, 0.15f) * holeR, Random.Range(-0.15f, 0.15f) * holeR, 0.0005f);
-                var lq = Quaternion.Euler(0, 0, a);
-                var ls = new Vector3(holeR * Random.Range(0.85f, 1.15f), holeR * Random.Range(0.62f, 0.88f), 0.0012f);
-                rec.parts.Add((rootMat * Matrix4x4.TRS(lp, lq, ls), cavityCol));
+                float a = k * 45f + Random.Range(-14f, 14f);
+                var lp = new Vector3(Random.Range(-0.14f, 0.14f) * holeR, Random.Range(-0.14f, 0.14f) * holeR, 0.0003f);
+                rec.parts.Add((rootMat * Matrix4x4.TRS(lp, Quaternion.Euler(0, 0, a), new Vector3(holeR * Random.Range(1.05f, 1.38f), holeR * Random.Range(0.75f, 1.05f), 0.0009f)), innerWallCol));
+                rec.parts.Add((rootMat * Matrix4x4.TRS(lp + Vector3.forward * 0.0004f, Quaternion.Euler(0, 0, a + 20f), new Vector3(holeR * Random.Range(0.68f, 0.96f), holeR * Random.Range(0.48f, 0.72f), 0.0011f)), cavityCol));
             }
-            // 3) 破洞边缘紧贴墙体的细碎混凝土崩碴（颜色跟随大楼建筑原色）
-            var rimCol = Color.Lerp(BuildingTint(b), new Color(0.55f, 0.53f, 0.51f), 0.55f);
+            for (int r = 0; r < 5; r++)
+            {
+                float ang = r * 72f + Random.Range(-18f, 18f);
+                float rad1 = ang * Mathf.Deg2Rad;
+                var dir1 = new Vector2(Mathf.Cos(rad1), Mathf.Sin(rad1));
+                float len1 = holeR * Random.Range(0.85f, 1.35f);
+                var p1 = dir1 * (holeR * 0.52f + len1 * 0.5f);
+                rec.parts.Add((rootMat * Matrix4x4.TRS(new Vector3(p1.x, p1.y, 0.0006f), Quaternion.Euler(0, 0, ang), new Vector3(len1, holeR * 0.14f, 0.0008f)), cavityCol));
+                float ang2 = ang + Random.Range(-36f, 36f);
+                float rad2 = ang2 * Mathf.Deg2Rad;
+                float len2 = holeR * Random.Range(0.55f, 0.95f);
+                var p2 = dir1 * (holeR * 0.52f + len1) + new Vector2(Mathf.Cos(rad2), Mathf.Sin(rad2)) * (len2 * 0.48f);
+                rec.parts.Add((rootMat * Matrix4x4.TRS(new Vector3(p2.x, p2.y, 0.0005f), Quaternion.Euler(0, 0, ang2), new Vector3(len2, holeR * 0.09f, 0.0007f)), cavityCol));
+            }
+            var rimCol = Color.Lerp(BuildingTint(b), new Color(0.55f, 0.53f, 0.51f), 0.52f);
             rimCol.a = 1f;
-            const int nRim = 6;
+            const int nRim = 9;
             for (int k = 0; k < nRim; k++)
             {
                 float ang = (k + Random.Range(-0.22f, 0.22f)) * (Mathf.PI * 2f / nRim);
-                float rr = holeR * Random.Range(0.60f, 0.80f);
-                var lp = new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0010f);
-                var lq = Quaternion.Euler(Random.Range(-12f, 12f), Random.Range(-12f, 12f), ang * Mathf.Rad2Deg + Random.Range(-20f, 20f));
-                var ls = new Vector3(holeR * Random.Range(0.26f, 0.42f), holeR * Random.Range(0.14f, 0.22f), Mathf.Clamp(holeR * 0.12f, 0.0012f, 0.0022f));
-                rec.parts.Add((rootMat * Matrix4x4.TRS(lp, lq, ls), rimCol));
+                float rr = holeR * Random.Range(0.62f, 0.95f);
+                var lp = new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0011f);
+                var lq = Quaternion.Euler(Random.Range(-16f, 16f), Random.Range(-16f, 16f), ang * Mathf.Rad2Deg + Random.Range(-22f, 22f));
+                var ls = new Vector3(holeR * Random.Range(0.24f, 0.42f), holeR * Random.Range(0.12f, 0.22f), Mathf.Clamp(holeR * 0.14f, 0.0012f, 0.0026f));
+                rec.parts.Add((rootMat * Matrix4x4.TRS(lp, lq, ls), k % 4 == 0 ? glassShardCol : (k % 3 == 0 ? innerWallCol : rimCol)));
             }
-            // 4) 从破洞内部斜探出的 3 根纤细暗锈钢筋（走 rebarBatch 批量实例化）
-            for (int k = 0; k < 3; k++)
+            // 4) 从破洞内部折弯探出的 5 根纤细暗锈钢筋
+            for (int k = 0; k < 5; k++)
             {
-                float ang = k * 2.1f + Random.Range(0f, 1.2f);
-                var lp = new Vector3(Mathf.Cos(ang) * holeR * 0.28f, Mathf.Sin(ang) * holeR * 0.28f, 0.0032f);
-                var lq = Quaternion.Euler(Random.Range(-30f, 30f), Random.Range(-30f, 30f), ang * Mathf.Rad2Deg);
-                var ls = new Vector3(0.0013f, holeR * Random.Range(0.58f, 0.90f), 0.0013f);
+                float ang = k * 1.25f + Random.Range(0f, 0.8f);
+                var lp = new Vector3(Mathf.Cos(ang) * holeR * 0.30f, Mathf.Sin(ang) * holeR * 0.30f, 0.0026f);
+                var lq = Quaternion.Euler(Random.Range(-32f, 32f), Random.Range(-32f, 32f), ang * Mathf.Rad2Deg);
+                var ls = new Vector3(0.0011f, holeR * Random.Range(0.60f, 0.96f), 0.0011f);
                 rec.rebars.Add(rootMat * Matrix4x4.TRS(lp, lq, ls));
             }
 
@@ -404,109 +418,143 @@ namespace Monster.Game
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
         }
 
+        /// <summary>12-20 精细真实建筑残基构造器（告别简单方块+粗木棍：地下基坑暗槽 + 破损外墙残角 + 错层斜塌薄楼板 + 截断钢柱横梁 + 柱位成束纤细钢筋网 + 砖石/玻璃/管道建材杂物）</summary>
+        void BuildDetailedFoundation(StumpRec rec, Vector3 bc, float gy, Vector3 u, Vector3 v, float hw, float hd, float sh, Color wallTint, bool isSteel, System.Random rng)
+        {
+            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
+            var rot = Quaternion.LookRotation(v, Vector3.up);
+            var slabCol = Color.Lerp(wallTint, new Color(0.50f, 0.49f, 0.50f), 0.62f); slabCol.a = 1f;
+            var concDark = new Color(0.24f, 0.23f, 0.26f, 1f);
+            var pitDark = new Color(0.11f, 0.11f, 0.13f, 1f);
+            var wallCol = Color.Lerp(wallTint, new Color(0.45f, 0.43f, 0.44f), 0.35f); wallCol.a = 1f;
+            var brickCol = new Color(0.56f, 0.31f, 0.25f, 1f);
+            var steelCol = new Color(0.26f, 0.28f, 0.33f, 1f);
+            var glassCol = new Color(0.32f, 0.52f, 0.64f, 1f);
+            var pipeCol = new Color(0.62f, 0.63f, 0.66f, 1f);
+
+            // 1) 外框承台与中央深暗基坑凹槽（展现底层中空结构纵深，彻底告别实心灰块）
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.005f, bc.z), rot, new Vector3(hw * 2.04f, 0.009f, hd * 2.04f)), concDark));
+            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.0095f, bc.z), rot, new Vector3(hw * 1.38f, 0.003f, hd * 1.38f)), pitDark));
+
+            // 2) 四周外围残破 L 形墙角与锯齿状砖混矮墙（薄墙体结构，非笨重实心大方块）
+            float wallT = Mathf.Clamp(Mathf.Min(hw, hd) * 0.16f, 0.005f, 0.018f);
+            for (int ci = 0; ci < 4; ci++)
+            {
+                float sx = (ci & 1) == 0 ? -1f : 1f;
+                float sz = ci < 2 ? -1f : 1f;
+                float hCorner = sh * Rn(0.55f, 1.12f);
+                // 沿 U 方向半截断墙
+                float lu = hw * Rn(0.52f, 0.92f);
+                var pu = new Vector3(bc.x, gy + hCorner * 0.46f, bc.z) + u * (sx * (hw * 0.88f - lu * 0.42f)) + v * (sz * hw * 0f + sz * hd * 0.86f);
+                var qu = rot * Quaternion.Euler(Rn(-6f, 6f), Rn(-4f, 4f), Rn(-7f, 7f));
+                rec.blocks.Add((Matrix4x4.TRS(pu, qu, new Vector3(lu, hCorner, wallT)), (ci & 1) == 0 ? wallCol : slabCol));
+                // 沿 V 方向半截断墙（高低错落形成残缺墙角）
+                float h2 = hCorner * Rn(0.52f, 0.90f);
+                float lv = hd * Rn(0.48f, 0.88f);
+                var pv = new Vector3(bc.x, gy + h2 * 0.46f, bc.z) + u * (sx * hw * 0.86f) + v * (sz * (hd * 0.88f - lv * 0.42f));
+                var qv = rot * Quaternion.Euler(Rn(-7f, 7f), Rn(-4f, 4f), Rn(-6f, 6f));
+                rec.blocks.Add((Matrix4x4.TRS(pv, qv, new Vector3(wallT, h2, lv)), ci % 2 == 1 ? brickCol : wallCol));
+            }
+
+            // 3) 4 块斜塌错层折断薄预制楼板（带明显倾斜叠压感，露出建筑层板厚度）
+            for (int si = 0; si < 4; si++)
+            {
+                float su = Rn(-0.48f, 0.48f) * hw, sv = Rn(-0.48f, 0.48f) * hd;
+                float slabW = hw * Rn(0.68f, 1.08f), slabD = hd * Rn(0.55f, 0.92f);
+                float slabH = Mathf.Clamp(sh * Rn(0.14f, 0.24f), 0.004f, 0.014f);
+                var sp = new Vector3(bc.x, gy + sh * Rn(0.20f, 0.48f), bc.z) + u * su + v * sv;
+                var sq = rot * Quaternion.Euler(Rn(-26f, 26f), Rn(-32f, 32f), Rn(-24f, 24f));
+                rec.blocks.Add((Matrix4x4.TRS(sp, sq, new Vector3(slabW, slabH, slabD)), si % 2 == 0 ? slabCol : wallCol));
+            }
+
+            // 4) 截断承重立柱与斜搭工字钢梁（建筑结构骨架核心）
+            float colW = Mathf.Clamp(Mathf.Min(hw, hd) * 0.14f, 0.005f, 0.016f);
+            Vector2[] colPos = { new(-0.62f, -0.62f), new(0.62f, -0.62f), new(-0.62f, 0.62f), new(0.62f, 0.62f) };
+            for (int k = 0; k < 4; k++)
+            {
+                float ch = sh * Rn(0.65f, 1.25f);
+                var cp = new Vector3(bc.x, gy + ch * 0.46f, bc.z) + u * (colPos[k].x * hw) + v * (colPos[k].y * hd);
+                var cq = rot * Quaternion.Euler(Rn(-10f, 10f), Rn(-8f, 8f), Rn(-10f, 10f));
+                rec.blocks.Add((Matrix4x4.TRS(cp, cq, new Vector3(colW, ch, colW)), isSteel ? steelCol : concDark));
+            }
+            for (int bi = 0; bi < 3; bi++)
+            {
+                float blen = Mathf.Max(hw, hd) * Rn(0.85f, 1.35f);
+                float bt = colW * 0.65f;
+                var bp = new Vector3(bc.x, gy + sh * Rn(0.24f, 0.56f), bc.z) + u * (Rn(-0.45f, 0.45f) * hw) + v * (Rn(-0.45f, 0.45f) * hd);
+                var bq = Quaternion.Euler(Rn(-32f, 32f), Rn(0f, 360f), Rn(-22f, 22f));
+                rec.blocks.Add((Matrix4x4.TRS(bp, bq, new Vector3(bt, bt * 0.85f, blen)), steelCol));
+            }
+
+            // 5) 柱位成束弯折的纤细写实钢筋网（4 处柱脚各伸出 3–4 根极细折弯钢筋 + 横向拉结筋，告别几根粗笨大木棍）
+            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.022f, 0.0012f, 0.0028f);
+            int perCluster = VrLevels.On ? 4 : 3;
+            for (int ci = 0; ci < 4; ci++)
+            {
+                var baseC = new Vector3(bc.x, gy + sh * Rn(0.55f, 0.85f), bc.z) + u * (colPos[ci].x * hw) + v * (colPos[ci].y * hd);
+                for (int ri = 0; ri < perCluster; ri++)
+                {
+                    var off = u * (Rn(-0.08f, 0.08f) * hw) + v * (Rn(-0.08f, 0.08f) * hd);
+                    var rp = baseC + off;
+                    float len1 = sh * Rn(0.65f, 1.35f);
+                    var rq1 = Quaternion.Euler(Rn(-26f, 26f), Rn(0f, 360f), Rn(-26f, 26f));
+                    var tip = rp + rq1 * (Vector3.up * len1);
+                    rec.rebars.Add(Matrix4x4.TRS(rp + rq1 * (Vector3.up * len1 * 0.5f), rq1, new Vector3(tk, len1, tk)));
+                    float len2 = len1 * Rn(0.32f, 0.58f);
+                    var rq2 = rq1 * Quaternion.Euler(Rn(45f, 88f), Rn(0f, 360f), 0);
+                    rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.88f, len2, tk * 0.88f)));
+                }
+                // 柱顶横向拉结短钢筋
+                var hq = rot * Quaternion.Euler(Rn(-15f, 15f), Rn(0f, 180f), 90f);
+                rec.rebars.Add(Matrix4x4.TRS(baseC + Vector3.up * (sh * 0.25f), hq, new Vector3(tk * 0.9f, Mathf.Min(hw, hd) * Rn(0.45f, 0.85f), tk * 0.9f)));
+            }
+
+            // 6) 散落真实建筑材料碎块（红砖垛、青蓝碎玻璃片、灰白折断管道/空调壳与细碎混凝土碴）
+            int nMat = VrLevels.On ? 14 : 9;
+            for (int mi = 0; mi < nMat; mi++)
+            {
+                float ang = mi * (Mathf.PI * 2f / nMat) + Rn(-0.25f, 0.25f);
+                float rad = Rn(0.25f, 1.12f);
+                var mp = new Vector3(bc.x, gy + 0.008f + Rn(0f, sh * 0.35f), bc.z) + u * (Mathf.Cos(ang) * hw * rad) + v * (Mathf.Sin(ang) * hd * rad);
+                var mq = Quaternion.Euler(Rn(-35f, 35f), Rn(0f, 360f), Rn(-35f, 35f));
+                int kind = mi % 4;
+                if (kind == 0) // 碎红砖/墙块
+                    rec.blocks.Add((Matrix4x4.TRS(mp, mq, new Vector3(Rn(0.009f, 0.018f), Rn(0.005f, 0.010f), Rn(0.006f, 0.012f))), brickCol));
+                else if (kind == 1) // 青蓝碎玻璃薄片
+                    rec.blocks.Add((Matrix4x4.TRS(mp, mq, new Vector3(Rn(0.012f, 0.024f), 0.0022f, Rn(0.010f, 0.020f))), glassCol));
+                else if (kind == 2) // 灰白折断管道/机电件
+                    rec.blocks.Add((Matrix4x4.TRS(mp, mq, new Vector3(Rn(0.006f, 0.011f), Rn(0.006f, 0.011f), Rn(0.022f, 0.042f))), pipeCol));
+                else // 碎水泥棱块
+                    rec.blocks.Add((Matrix4x4.TRS(mp, mq, new Vector3(Rn(0.010f, 0.022f), Rn(0.006f, 0.014f), Rn(0.010f, 0.020f))), slabCol));
+            }
+        }
+
         public void AddStump(Building b)
         {
-            // 12-20 无论普通大楼、高层地标还是封印塔，拆毁或连根拔起后原地均保留厚重钢筋混凝土地基残基，绝不凭空消失
+            // 12-20 无论普通大楼、高层地标还是封印塔，拆毁或连根拔起后原地均保留精细复杂的多结构钢筋混凝土地基残基，绝不凭空消失
             if (b == null) return;
             stumps.RemoveAll(s => s.bId == b.id);
             BuildingFoot(b, out var bc, out float hw, out float hd);
             float gy = b.zone.origin.y;
-            float sh = VrLevels.On ? Mathf.Clamp(b.modH * 0.62f, 0.022f, 0.068f) : Mathf.Clamp(b.modH * 0.48f, 0.016f, 0.052f);
-            var rot = Quaternion.LookRotation(b.zone.v, Vector3.up);
-            var baseCol = Color.Lerp(BuildingTint(b), new Color(0.38f, 0.36f, 0.37f), 0.68f);
-            var darkCol = Color.Lerp(baseCol, new Color(0.18f, 0.17f, 0.19f), 0.42f);
-            var lightCol = Color.Lerp(baseCol, new Color(0.62f, 0.59f, 0.56f), 0.35f);
+            float sh = VrLevels.On ? Mathf.Clamp(b.modH * 0.62f, 0.024f, 0.068f) : Mathf.Clamp(b.modH * 0.48f, 0.018f, 0.052f);
             var rec = new StumpRec { bId = b.id, isCutCap = false, isStation = b.kind == BuildingKind.Station, emitPos = new Vector3(bc.x, gy + sh * 0.7f, bc.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.4f, 1.8f) };
-            var rng = new System.Random(b.id * 97 + 13);
-            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
-
-            // 0) 厚实灰黑混凝土地基承台（抬高至人行道/地砖上方 8mm，清楚呈现建筑底层根基，绝不被地砖遮成光地）
-            rec.blocks.Add((Matrix4x4.TRS(new Vector3(bc.x, gy + 0.008f, bc.z), rot, new Vector3(hw * 2.04f, 0.012f, hd * 2.04f)), new Color(0.22f, 0.21f, 0.23f, 1f)));
-            // 1) 4–5 块高低参差、带断裂倾角的混凝土碎墙残块（彻底告别光滑规整长方体）
-            Vector2[] slots = { new(-0.46f, -0.44f), new(0.45f, -0.42f), new(-0.44f, 0.45f), new(0.46f, 0.44f), new(0f, 0f) };
-            for (int i = 0; i < slots.Length; i++)
-            {
-                float hK = i == 4 ? Rn(0.42f, 0.68f) : Rn(0.62f, 1.38f);
-                float bh = sh * hK;
-                float bw = hw * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
-                float bd = hd * (i == 4 ? Rn(1.1f, 1.45f) : Rn(0.75f, 1.05f));
-                var pos = new Vector3(bc.x, gy + bh * 0.44f, bc.z) + b.zone.u * (slots[i].x * hw) + b.zone.v * (slots[i].y * hd);
-                var q = rot * Quaternion.Euler(Rn(-11f, 11f), Rn(-9f, 9f), Rn(-11f, 11f));
-                var col = i % 3 == 0 ? baseCol : (i % 3 == 1 ? darkCol : lightCol);
-                rec.blocks.Add((Matrix4x4.TRS(pos, q, new Vector3(bw, bh, bd)), col));
-            }
-            // 2) 四周 4 块贴地外倾碎砖斜坡裙边（消除楼基生硬直角边缘）
-            for (int si = 0; si < 4; si++)
-            {
-                var dir = si switch { 0 => b.zone.u, 1 => -b.zone.u, 2 => b.zone.v, _ => -b.zone.v };
-                float ext = si < 2 ? hw : hd;
-                float span = (si < 2 ? hd : hw) * Rn(1.3f, 1.65f);
-                float rh = sh * Rn(0.28f, 0.44f);
-                var sp = new Vector3(bc.x, gy + rh * 0.34f, bc.z) + dir * (ext * 0.92f);
-                var sq = Quaternion.LookRotation(dir, Vector3.up) * Quaternion.Euler(26f, Rn(-8f, 8f), 0);
-                rec.blocks.Add((Matrix4x4.TRS(sp, sq, new Vector3(span, rh, ext * 0.42f)), darkCol));
-            }
-            // 3) 12 根清晰可见的两段折弯 L 形暗锈钢筋（拔起/压瘪后一眼可见外露钢筋地基）
-            int nBars = VrLevels.On ? 12 : 8;
-            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * (VrLevels.On ? 0.062f : 0.052f), 0.0026f, 0.0062f);
-            for (int i = 0; i < nBars; i++)
-            {
-                float u = Rn(-0.76f, 0.76f) * hw, v = Rn(-0.76f, 0.76f) * hd;
-                float len1 = sh * Rn(0.85f, 1.55f);
-                var rp = new Vector3(bc.x, gy + sh * 0.62f, bc.z) + b.zone.u * u + b.zone.v * v;
-                var rq1 = Quaternion.Euler(Rn(-22f, 22f), Rn(0f, 360f), Rn(-22f, 22f));
-                var tip = rp + rq1 * (Vector3.up * len1);
-                rec.rebars.Add(Matrix4x4.TRS(rp + rq1 * (Vector3.up * len1 * 0.5f), rq1, new Vector3(tk, len1, tk)));
-                // 第二段：在钢筋顶端折弯出 L 形弯钩
-                float len2 = len1 * Rn(0.38f, 0.62f);
-                var rq2 = rq1 * Quaternion.Euler(Rn(42f, 78f), Rn(0f, 360f), 0);
-                rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.92f, len2, tk * 0.92f)));
-            }
+            bool isSteel = b.style == Style.Glass || b.style == Style.Modern || b.style == Style.Spire || b.style == Style.Warehouse || b.kind == BuildingKind.Tower || b.kind == BuildingKind.Station;
+            BuildDetailedFoundation(rec, bc, gy, b.zone.u, b.zone.v, hw, hd, sh, BuildingTint(b), isSteel, new System.Random(b.id * 97 + 13));
             stumps.Add(rec);
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
         }
 
-        /// <summary>12-20 通用钢筋地基废墟（给隧道/桥头堡/高架桥墩/工地楼/塔吊/码头岸桥/车站/雕塑等拆毁后统一留痕；forceLand=true 强制陆地留痕不被岸线误杀）</summary>
+        /// <summary>12-20 通用精细钢筋地基废墟（给隧道/桥头堡/高架桥墩/工地楼/塔吊/码头岸桥/车站/雕塑等拆毁后统一留痕；forceLand=true 强制陆地留痕不被岸线误杀）</summary>
         public void AddGenericRubbleBase(Vector3 pos, float w, float d, Color tint, bool isSteel = false, bool forceLand = false)
         {
             if (game == null || game.city == null || game.city.zones.Count == 0) return;
             var z = NearestZone(pos);
             if (z == null || (!forceLand && IsOverWater(z, pos))) return;
             float gy = z.origin.y;
-            float hw = Mathf.Clamp(w * 0.5f, 0.020f, 0.22f), hd = Mathf.Clamp(d * 0.5f, 0.020f, 0.22f);
-            float sh = Mathf.Clamp(Mathf.Min(hw, hd) * 0.68f, 0.016f, 0.055f);
-            var rot = Quaternion.LookRotation(z.v, Vector3.up);
-            var baseCol = Color.Lerp(tint, new Color(0.36f, 0.34f, 0.36f), 0.65f);
-            var darkCol = new Color(0.20f, 0.19f, 0.22f, 1f);
+            float hw = Mathf.Clamp(w * 0.5f, 0.022f, 0.22f), hd = Mathf.Clamp(d * 0.5f, 0.022f, 0.22f);
+            float sh = Mathf.Clamp(Mathf.Min(hw, hd) * 0.68f, 0.018f, 0.058f);
             var rec = new StumpRec { bId = -1, isCutCap = false, isStation = isSteel, emitPos = new Vector3(pos.x, gy + sh * 0.65f, pos.z), smokeCd = Random.Range(0.2f, 0.8f), sparkCd = Random.Range(0.5f, 2.2f) };
-            var rng = new System.Random(Mathf.RoundToInt(pos.x * 913 + pos.z * 577));
-            float Rn(float a, float b2) => a + (float)rng.NextDouble() * (b2 - a);
-            // 混凝土地基承台（抬高 8mm 绝不被铺装遮挡）
-            rec.blocks.Add((Matrix4x4.TRS(new Vector3(pos.x, gy + 0.008f, pos.z), rot, new Vector3(hw * 2.05f, 0.012f, hd * 2.05f)), darkCol));
-            // 4 块高低参差断裂块（钢结构件额外带倾斜钢梁色块）
-            Vector2[] slots = { new(-0.44f, -0.42f), new(0.42f, -0.44f), new(-0.42f, 0.44f), new(0.44f, 0.42f) };
-            for (int i = 0; i < slots.Length; i++)
-            {
-                float bh = sh * Rn(0.58f, 1.25f);
-                var bp = new Vector3(pos.x, gy + bh * 0.42f, pos.z) + z.u * (slots[i].x * hw) + z.v * (slots[i].y * hd);
-                var bq = rot * Quaternion.Euler(Rn(-14f, 14f), Rn(-12f, 12f), Rn(-14f, 14f));
-                rec.blocks.Add((Matrix4x4.TRS(bp, bq, new Vector3(hw * Rn(0.72f, 1.05f), bh, hd * Rn(0.72f, 1.05f))), (i & 1) == 0 ? baseCol : darkCol));
-            }
-            // 8 根 L 形折弯外露暗锈钢筋
-            float tk = Mathf.Clamp(Mathf.Min(hw, hd) * 0.06f, 0.0020f, 0.0046f);
-            for (int i = 0; i < 8; i++)
-            {
-                float ang = i * (Mathf.PI * 2f / 8f) + Rn(-0.25f, 0.25f);
-                float rr = Rn(0.28f, 0.78f);
-                var rp = new Vector3(pos.x, gy + sh * 0.55f, pos.z) + z.u * (Mathf.Cos(ang) * hw * rr) + z.v * (Mathf.Sin(ang) * hd * rr);
-                float len1 = Mathf.Clamp(sh * Rn(0.85f, 1.45f), 0.014f, 0.055f);
-                var rq1 = Quaternion.Euler(Rn(-24f, 24f), Rn(0f, 360f), Rn(-24f, 24f));
-                var tip = rp + rq1 * (Vector3.up * len1);
-                rec.rebars.Add(Matrix4x4.TRS(rp + rq1 * (Vector3.up * len1 * 0.5f), rq1, new Vector3(tk, len1, tk)));
-                float len2 = len1 * Rn(0.38f, 0.62f);
-                var rq2 = rq1 * Quaternion.Euler(Rn(42f, 76f), Rn(0f, 360f), 0);
-                rec.rebars.Add(Matrix4x4.TRS(tip + rq2 * (Vector3.up * len2 * 0.48f), rq2, new Vector3(tk * 0.9f, len2, tk * 0.9f)));
-            }
+            BuildDetailedFoundation(rec, pos, gy, z.u, z.v, hw, hd, sh, tint, isSteel, new System.Random(Mathf.RoundToInt(pos.x * 913 + pos.z * 577)));
             stumps.Add(rec);
             if (stumps.Count > StumpMax) stumps.RemoveAt(0);
         }

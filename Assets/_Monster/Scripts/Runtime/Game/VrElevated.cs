@@ -1034,52 +1034,90 @@ namespace Monster.Game
             if (sp.hp <= 0) StartCollapse(sp, p);
         }
 
-        /// <summary>12-20 在高架桥面受击点贴附深黑锯齿裂缝与崩起混凝土碎块（随桥跨一起抖动、坍塌或被拎起）</summary>
+        /// <summary>12-20 重做高架桥面立体破损：严格裁剪在护栏内绝不悬空，含三层下陷沥青破洞、双向裸露钢筋网、多段折线龟裂纹与棱角翻翘碎块</summary>
         void AddSpanCrack(Span sp, Vector3 hitPos)
         {
             if (sp == null || !sp.holder) return;
             float bestS = (sp.s0 + sp.s1) * 0.5f, bestD = float.MaxValue;
-            for (float s = sp.s0 + 0.02f; s <= sp.s1 - 0.02f; s += 0.025f)
+            for (float s = sp.s0 + 0.025f; s <= sp.s1 - 0.025f; s += 0.022f)
             {
                 float d = (At(s) - hitPos).sqrMagnitude;
                 if (d < bestD) { bestD = d; bestS = s; }
             }
             var o = At(bestS);
             var tDir = Tan(bestS);
+            var lat = Lat(bestS);
+            // 严格限制横向偏移在车道内，杜绝任何裂纹/碎块戳出护栏悬空
+            float maxX = HalfW * 0.80f;
+            float cx = Mathf.Clamp(Vector3.Dot(hitPos - o, lat), -HalfW * 0.36f, HalfW * 0.36f);
             var crRoot = new GameObject("BridgeCrack").transform;
             crRoot.SetParent(sp.holder, true);
-            crRoot.SetPositionAndRotation(o + Vector3.up * 0.002f, Quaternion.LookRotation(tDir, Vector3.up));
-            var darkM = CityMaterials.Solid("#0d0e12");
-            var chipM = CityMaterials.Solid("#9a989c");
-            var rebarM = CityMaterials.Solid("#5a3e30");
-            // 12-20 醒目双色裂纹反馈：浅灰混凝土崩边底衬 + 深黑锯齿主裂口 + 外露断钢筋，头显俯视一眼清晰可见
-            for (int i = 0; i < 4; i++)
+            crRoot.SetPositionAndRotation(o + Vector3.up * 0.0015f, Quaternion.LookRotation(tDir, Vector3.up));
+
+            var holeM = CityMaterials.Solid("#0e0f14");
+            var concM = CityMaterials.Solid("#7c7d82");
+            var asphaltM = CityMaterials.Solid("#33333b");
+            var rebarM = CityMaterials.Solid("#5a3b2c");
+            var box = CityMeshes.Box();
+
+            void Part(string n, Vector3 lp, Quaternion lq, Vector3 ls, Material mat)
             {
-                float ang = (i == 0 ? 0f : (i - 1.5f) * 32f) + Random.Range(-8f, 8f);
-                float len = HalfW * (i == 0 ? 1.92f : Random.Range(0.85f, 1.45f));
-                var lp = new Vector3(Random.Range(-HalfW * 0.22f, HalfW * 0.22f), 0.0042f, Random.Range(-0.020f, 0.020f));
-                var lq = Quaternion.Euler(0f, ang, 0f);
-                // 浅灰混凝土崩边（略宽）
-                var rim = new GameObject("CrackRim").transform; rim.SetParent(crRoot, false);
-                rim.localPosition = lp; rim.localRotation = lq;
-                rim.localScale = new Vector3(len * 1.04f, 0.0022f, Random.Range(0.011f, 0.016f));
-                rim.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
-                rim.gameObject.AddComponent<MeshRenderer>().sharedMaterial = chipM;
-                // 深黑断裂主缝（叠在崩边之上）
-                var line = new GameObject("CrackLine").transform; line.SetParent(crRoot, false);
-                line.localPosition = lp + Vector3.up * 0.0022f; line.localRotation = lq;
-                line.localScale = new Vector3(len, 0.0024f, Random.Range(0.0052f, 0.0085f));
-                line.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
-                line.gameObject.AddComponent<MeshRenderer>().sharedMaterial = darkM;
+                lp.x = Mathf.Clamp(lp.x, -maxX, maxX);
+                var g = new GameObject(n).transform; g.SetParent(crRoot, false);
+                g.localPosition = lp; g.localRotation = lq; g.localScale = ls;
+                g.gameObject.AddComponent<MeshFilter>().sharedMesh = box;
+                var mr = g.gameObject.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            for (int i = 0; i < 5; i++)
+
+            float coreR = Mathf.Min(HalfW * 0.36f, 0.036f);
+            // 1) 中央不规则三层破碎坑（浅灰混凝土裸露层 + 深黑砸穿核心凹口）
+            for (int k = 0; k < 4; k++)
             {
-                var ch = new GameObject("CrackChip").transform; ch.SetParent(crRoot, false);
-                ch.localPosition = new Vector3(Random.Range(-HalfW * 0.72f, HalfW * 0.72f), 0.005f, Random.Range(-0.032f, 0.032f));
-                ch.localRotation = Quaternion.Euler(Random.Range(-24f, 24f), Random.Range(0f, 360f), Random.Range(-24f, 24f));
-                ch.localScale = new Vector3(Random.Range(0.009f, 0.018f), Random.Range(0.005f, 0.010f), Random.Range(0.009f, 0.016f));
-                ch.gameObject.AddComponent<MeshFilter>().sharedMesh = CityMeshes.Box();
-                ch.gameObject.AddComponent<MeshRenderer>().sharedMaterial = i % 3 == 0 ? rebarM : chipM;
+                float a = k * 44f + Random.Range(-16f, 16f);
+                Part("ConcBed", new Vector3(cx + Random.Range(-0.006f, 0.006f), 0.0014f, Random.Range(-0.006f, 0.006f)),
+                    Quaternion.Euler(0, a, 0), new Vector3(coreR * Random.Range(1.1f, 1.5f), 0.0016f, coreR * Random.Range(0.75f, 1.15f)), concM);
+                Part("HoleCore", new Vector3(cx + Random.Range(-0.004f, 0.004f), 0.0026f, Random.Range(-0.004f, 0.004f)),
+                    Quaternion.Euler(0, a + 22f, 0), new Vector3(coreR * Random.Range(0.62f, 0.92f), 0.0016f, coreR * Random.Range(0.48f, 0.72f)), holeM);
+            }
+            // 2) 破洞内双向交叉钢筋骨架网（3 纵 + 2 横纤细暗锈钢筋）
+            for (int i = -1; i <= 1; i++)
+                Part("RebarL", new Vector3(cx + i * coreR * 0.28f, 0.0036f, Random.Range(-0.003f, 0.003f)),
+                    Quaternion.Euler(Random.Range(-6f, 6f), Random.Range(-5f, 5f), 0), new Vector3(0.0018f, 0.0018f, coreR * 1.15f), rebarM);
+            for (int j = -1; j <= 1; j += 2)
+                Part("RebarT", new Vector3(cx, 0.0042f, j * coreR * 0.24f),
+                    Quaternion.Euler(0, Random.Range(-8f, 8f), Random.Range(-6f, 6f)), new Vector3(coreR * 1.15f, 0.0016f, 0.0016f), rebarM);
+            // 3) 6 条多段锯齿折线龟裂纹（每条分 3 段随机拐弯并逐段变细，绝不伸出桥面边界）
+            for (int r = 0; r < 6; r++)
+            {
+                float ang = r * 60f + Random.Range(-18f, 18f);
+                Vector2 cur = new Vector2(cx, 0f) + new Vector2(Mathf.Cos(ang * Mathf.Deg2Rad), Mathf.Sin(ang * Mathf.Deg2Rad)) * (coreR * 0.55f);
+                for (int seg = 0; seg < 3; seg++)
+                {
+                    float segLen = Random.Range(0.014f, 0.024f) * (1f - seg * 0.18f);
+                    float w = Mathf.Lerp(0.0042f, 0.0016f, seg / 2f);
+                    float rad = ang * Mathf.Deg2Rad;
+                    var dir = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                    var nxt = cur + dir * segLen;
+                    if (Mathf.Abs(nxt.x) > maxX) break;
+                    var mid = (cur + nxt) * 0.5f;
+                    var q = Quaternion.Euler(0, -ang + 90f, 0);
+                    Part("CrackEdge", new Vector3(mid.x, 0.0015f, mid.y), q, new Vector3(w * 2.1f, 0.0012f, segLen * 1.05f), concM);
+                    Part("CrackSplit", new Vector3(mid.x, 0.0024f, mid.y), q, new Vector3(w, 0.0014f, segLen * 1.06f), holeM);
+                    cur = nxt;
+                    ang += Random.Range(-38f, 38f);
+                }
+            }
+            // 4) 洞口外圈 9 块翻翘碎沥青与混凝土碎碴（带倾斜角和大小层次）
+            for (int i = 0; i < 9; i++)
+            {
+                float a = i * (Mathf.PI * 2f / 9f) + Random.Range(-0.24f, 0.24f);
+                float dist = coreR * Random.Range(0.68f, 1.35f);
+                float px = cx + Mathf.Cos(a) * dist, pz = Mathf.Sin(a) * dist;
+                if (Mathf.Abs(px) > maxX) continue;
+                Part("CrackChip", new Vector3(px, 0.0038f, pz),
+                    Quaternion.Euler(Random.Range(-28f, 28f), Random.Range(0f, 360f), Random.Range(-28f, 28f)),
+                    new Vector3(Random.Range(0.005f, 0.013f), Random.Range(0.0025f, 0.006f), Random.Range(0.005f, 0.011f)),
+                    i % 3 == 0 ? asphaltM : concM);
             }
         }
         void StartCollapse(Span sp, Vector3 hit)
@@ -1140,11 +1178,12 @@ namespace Monster.Game
                 if (sp.state >= 4) continue;
                 sp.t += dt; var mid = (sp.hinge + sp.drop) * 0.5f;
                 if (sp.state == 1)
-                {   // 预警：抖、两头迸火花
-                    float a = Mathf.Sin(Time.time * 55) * 0.0018f;
-                    sp.pivot.position = sp.p2 + Vector3.up * a;
-                    if (Random.value < dt * 8 && view) view.Sparks(Random.value < 0.6f ? sp.drop : sp.hinge, 3, new Color(1f, 0.75f, 0.4f), 0.2f);
-                    if (sp.t >= TWarn) { sp.state = 2; sp.t = 0; MonsterAudio.Play("sfx_clang", sp.drop, 0.6f, 0.6f); if (view) { view.Sparks(sp.drop, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.AddDust(sp.drop, 0.05f); } }
+                {   // 12-20 取消高频原地上下抖动：改为受击端受重力渐渐下垂开裂（0° → 4.5°）并持续迸裂火花碎渣，衔接下一步断落更丝滑自然
+                    float u = Mathf.Clamp01(sp.t / TWarn);
+                    float sag = u * u * 4.5f;
+                    sp.pivot.SetPositionAndRotation(sp.p2, Quaternion.AngleAxis(sag, sp.axis) * sp.q2);
+                    if (Random.value < dt * 10f && view) view.Sparks(Random.value < 0.65f ? sp.drop : sp.hinge, 3, new Color(1f, 0.75f, 0.4f), 0.22f);
+                    if (sp.t >= TWarn) { sp.state = 2; sp.t = 0; sp.q2 = sp.pivot.rotation; MonsterAudio.Play("sfx_clang", sp.drop, 0.6f, 0.6f); if (view) { view.Sparks(sp.drop, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.AddDust(sp.drop, 0.05f); } }
                 }
                 else if (sp.state == 2)
                 {   // 断开那头往下栽（绕铰点，越来越快）

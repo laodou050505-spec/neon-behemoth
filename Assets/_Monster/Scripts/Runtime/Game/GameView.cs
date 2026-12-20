@@ -625,24 +625,29 @@ namespace Monster.Game
                 var F = falling[i];
                 if (F.warn > 0)
                 {
+                    // 12-20 取消高频正弦原地瞎晃：改为单向沉重断裂顿挫（承重柱受压微缩下坐 + 顺打击方向平滑加速初倾 + 断口狂喷碎玻璃与尘爆）
+                    float totalW = F.b.maxH >= 4 && F.n >= 2 ? 0.22f : 0.12f;
                     F.warn -= dt;
+                    float u = 1f - Mathf.Clamp01(F.warn / Mathf.Max(0.05f, totalW));
+                    float ease = u * u;
                     bool heavy = F.b.maxH >= 4 && F.n >= 2;
-                    float preTilt = heavy ? (1f - Mathf.Clamp01(F.warn / 0.22f)) * 2.2f : 0f;
-                    float j = Mathf.Sin(Time.time * 78f) * (heavy ? 1.4f : 1.0f);
-                    F.pivot.rotation = Quaternion.AngleAxis(preTilt + j, F.axis) * F.baseRot;
-                    if (Random.value < dt * (heavy ? 26f : 16f)) AddDust(F.pivot.position + Vector3.up * 0.01f, heavy ? 0.026f : 0.018f);
-                    if (heavy && Random.value < dt * 16f) Sparks(F.pivot.position + Vector3.up * 0.012f, 3, new Color(1f, 0.78f, 0.35f), 0.28f);
+                    float preTilt = ease * (heavy ? 4.2f : 2.6f);
+                    F.pivot.rotation = Quaternion.AngleAxis(preTilt, F.axis) * F.baseRot;
+                    F.pivot.localScale = new Vector3(1f + ease * 0.03f, 1f - ease * 0.05f, 1f + ease * 0.03f);
+                    if (Random.value < dt * (heavy ? 28f : 18f)) AddDust(F.pivot.position + Vector3.up * 0.01f, heavy ? 0.032f : 0.022f);
+                    if (Random.value < dt * (heavy ? 18f : 10f)) EmitMaterialDebris(F.pivot.position + Vector3.up * 0.015f, F.b.style, F.dir, 3);
+                    if (heavy && Random.value < dt * 14f) Sparks(F.pivot.position + Vector3.up * 0.012f, 4, new Color(1f, 0.78f, 0.35f), 0.28f);
                     continue;
                 }
-                // 12-20 严禁把完整陆地楼体往地底下沉！改为原地逐层爆裂解体：从下往上每 0.065s 炸碎一层，上层只在重力下坠至地面即止绝不穿地
+                // 12-20 真实重力加速逐层压溃解体（绝不下沉穿地、绝不纸板侧翻）：重力加速度沉重下坐，每压碎一层喷出大量真实建材碎块与碎玻璃雨
                 F.brokenH += dt;
                 float gy = F.b.zone.origin.y;
                 if (F.pivot.position.y > gy + 0.005f)
                 {
-                    F.vy += 2.2f * dt;
+                    F.vy += 2.8f * dt;
                     float dropY = Mathf.Max(gy, F.pivot.position.y - F.vy * dt);
-                    F.ang = Mathf.Min(0.14f, F.ang + 0.25f * dt);
-                    F.pivot.SetPositionAndRotation(new Vector3(F.p0.x, dropY, F.p0.z) + F.dir * (F.ang * 0.04f), Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot);
+                    F.ang = Mathf.Min(0.24f, F.ang + (0.35f + F.vy * 0.45f) * dt);
+                    F.pivot.SetPositionAndRotation(new Vector3(F.p0.x, dropY, F.p0.z) + F.dir * (F.ang * 0.06f), Quaternion.AngleAxis(F.ang * Mathf.Rad2Deg, F.axis) * F.baseRot);
                 }
                 while (F.storeys.Count > 0 && F.brokenH >= 0.065f)
                 {
@@ -891,7 +896,7 @@ namespace Monster.Game
         readonly List<Mound> mounds = new();
         readonly List<FxBatch> rubBatches = new(), chunkBatches = new();
         FxBatch moundBatch; Material rubMat;
-        const int RubMax = 3600, MoundMax = 200;   // 11-16：2400 → 3600（大招扫一圈会倒十几二十栋，早先的废墟被挤掉 = 地块又变光秃秃）
+        const int RubMax = 5600, MoundMax = 120;   // 12-20 配合多片 FxBatch 扩大真建材废墟碎块容量，同时压低并收紧底层薄尘土丘告别大灰泥土堆
 
         Material RubMat()
         {
@@ -941,19 +946,27 @@ namespace Monster.Game
             else
             {
                 mp.y = gy;
-                float cap = VrLevels.On ? 0.16f : 0.09f;   // 防止倒塌大包围盒产生异常巨大的灰团
-                pa = Mathf.Min(pa, cap); pb = Mathf.Min(pb, cap); pH = Mathf.Min(pH, Mathf.Min(pa, pb) * 0.55f);
+                // 12-20 彻底告别“横贯马路的巨大光滑灰土堆”：大幅收窄压薄底层垫层，只作为隐约暗色粉尘底衬，由上方丰富真实建材残片担纲主体
+                float cap = VrLevels.On ? 0.068f : 0.045f;
+                pa = Mathf.Min(pa * 0.68f, cap); pb = Mathf.Min(pb * 0.68f, cap);
+                pH = Mathf.Min(pH * 0.40f, Mathf.Min(pa, pb) * 0.24f);
+                c = Color.Lerp(c, new Color(0.20f, 0.19f, 0.22f, 1f), 0.45f);
             }
             mounds.Add(new Mound { p = mp, s = new Vector3(pa * 2, pH * 2, pb * 2), r = Quaternion.LookRotation(fwd.normalized, Vector3.up), c = c, z = z, check = 0.25f });
             if (mounds.Count > MoundMax) mounds.RemoveAt(0);
         }
 
-        static Color RubColor(Color tint)
+        static Color RubColor(Color tint, int matType = 0)
         {
-            float u = Random.value; Color c;
-            if (u < 0.6f) c = tint * Random.Range(0.72f, 1.08f);
-            else if (u < 0.85f) c = new Color(0.56f, 0.55f, 0.54f) * Random.Range(0.8f, 1.05f);
-            else c = Random.value < 0.5f ? new Color(0.2f, 0.2f, 0.25f) : new Color(0.32f, 0.42f, 0.52f);
+            // 12-20 真实建筑材料配色：0=外墙预制板/水泥 1=红砖墙体 2=蓝青碎玻璃幕墙 3=暗钢梁/铝窗框 4=浅灰机电管道/空调外壳
+            Color c = matType switch
+            {
+                1 => new Color(0.60f, 0.30f, 0.24f) * Random.Range(0.82f, 1.08f),
+                2 => new Color(0.32f, 0.56f, 0.68f) * Random.Range(0.88f, 1.15f),
+                3 => new Color(0.21f, 0.22f, 0.27f) * Random.Range(0.85f, 1.10f),
+                4 => new Color(0.66f, 0.67f, 0.70f) * Random.Range(0.86f, 1.06f),
+                _ => Random.value < 0.62f ? tint * Random.Range(0.76f, 1.08f) : new Color(0.54f, 0.52f, 0.51f) * Random.Range(0.82f, 1.06f),
+            };
             c.a = 1; return c;
         }
 
@@ -996,25 +1009,52 @@ namespace Monster.Game
                     if (b != null && !offCity) AddMound(pile, tint);
                 }
             }
-            // 块的大小按这截楼的平面尺寸（约楼宽的 30%，有大有小）；块数按体积，每截 8～14 块
-            float unit = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.3f, 0.0025f, 0.016f);
-            if (n <= 0) n = Mathf.Clamp(Mathf.RoundToInt(ext.x * ext.y * ext.z * 8f / (unit * unit * unit) * 0.12f), 10, 16);
+            // 12-20 丰富真实建筑材料废墟：大块折断楼板/外墙板 + 暗钢工字梁/折断钢筋 + 红砖块 + 青蓝碎玻璃片 + 机电管道箱 + 混凝土碎石
+            float unit = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.34f, 0.003f, 0.022f);
+            if (n <= 0) n = Mathf.Clamp(Mathf.RoundToInt(ext.x * ext.y * ext.z * 11f / (unit * unit * unit) * 0.14f), 14, 24);
             for (int k = 0; k < n; k++)
             {
                 var p = bb.center + Vector3.Scale(ext, new Vector3(Random.Range(-0.85f, 0.85f), Random.Range(-0.6f, 0.6f), Random.Range(-0.85f, 0.85f)));
-                if (pile != null) p = pile.Clamp(p, 0.85f);   // 出生点夹在堆里（拍扁时外鼓的那截包围盒比楼大）
+                if (pile != null) p = pile.Clamp(p, 0.92f);
                 var out_ = p - bb.center; out_.y = 0;
-                float outV = pile != null && pile.up ? Random.Range(0.003f, 0.015f) : Random.Range(0.02f, 0.09f);   // 楼顶上的堆：不往外崩
-                float sz = unit * Random.Range(0.5f, 1.25f), kind = Random.value;
-                // 扁石板（楼板 / 墙板）6 成、长梁 1.5 成、不规则碎块 2.5 成
-                Vector3 sc = kind < 0.6f ? new Vector3(sz * Random.Range(1f, 1.6f), sz * Random.Range(0.18f, 0.32f), sz * Random.Range(0.8f, 1.3f))
-                           : kind < 0.75f ? new Vector3(sz * 0.22f, sz * 0.22f, sz * Random.Range(1.8f, 2.6f))
-                           : Vector3.one * sz * Random.Range(0.7f, 1f);
+                float outV = pile != null && pile.up ? Random.Range(0.003f, 0.015f) : Random.Range(0.025f, 0.105f);
+                float sz = unit * Random.Range(0.55f, 1.38f), kind = Random.value;
+                Vector3 sc; int matType; bool isChunk = false;
+                if (kind < 0.32f)
+                {   // 1) 折断预制楼板 / 外墙残片（大薄板）
+                    sc = new Vector3(sz * Random.Range(1.25f, 1.95f), sz * Random.Range(0.16f, 0.28f), sz * Random.Range(0.95f, 1.50f));
+                    matType = 0;
+                }
+                else if (kind < 0.52f)
+                {   // 2) 暗钢工字梁 / 扭曲深色金属窗框条（细长结构件）
+                    sc = new Vector3(sz * Random.Range(0.14f, 0.24f), sz * Random.Range(0.14f, 0.24f), sz * Random.Range(2.1f, 3.4f));
+                    matType = 3;
+                }
+                else if (kind < 0.68f)
+                {   // 3) 青蓝反光碎玻璃幕墙片（轻薄锐片）
+                    sc = new Vector3(sz * Random.Range(0.75f, 1.25f), sz * 0.08f, sz * Random.Range(0.60f, 1.05f));
+                    matType = 2;
+                }
+                else if (kind < 0.82f)
+                {   // 4) 红砖碎垛 / 砖石块
+                    sc = new Vector3(sz * Random.Range(0.65f, 1.05f), sz * Random.Range(0.35f, 0.55f), sz * Random.Range(0.45f, 0.72f));
+                    matType = 1;
+                }
+                else if (kind < 0.91f)
+                {   // 5) 屋顶空调外机 / 浅灰通风管道残件
+                    sc = new Vector3(sz * Random.Range(0.55f, 0.85f), sz * Random.Range(0.42f, 0.65f), sz * Random.Range(0.95f, 1.65f));
+                    matType = 4;
+                }
+                else
+                {   // 6) 棱角混凝土碎石块
+                    sc = Vector3.one * sz * Random.Range(0.65f, 1.05f);
+                    matType = 0; isChunk = true;
+                }
                 rubs.Add(new Rub
                 {
-                    p = p, s = sc, r = Random.rotation, chunk = kind >= 0.75f, pile = pile,
-                    v = push + out_.normalized * outV + Vector3.up * Random.Range(0.0f, pile != null && pile.up ? 0.03f : 0.08f),
-                    spin = Random.insideUnitSphere * 7, z = z, c = Color.Lerp(RubColor(tint), new Color(0.14f, 0.12f, 0.12f), char_ * 0.7f), floor = floor0, check = Random.value * 0.3f, gone = offCity ? Random.Range(3f, 5f) : 0,
+                    p = p, s = sc, r = Random.rotation, chunk = isChunk, pile = pile,
+                    v = push + out_.normalized * outV + Vector3.up * Random.Range(0.0f, pile != null && pile.up ? 0.03f : 0.09f),
+                    spin = Random.insideUnitSphere * 7.5f, z = z, c = Color.Lerp(RubColor(tint, matType), new Color(0.14f, 0.12f, 0.12f), char_ * 0.7f), floor = floor0, check = Random.value * 0.3f, gone = offCity ? Random.Range(3f, 5f) : 0,
                 });
             }
             if (rubs.Count > RubMax) rubs.RemoveRange(0, rubs.Count - RubMax);

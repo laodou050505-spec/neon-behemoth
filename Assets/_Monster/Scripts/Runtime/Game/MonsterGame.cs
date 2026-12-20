@@ -399,26 +399,25 @@ namespace Monster.Game
             float speed = vel.magnitude, down = -vel.y;
             var flat = new Vector3(vel.x, 0, vel.z);
             var dir = flat.magnitude > 1e-4f ? flat.normalized : (Vector3?)null;
-            // 12-18 VR 模式专属（玩家与建筑体量相当）：所有大建筑无论横挥还是下拍，统一“先出现渐进裂痕、持续攻击一步步慢慢摧毁”
-            //   · 4–7 层中大楼：前 2 击累计出明显 3D 崩边钢筋裂痕，第 3 击起逐步折断（每次最多 3 层）
-            //   · ≥8 层大型摩天楼/总部大厦：前 3 击渐进裂痕加深，之后每次击打逐段折断 3–4 层
-            //   · MR 模式保持轻快爽脆的原版手感
-            float crackNeed = VrLevels.On ? (b.h >= 8 ? 4.4f : b.h >= 4 ? 2.8f : b.h >= 3 ? 1.4f : 0f) : (down > speed * 0.7f ? 0f : (b.h >= 3 ? 1.4f : 0f));
+            // 12-20 VR 分阶段真实破坏节奏：保留“先裂后塌”的敦厚结构感，同时绝不让高层楼因反复重置门槛而显得打不动
+            //   · 第 1 击（≥4 层）：立刻打出明显 3D 凹陷破口与碎玻璃崩落（累积 dmg），第 2 击起每击实质打塌 4–5 层且不再每次重新清零受阻
+            float crackNeed = VrLevels.On ? (b.h >= 8 ? 2.4f : b.h >= 4 ? 1.5f : 0f) : (down > speed * 0.7f ? 0f : (b.h >= 3 ? 1.4f : 0f));
             if ((b.kind == BuildingKind.House || b.hqShield) && crackNeed > 0f && b.dmg < crackNeed)
             {
-                b.dmg += 1.55f; b.hitCd = 0.22f; idle = 0; AddHeat(Cfg.HeatMod * 0.55f); Gain("mod", 1);
+                b.dmg += 1.65f; b.hitCd = 0.20f; idle = 0; AddHeat(Cfg.HeatMod * 0.55f); Gain("mod", 1);
                 Emit(new Ev { type = "chip", id = b.id, pos = p, dir = dir, n = b.dmg >= crackNeed * 0.6f ? 6 : 4 });
                 return true;
             }
-            b.dmg = 0;
-            // 竖直往下拍：砸碎手所在那层及以上（VR 大楼每次最多逐步砸掉 3–4 层）；横着打：上半截朝手的方向倒下
+            // 保留已震松结构状态（不再每次扣层都清零成完好楼），连续猛攻流畅逐段折断
+            b.dmg = VrLevels.On ? Mathf.Max(b.dmg, crackNeed) : 0;
+            // 竖直往下拍：砸碎手所在那层及以上（VR 大楼每次稳步砸掉 4–5 层）；横着打：上半截朝手的方向倒下
             if (down > speed * 0.7f)
             {
                 int cut = Mathf.Max(0, Mathf.Min(k, b.h - 1 - Mathf.FloorToInt(Mathf.Max(0, speed - 0.5f) * 2.2f)));
-                if (VrLevels.On && b.h >= 6) cut = Mathf.Max(cut, b.h - (b.h >= 10 ? 4 : 3));
+                if (VrLevels.On && b.h >= 6) cut = Mathf.Max(cut, b.h - (b.h >= 10 ? 5 : 4));
                 return ToppleAt(b, cut, null, "smash");
             }
-            if (VrLevels.On && b.h >= 6) k = Mathf.Max(k, b.h - (b.h >= 10 ? 4 : 3));
+            if (VrLevels.On && b.h >= 6) k = Mathf.Max(k, b.h - (b.h >= 10 ? 5 : 4));
             return ToppleAt(b, k, dir, "smash");
         }
 
@@ -1805,9 +1804,15 @@ namespace Monster.Game
         // ───────── 几何工具 ─────────
         public static bool InsideBuilding(Building b, Vector3 p, float pad = 0)
         {
+            // 12-20 精准覆盖真实楼体偏移（含带泳池/草坪后院贴街前移 b.bodyOff 的高楼，联合原地块包围盒确保手拍与射线绝不打偏）
             var d = p - b.Base;
             float c = d.y;
-            return Mathf.Abs(Vector3.Dot(d, b.zone.u)) < b.fw / 2 + pad && Mathf.Abs(Vector3.Dot(d, b.zone.v)) < b.fd / 2 + pad && c >= -pad && c <= HeightOf(b) + pad;
+            if (c < -pad || c > HeightOf(b) + pad) return false;
+            float u = Vector3.Dot(d, b.zone.u), v = Vector3.Dot(d, b.zone.v);
+            float hw = Mathf.Max(b.fw, b.bodyW) * 0.5f;
+            float vMin = Mathf.Min(-b.fd * 0.5f, b.bodyD > 0 ? b.bodyOff - b.bodyD * 0.5f : -b.fd * 0.5f);
+            float vMax = Mathf.Max(b.fd * 0.5f, b.bodyD > 0 ? b.bodyOff + b.bodyD * 0.5f : b.fd * 0.5f);
+            return Mathf.Abs(u) < hw + pad && v > vMin - pad && v < vMax + pad;
         }
 
         static bool OnZone(Zone z, Vector3 p)
@@ -1821,9 +1826,12 @@ namespace Monster.Game
         public static float RayBuilding(Building b, Ray r)
         {
             var lo = r.origin - b.Base;
+            float hw = Mathf.Max(b.fw, b.bodyW) * 0.5f;
+            float vMin = Mathf.Min(-b.fd * 0.5f, b.bodyD > 0 ? b.bodyOff - b.bodyD * 0.5f : -b.fd * 0.5f);
+            float vMax = Mathf.Max(b.fd * 0.5f, b.bodyD > 0 ? b.bodyOff + b.bodyD * 0.5f : b.fd * 0.5f);
             float[] O = { Vector3.Dot(lo, b.zone.u), Vector3.Dot(lo, b.zone.v), lo.y };
             float[] D = { Vector3.Dot(r.direction, b.zone.u), Vector3.Dot(r.direction, b.zone.v), r.direction.y };
-            float[] mn = { -b.fw / 2, -b.fd / 2, 0 }, mx = { b.fw / 2, b.fd / 2, HeightOf(b) };
+            float[] mn = { -hw, vMin, 0 }, mx = { hw, vMax, HeightOf(b) };
             float t0 = float.NegativeInfinity, t1 = float.PositiveInfinity;
             for (int k = 0; k < 3; k++)
             {

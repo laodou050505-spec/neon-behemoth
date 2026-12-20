@@ -40,7 +40,7 @@ namespace Monster.Game
             if (ms != null && ms.leftButton.wasPressedThisFrame) Click(shift);
             if (ms != null && ms.rightButton.wasPressedThisFrame)
             {
-                var h = game.Raycast(mouseRay, 4);
+                var h = game.Raycast(mouseRay, 14f);
                 if (h.HasValue && h.Value.e != null) game.GrabEnemy("right", h.Value.e);
                 else if (TryRayTakeProp(0.14f, out var prop, out var gp)) game.GrabProp("right", prop, gp);
             }
@@ -48,7 +48,7 @@ namespace Monster.Game
             if (ms != null && ms.rightButton.wasReleasedThisFrame) game.Release("right", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
             if (kb != null && kb.eKey.wasPressedThisFrame)
             {
-                var h = game.Raycast(mouseRay, 4, false);
+                var h = game.Raycast(mouseRay, 14f, false);
                 if (h.HasValue && h.Value.b != null && h.Value.b.kind != BuildingKind.Station) game.Uproot("both", h.Value.b);
                 else if (TryRayTakeProp(0.16f, out var prop, out var gp)) game.GrabProp("both", prop, gp);
             }
@@ -101,12 +101,12 @@ namespace Monster.Game
             flat = flat.sqrMagnitude > 1e-4f ? flat.normalized : Vector3.forward;
             var hitVel = shift ? flat * 2.2f + Vector3.down * 0.15f : Vector3.down * 2.2f + flat * 0.5f;
 
-            // 1) 优先检测所有场景大型可破坏件（大桥桥塔/桥头堡隧道、3-3东站、3-2轻轨站、高架匝道、牌坊、雕塑、大屏）
+            // 12-20 游玩区全建筑可破坏：先算建筑/追兵真实命中距离（扩至 14m 覆盖全游玩区），场景件探测严格限制在建筑前方（不让背后远处的桥/码头截胡眼前高楼！）
             var v = View;
-            if (v != null && v.HitSceneryRay(mouseRay, 8f, hitVel)) return;
+            var h = game.Raycast(mouseRay, 14f);
+            float maxSceneryDist = (h.HasValue && (h.Value.b != null || h.Value.e != null)) ? Mathf.Max(0.25f, h.Value.t - 0.04f) : 12f;
+            if (v != null && v.HitSceneryRay(mouseRay, maxSceneryDist, hitVel)) return;
 
-            // 2) 检测楼房与追兵
-            var h = game.Raycast(mouseRay, 4);
             if (h.HasValue)
             {
                 var hit = h.Value;

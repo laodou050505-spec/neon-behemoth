@@ -29,7 +29,7 @@ namespace Monster.Game
         GameView view; CityBuilder builder; float groundY;
         readonly List<(Piece p, int dmg, Vector3 at, Vector3 dir, int depth)> queue = new();
         MaterialPropertyBlock dmgMpb;
-        const float TWarn = 0.6f;
+        const float TWarn = 0.48f;
 
         public static VrBreakable Make(string name, GameView view, CityBuilder builder, float groundY)
         {
@@ -150,14 +150,91 @@ namespace Monster.Game
             StartBreak(pc, depth);
         }
 
+        static readonly Dictionary<Mesh, (Vector3[] v, int[] t)> meshTriCache = new();
+        static (Vector3[] v, int[] t) GetMeshTris(Mesh m)
+        {
+            if (meshTriCache.TryGetValue(m, out var d)) return d;
+            var v = m.vertices;
+            var t = m.triangles;
+            if (meshTriCache.Count > 128) meshTriCache.Clear();
+            return meshTriCache[m] = (v, t);
+        }
+
+        /// <summary>12-20 精确求点 p 到三角形 (a,b,c) 的最近点，用于把弹坑/裂纹严丝合缝贴合在倒 Y 桥塔等斜表面上，彻底杜绝浮空</summary>
+        static Vector3 ClosestPointOnTri(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 ab = b - a, ac = c - a, ap = p - a;
+            float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) return a;
+            Vector3 bp = p - b;
+            float d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) return b;
+            float vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + (d1 / (d1 - d3)) * ab;
+            Vector3 cp = p - c;
+            float d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6) return c;
+            float vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + (d2 / (d2 - d6)) * ac;
+            float va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f) return b + ((d4 - d3) / ((d4 - d3) + (d5 - d6))) * (c - b);
+            float denom = 1f / (va + vb + vc);
+            return a + ab * (vb * denom) + ac * (vc * denom);
+        }
+
+        static bool ClosestSurfacePoint(Renderer nearR, Vector3 worldAt, out Vector3 surfP, out Vector3 surfN)
+        {
+            surfP = worldAt; surfN = Vector3.up;
+            var mf = nearR.GetComponent<MeshFilter>();
+            var mesh = mf ? mf.sharedMesh : null;
+            if (mesh && mesh.isReadable && mesh.vertexCount > 0)
+            {
+                var (vs, ts) = GetMeshTris(mesh);
+                if (ts != null && ts.Length >= 3)
+                {
+                    var tr = nearR.transform;
+                    var lp = tr.InverseTransformPoint(worldAt);
+                    float bestD2 = float.MaxValue;
+                    Vector3 bestP = Vector3.zero, bestN = Vector3.up;
+                    int triCnt = ts.Length / 3;
+                    int step = Mathf.Max(1, triCnt / 2200) * 3;
+                    for (int i = 0; i + 2 < ts.Length; i += step)
+                    {
+                        var a = vs[ts[i]]; var b = vs[ts[i + 1]]; var c = vs[ts[i + 2]];
+                        var q = ClosestPointOnTri(lp, a, b, c);
+                        float d2 = (q - lp).sqrMagnitude;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bestP = q;
+                            var tn = Vector3.Cross(b - a, c - a);
+                            if (tn.sqrMagnitude > 1e-10f) bestN = tn.normalized;
+                        }
+                    }
+                    if (bestD2 < float.MaxValue)
+                    {
+                        surfP = tr.TransformPoint(bestP);
+                        surfN = tr.TransformDirection(bestN).normalized;
+                        var outDir = worldAt - surfP;
+                        if (outDir.sqrMagnitude > 1e-6f && Vector3.Dot(surfN, outDir) < 0f) surfN = -surfN;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         void ShowCrack(Piece pc, Vector3 at)
         {
-            // 12-18 彻底杜绝“受击变白模”：绝不把统一的灰白 _BaseColor 覆写到带色/带贴图的材质上！
-            // 仅逐渲染器读取原材质颜色后做轻度压暗焦化，完整保留砖红/金框/贴图/指针等原本外观
+            // 12-20 彻底杜绝“受击变白模”与“斜表面弹坑浮空”：
+            //   · 保留原贴图色彩仅轻度压暗焦化；
+            //   · 用真实网格三角面最近点+真实外法线贴合创口，严禁拿 AABB 空气包围盒侧面凭空浮空放弹坑！
             float dmgK = 1f - Mathf.Clamp01((float)pc.hp / Mathf.Max(1, pc.hpMax));
             dmgMpb ??= new MaterialPropertyBlock();
             float shade = Mathf.Lerp(1f, 0.72f, dmgK);
             Renderer nearR = null; float nearD = float.MaxValue;
+            Vector3 bestSurfP = at, bestSurfN = Vector3.up;
+            bool hasSurf = false;
             foreach (var r in pc.rs)
             {
                 if (!r || !r.enabled) continue;
@@ -173,50 +250,82 @@ namespace Monster.Game
                     if (mat.HasProperty("_Damage")) dmgMpb.SetFloat("_Damage", Mathf.Clamp01(dmgK * 0.85f));
                     r.SetPropertyBlock(dmgMpb);
                 }
-                if (r.name.StartsWith("Crack") || r.name.StartsWith("Chip")) continue;
-                var cp = r.bounds.ClosestPoint(at);
-                float d = (cp - at).sqrMagnitude;
-                if (d < nearD && r.bounds.size.magnitude > 0.015f) { nearD = d; nearR = r; }
+                if (r.name.StartsWith("Crack") || r.name.StartsWith("Chip") || r.name.StartsWith("Rebar")) continue;
+                if (r.bounds.size.magnitude <= 0.015f) continue;
+                if (ClosestSurfacePoint(r, at, out var sp, out var sn))
+                {
+                    float d = (sp - at).sqrMagnitude;
+                    if (d < nearD) { nearD = d; nearR = r; bestSurfP = sp; bestSurfN = sn; hasSurf = true; }
+                }
             }
-            if (!nearR) return;
-            // 把裂纹精确投射到真实子渲染器的外表面（选距离受击点最近的包围盒面），彻底杜绝浮空
-            var rb = nearR.bounds;
-            var p = rb.ClosestPoint(at);
-            float dxP = Mathf.Abs(rb.max.x - p.x), dxN = Mathf.Abs(p.x - rb.min.x);
-            float dzP = Mathf.Abs(rb.max.z - p.z), dzN = Mathf.Abs(p.z - rb.min.z);
-            float dyP = Mathf.Abs(rb.max.y - p.y);
-            Vector3 n; float minF = Mathf.Min(Mathf.Min(dxP, dxN), Mathf.Min(dzP, dzN));
-            if (dyP < minF * 0.8f) { n = Vector3.up; p.y = rb.max.y; }
-            else if (dxP <= dxN && dxP <= dzP && dxP <= dzN) { n = Vector3.right; p.x = rb.max.x; }
-            else if (dxN <= dzP && dxN <= dzN) { n = Vector3.left; p.x = rb.min.x; }
-            else if (dzP <= dzN) { n = Vector3.forward; p.z = rb.max.z; }
-            else { n = Vector3.back; p.z = rb.min.z; }
+            if (!nearR || !hasSurf) return;
+            // 若受击点离真实实体三角面过远（打在异形结构空气缝里），绝不在空中生成悬空坑！
+            if (nearD > 0.16f * 0.16f) return;
 
-            var cr = new GameObject("PieceCrack"); cr.transform.SetParent(transform, true);
-            cr.transform.SetPositionAndRotation(p + n * 0.0012f, Quaternion.LookRotation(n, n.y > 0.8f ? Vector3.forward : Vector3.up));
+            var rb = nearR.bounds;
+            var cr = new GameObject("PieceCrack"); cr.transform.SetParent(nearR.transform, true);
+            var upRef = Mathf.Abs(bestSurfN.y) > 0.85f ? Vector3.forward : Vector3.up;
+            cr.transform.SetPositionAndRotation(bestSurfP + bestSurfN * 0.0010f, Quaternion.LookRotation(bestSurfN, upRef));
+            // 补偿父物体缩放，保持局部坐标系下 1 单位 = 1 世界米，避免创口被父物体非等比拉伸
+            var ls = nearR.transform.lossyScale;
+            cr.transform.localScale = new Vector3(1f / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), 1f / Mathf.Max(1e-4f, Mathf.Abs(ls.y)), 1f / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+
             var box = CityMeshes.Box();
-            var cMat = CityMaterials.Solid("#1b1a22");
-            var rMat = CityMaterials.Solid("#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(pc.tint, new Color(0.55f, 0.53f, 0.50f), 0.45f)));
-            float sz = Mathf.Clamp(Mathf.Min(rb.size.x, Mathf.Max(rb.size.y, rb.size.z)) * 0.22f, 0.010f, 0.028f);
-            // 12-18 自然贴墙碎裂崩口（多层错落暗腔 + 细微边缘崩碴，彻底告别生硬交叉大黑棍）
-            for (int k = 0; k < 3; k++)
+            var deepMat = CityMaterials.Solid("#101116");
+            var midMat = CityMaterials.Solid("#2a2930");
+            var rimMat = CityMaterials.Solid("#" + ColorUtility.ToHtmlStringRGB(Color.Lerp(pc.tint, new Color(0.58f, 0.56f, 0.53f), 0.48f)));
+            var rebarMat = CityMaterials.Solid("#4e3326");
+            float sz = Mathf.Clamp(Mathf.Min(rb.size.x, Mathf.Max(rb.size.y, rb.size.z)) * 0.24f, 0.014f, 0.036f);
+
+            void AddPart(string n, Vector3 lp, Quaternion lq, Vector3 lsc, Material mat)
             {
-                var core = new GameObject("CrackCore"); core.transform.SetParent(cr.transform, false);
-                core.transform.localPosition = new Vector3(Random.Range(-0.14f, 0.14f) * sz, Random.Range(-0.14f, 0.14f) * sz, 0.0004f);
-                core.transform.localRotation = Quaternion.Euler(0, 0, k * 56f + Random.Range(-18f, 18f));
-                core.transform.localScale = new Vector3(sz * Random.Range(0.46f, 0.68f), sz * Random.Range(0.28f, 0.44f), 0.0011f);
-                core.AddComponent<MeshFilter>().sharedMesh = box;
-                var cmr = core.AddComponent<MeshRenderer>(); cmr.sharedMaterial = cMat; cmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var g = new GameObject(n); g.transform.SetParent(cr.transform, false);
+                g.transform.localPosition = lp; g.transform.localRotation = lq; g.transform.localScale = lsc;
+                g.AddComponent<MeshFilter>().sharedMesh = box;
+                var mr = g.AddComponent<MeshRenderer>(); mr.sharedMaterial = mat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            for (int k = 0; k < 5; k++)
+
+            // 1) 三层嵌套不规则破口暗腔（外崩灰混凝土边 → 中层暗灰碎壁 → 深黑内腔洞口）
+            for (int k = 0; k < 4; k++)
             {
-                var ch = new GameObject("Chip"); ch.transform.SetParent(cr.transform, false);
-                float ang = k * 1.26f + Random.Range(-0.3f, 0.3f);
-                ch.transform.localPosition = new Vector3(Mathf.Cos(ang) * sz * Random.Range(0.26f, 0.40f), Mathf.Sin(ang) * sz * Random.Range(0.26f, 0.40f), 0.0009f);
-                ch.transform.localRotation = Quaternion.Euler(Random.Range(-10f, 10f), Random.Range(-10f, 10f), ang * Mathf.Rad2Deg);
-                ch.transform.localScale = new Vector3(sz * Random.Range(0.18f, 0.28f), sz * Random.Range(0.10f, 0.16f), 0.0015f);
-                ch.AddComponent<MeshFilter>().sharedMesh = box;
-                var mr = ch.AddComponent<MeshRenderer>(); mr.sharedMaterial = rMat; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                float a = k * 46f + Random.Range(-15f, 15f);
+                AddPart("CrackRim", new Vector3(Random.Range(-0.14f, 0.14f) * sz, Random.Range(-0.14f, 0.14f) * sz, 0.0003f),
+                    Quaternion.Euler(0, 0, a), new Vector3(sz * Random.Range(0.58f, 0.82f), sz * Random.Range(0.38f, 0.56f), 0.0009f), midMat);
+                AddPart("CrackCore", new Vector3(Random.Range(-0.08f, 0.08f) * sz, Random.Range(-0.08f, 0.08f) * sz, 0.0007f),
+                    Quaternion.Euler(0, 0, a + 18f), new Vector3(sz * Random.Range(0.36f, 0.54f), sz * Random.Range(0.24f, 0.38f), 0.0010f), deepMat);
+            }
+            // 2) 5 条两段折线放射细裂纹（带折角与渐细尾端，告别简陋直黑条）
+            for (int r = 0; r < 5; r++)
+            {
+                float ang = r * 72f + Random.Range(-18f, 18f);
+                float rad = ang * Mathf.Deg2Rad;
+                var dir = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                float len1 = sz * Random.Range(0.36f, 0.54f);
+                var p1 = dir * (sz * 0.24f + len1 * 0.5f);
+                AddPart("CrackZig1", new Vector3(p1.x, p1.y, 0.0006f), Quaternion.Euler(0, 0, ang), new Vector3(len1, sz * 0.055f, 0.0008f), deepMat);
+                float ang2 = ang + Random.Range(-34f, 34f);
+                float rad2 = ang2 * Mathf.Deg2Rad;
+                float len2 = sz * Random.Range(0.24f, 0.40f);
+                var p2 = dir * (sz * 0.24f + len1) + new Vector2(Mathf.Cos(rad2), Mathf.Sin(rad2)) * (len2 * 0.48f);
+                AddPart("CrackZig2", new Vector3(p2.x, p2.y, 0.0005f), Quaternion.Euler(0, 0, ang2), new Vector3(len2, sz * 0.036f, 0.0007f), deepMat);
+            }
+            // 3) 洞口外翻棱角混凝土碎碴（7 块大小参差）
+            for (int k = 0; k < 7; k++)
+            {
+                float ang = k * (Mathf.PI * 2f / 7f) + Random.Range(-0.26f, 0.26f);
+                float rr = sz * Random.Range(0.28f, 0.48f);
+                AddPart("Chip", new Vector3(Mathf.Cos(ang) * rr, Mathf.Sin(ang) * rr, 0.0012f),
+                    Quaternion.Euler(Random.Range(-16f, 16f), Random.Range(-16f, 16f), ang * Mathf.Rad2Deg),
+                    new Vector3(sz * Random.Range(0.14f, 0.24f), sz * Random.Range(0.08f, 0.15f), Random.Range(0.0014f, 0.0028f)), rimMat);
+            }
+            // 4) 从暗腔内探出的 4 根纤细弯曲暗锈钢筋
+            for (int k = 0; k < 4; k++)
+            {
+                float ang = k * 90f + Random.Range(-25f, 25f);
+                float rad = ang * Mathf.Deg2Rad;
+                AddPart("Rebar", new Vector3(Mathf.Cos(rad) * sz * 0.14f, Mathf.Sin(rad) * sz * 0.14f, 0.0016f),
+                    Quaternion.Euler(Random.Range(-24f, 24f), Random.Range(-24f, 24f), ang),
+                    new Vector3(sz * Random.Range(0.28f, 0.44f), 0.0013f, 0.0013f), rebarMat);
             }
             pc.rs.AddRange(cr.GetComponentsInChildren<Renderer>());
         }
@@ -259,21 +368,27 @@ namespace Monster.Game
                 pc.t += dt;
                 var c = pc.box.center;
                 if (pc.state == 1)
-                {   // 预警：越抖越厉害、迸火星、冒灰
-                    float k = pc.t / TWarn, a = Mathf.Sin(Time.time * 60) * 0.0015f * (0.4f + k);
-                    pc.pivot.position = pc.p0 + new Vector3(a, a * 0.4f, -a);
-                    if (view && Random.value < dt * 10)
+                {   // 12-20 告别“原地高频晃两下就倒”假动画：改为真实结构承重失效——底部受压微缩下坐 + 沿受击方向按重力加速度单向沉重倾颓并连续剥落碎块烟尘
+                    float u = Mathf.Clamp01(pc.t / TWarn);
+                    float ease = u * u;
+                    float tiltAng = Mathf.Lerp(1.2f, 11.5f, ease);
+                    float crushY = Mathf.Lerp(1f, 0.86f, ease);
+                    var dirPush = pc.hitDir * (ease * 0.012f);
+                    pc.pivot.SetPositionAndRotation(pc.p0 + dirPush, Quaternion.AngleAxis(tiltAng, pc.axis) * pc.q0);
+                    pc.pivot.localScale = new Vector3(1f + ease * 0.04f, crushY, 1f + ease * 0.04f);
+                    if (view && Random.value < dt * 16f)
                     {
-                        var e = pc.box.extents; var sp = c + Vector3.Scale(e, new Vector3(Random.Range(-1f, 1f), Random.Range(-0.6f, 0.4f), Random.Range(-1f, 1f)));
-                        view.Sparks(sp, 3, new Color(1f, 0.75f, 0.4f), 0.2f);
-                        if (Random.value < 0.4f) view.FxSmoke(sp, Vector3.up * 0.015f, 0.018f, 0.9f, new Color(0.7f, 0.68f, 0.72f));
+                        var sp = new Vector3(c.x + Random.Range(-pc.box.extents.x * 0.8f, pc.box.extents.x * 0.8f), pc.box.min.y + pc.box.size.y * Random.Range(0.05f, 0.45f), c.z + Random.Range(-pc.box.extents.z * 0.8f, pc.box.extents.z * 0.8f));
+                        view.Sparks(sp, 3, new Color(1f, 0.82f, 0.45f), 0.22f);
+                        view.AddDust(new Vector3(sp.x, pc.box.min.y + 0.01f, sp.z), 0.036f);
+                        view.EmitMaterialDebris(sp, Style.Brick, pc.hitDir, 2);
                     }
                     if (pc.t >= TWarn)
                     {
                         pc.state = 2; pc.t = 0; pc.vy = 0;
-                        MonsterAudio.Play("sfx_collapse", c, 0.8f, 1f);
-                        if (view) { view.Sparks(pc.hitAt, 12, new Color(1f, 0.85f, 0.5f), 0.35f); view.Shake(0.14f); }
-                        // 12-20 严格水陆分离：陆地大件（隧道/桥头堡/工地楼/车站/牌坊/雕塑）绝不往地底下沉！预警震颤后直接原地爆裂瓦解并现出钢筋地基
+                        MonsterAudio.Play("sfx_collapse", c, 0.85f, 0.92f);
+                        if (view) { view.Sparks(pc.hitAt, 14, new Color(1f, 0.85f, 0.5f), 0.35f); view.Shake(0.18f); }
+                        // 12-20 严格水陆分离：陆地大件（隧道/桥头堡/工地楼/车站/牌坊/雕塑）绝不往地底下沉！承重压溃后直接原地轰然解体并现出精细钢筋地基
                         if (float.IsNaN(pc.waterY)) Land(pc);
                     }
                 }

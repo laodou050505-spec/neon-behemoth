@@ -9,28 +9,56 @@ namespace Monster.Game
     {
         const int Max = 1023;
         readonly Mesh mesh; readonly Material mat;
-        readonly List<Matrix4x4> mats = new(Max);
-        readonly Vector4[] tint = new Vector4[Max]; readonly float[] glow = new float[Max];
-        readonly MaterialPropertyBlock mpb = new();
-        int n;
+        class Page
+        {
+            public readonly List<Matrix4x4> mats = new(Max);
+            public readonly Vector4[] tint = new Vector4[Max];
+            public readonly float[] glow = new float[Max];
+            public readonly MaterialPropertyBlock mpb = new();
+            public int n;
+        }
+        readonly List<Page> pages = new() { new Page() };
+        int pageIdx;
         public FxBatch(Mesh mesh, Material mat) { this.mesh = mesh; this.mat = mat; }
+
+        Page ActivePage()
+        {
+            var pg = pages[pageIdx];
+            if (pg.n >= Max)
+            {
+                pageIdx++;
+                if (pageIdx >= pages.Count) pages.Add(new Page());
+                pg = pages[pageIdx];
+            }
+            return pg;
+        }
 
         public void Add(Vector3 p, Quaternion r, Vector3 s, Color c, float g = 0)
         {
-            if (n >= Max || s.x <= 1e-5f) return;
-            mats.Add(Matrix4x4.TRS(p, r, s)); tint[n] = c; glow[n] = g; n++;
+            if (s.x <= 1e-5f) return;
+            var pg = ActivePage();
+            pg.mats.Add(Matrix4x4.TRS(p, r, s)); pg.tint[pg.n] = c; pg.glow[pg.n] = g; pg.n++;
         }
         public void Add(Vector3 p, float s, Color c, float g = 0) => Add(p, Quaternion.identity, Vector3.one * s, c, g);
-        /// <summary>直接给矩阵（不动的东西把矩阵存起来，省掉每帧重算）</summary>
-        public void AddM(in Matrix4x4 m, Color c, float g = 0) { if (n >= Max) return; mats.Add(m); tint[n] = c; glow[n] = g; n++; }
+        /// <summary>直接给矩阵（不动的东西把矩阵存起来，省掉每帧重算；自动分片突破 1023 单批上限，彻底杜绝后期地基/废墟被静默截断）</summary>
+        public void AddM(in Matrix4x4 m, Color c, float g = 0)
+        {
+            var pg = ActivePage();
+            pg.mats.Add(m); pg.tint[pg.n] = c; pg.glow[pg.n] = g; pg.n++;
+        }
 
         public void Draw()
         {
-            if (n == 0) return;
-            mpb.SetVectorArray("_Tint", tint); mpb.SetFloatArray("_Glow", glow);
-            var rp = new RenderParams(mat) { matProps = mpb, shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false };
-            Graphics.RenderMeshInstanced(rp, mesh, 0, mats);
-            mats.Clear(); n = 0;
+            for (int i = 0; i <= pageIdx; i++)
+            {
+                var pg = pages[i];
+                if (pg.n == 0) continue;
+                pg.mpb.SetVectorArray("_Tint", pg.tint); pg.mpb.SetFloatArray("_Glow", pg.glow);
+                var rp = new RenderParams(mat) { matProps = pg.mpb, shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false };
+                Graphics.RenderMeshInstanced(rp, mesh, 0, pg.mats);
+                pg.mats.Clear(); pg.n = 0;
+            }
+            pageIdx = 0;
         }
 
         // ───────── 程序网格 ─────────
