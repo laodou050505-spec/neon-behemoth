@@ -216,6 +216,7 @@ namespace Monster.Game
             mpb.SetFloat("_Flash", f);
             mpb.SetFloat("_Ash", ash[idx]);
             mpb.SetFloat("_Heat", game != null ? Mathf.Clamp01(game.styleHeat) : 0f);
+            mpb.SetVector("_WristPos", new Vector4(Q[1].x, Q[1].y, Q[1].z, 1f));
             if (ghost) mpb.SetFloat("_Alpha", ghostAlpha);
             r.smr.SetPropertyBlock(mpb);
         }

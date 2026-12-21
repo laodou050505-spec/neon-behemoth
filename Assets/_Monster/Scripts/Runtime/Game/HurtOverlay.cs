@@ -51,7 +51,9 @@ namespace Monster.Game
         bool flashed;
         /// <summary>警报（核弹来袭）：四周红框按给定强度显示，每帧调</summary>
         public void Alarm(float amt) { alarm = amt; }
-        float alarm, level;
+        /// <summary>12-21 VR 移动（响指瞬移 / 摆臂跳跃）舒适防晕暗角：0～1，自动快速衰减</summary>
+        public void SetComfortVignette(float amt) { comfortDark = Mathf.Max(comfortDark, Mathf.Clamp01(amt)); }
+        float alarm, level, comfortDark;
         // ───────── 濒死（11-16 用户：血量状态的反馈还差点意思，具体是濒死状态）─────────
         // 原来血再少也只是红框比平时深一点、慢慢呼吸，和“还剩一半血”没有质的区别。现在血量 ≤ 25% 进入濒死：
         //   · 心跳：每 0.95 → 0.72 秒一次“咚—咚”（血越少越快，最快每秒 1.4 次），背景音乐同时压低一半，心跳听得清；
@@ -76,8 +78,9 @@ namespace Monster.Game
             level = Mathf.MoveTowards(level, want, dt * 0.8f);          // 掉血 / 回血后在一秒多里平滑过渡到新的深浅
             float breathe = hp <= 0.3f ? 0.9f + 0.1f * Mathf.Sin(Time.unscaledTime * 7.5f) : 1;
             float low = level * 0.62f * breathe;
-            float dark = level * 0.82f;
-            float flat = Mathf.InverseLerp(0.6f, 1f, level) * 0.14f, lid = 0;
+            float dark = Mathf.Max(level * 0.82f, comfortDark * 0.88f);
+            float flat = Mathf.Max(Mathf.InverseLerp(0.6f, 1f, level) * 0.14f, comfortDark * 0.28f), lid = 0;
+            comfortDark = Mathf.MoveTowards(comfortDark, 0f, dt * 4.2f);
             // 濒死
             bool nd = dead < 0 && game.result == null && !game.Winning && game.tut == null && (NearDeath ? hp <= 0.3f : hp <= 0.25f) && hp > 0;
             if (nd && !NearDeath) { beatPh = 0.95f; onNearDeath?.Invoke(); }

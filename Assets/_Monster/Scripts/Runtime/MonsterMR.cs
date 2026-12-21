@@ -85,11 +85,12 @@ namespace Monster
             ApplyPerfTarget();
             if (VrLevels.On)
             {
-                // 12-10 VR「全境沉浸」：关透视、全不透明，远景要看到地平线（远裁剪面 200m）；系统边界照常显示（保留安全提示）
+                // 12-21 VR「全境沉浸」：关透视、全不透明，远景要看到地平线（远裁剪面 200m）；
+                // 取消 PXR_Boundary 强制常显（SetVisible(false)）：平时彻底隐形不糊画面，仅在玩家真正逼近真实物理边界时由 PICO 系统自动弹出安全提示
                 if (cam) { cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.02f, 0.02f, 0.05f, 1); cam.nearClipPlane = 0.06f; cam.farClipPlane = 200f; }
                 if (Application.isEditor || !XRSettings.isDeviceActive) return;
                 ByteDance.PICO.XR.PXR_Manager.EnableVideoSeeThrough = false;
-                ByteDance.PICO.XR.PXR_Boundary.SetVisible(true);
+                ByteDance.PICO.XR.PXR_Boundary.SetVisible(false);
                 return;
             }
             if (Application.isEditor || !XRSettings.isDeviceActive) return;
@@ -403,6 +404,12 @@ namespace Monster
             var ev = new GameObject("Enemies").AddComponent<Monster.Game.EnemyView>(); ev.game = game; ev.view = view; ev.cityScale = builder.scale;
             if (!handView) { handView = gameObject.AddComponent<Monster.Game.HandView>(); handView.input = inp; handView.hidden = true; }
             handView.game = game;   // 巨兽之手（按真手 26 个关节实时搭；启动时就建好了，这里只接上怒气 / 体力）
+            if (VrLevels.On)
+            {
+                // 12-21 VR 可玩区内自由移动：真实空间走动优先，空间不足时随时用「响指瞬移」或「摆臂蓄力跳」在可玩区安全屏障内移动
+                var loco = gameObject.GetComponent<Monster.Game.VrLocomotion>() ?? gameObject.AddComponent<Monster.Game.VrLocomotion>();
+                loco.origin = transform; loco.cam = cam; loco.game = game; loco.view = view; loco.input = inp; loco.handView = handView;
+            }
             if (lv.tutorial) { var sg = gameObject.AddComponent<Monster.Game.TutorialSign>(); sg.game = game; sg.view = view; sg.cam = cam; }
             if (lv.tutorial) { var dh = gameObject.GetComponent<Monster.Game.DemoHand>() ?? gameObject.AddComponent<Monster.Game.DemoHand>(); dh.game = game; }   // 12-09 示范手
             // （11-13：站着坐着都能玩，不再弹“请站起来”的提醒）

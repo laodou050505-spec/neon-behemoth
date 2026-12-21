@@ -13,7 +13,18 @@ namespace Monster.Game
     public class Slab { public int mods, from; public float modH, foot, fw, fd; public Style style; public int seed; }
     public class Held { public bool wrap; public float span0, tearSpan0, grabY = -1, sweepCd; public string kind; public Enemy enemy; public Slab chunk; public string etype; public Vector3 pos; public bool hasPos; public Projectile proj; public object prop; }
 
-    public class HandIn { public string side; public bool present, pinch, grip, open = true; public Vector3 pos, vel, palm, palmN, wrist, fwd; public Vector3[] pts; public int nPts; public float pinchD = 9, scale = 1; public bool coasting, opened = true; }   // 12-09：scale 手的大小（手掌长 ÷ 8.8cm），opened 这一帧手是张开的（至少没蜷起来），coasting 追踪丢了、正按速度往前推   // pinchD：拇指尖到食指尖的距离（快捏上了 = 正在去抓，不当成拍）   // palmN：手心朝外的法线   // pts：接触用的点（掌心 + 五个指尖 + 食指中节）
+    public class HandIn
+    {
+        public string side; public bool present, pinch, grip, open = true;
+        public Vector3 pos, vel, palm, palmN, wrist, fwd;
+        public Vector3[] pts; public int nPts;
+        public float pinchD = 9, scale = 1;
+        public bool coasting, opened = true;
+        // 12-21 精细指尖特征（响指瞬移 / 摆臂蓄力跳判定专用，与捏合/握拳隔离）
+        public bool hasFingerTips, ringCurled, littleCurled;
+        public Vector3 thumbTip, indexTip, middleTip, ringTip, littleTip;
+        public float middleDist = 9, middlePalmDist = 9, indexExt, middleExt;
+    }   // 12-09：scale 手的大小（手掌长 ÷ 8.8cm），opened 这一帧手是张开的（至少没蜷起来），coasting 追踪丢了、正按速度往前推   // pinchD：拇指尖到食指尖的距离（快捏上了 = 正在去抓，不当成拍）   // palmN：手心朝外的法线   // pts：接触用的点（掌心 + 五个指尖 + 食指中节）
     public class GameInput { public bool hasHead; public Vector3 headPos, headFwd; public bool hasGaze, eyeGaze = true; public Ray gaze; public List<HandIn> hands; }   // eyeGaze=false：眼动拿不到，gaze 是头部朝向
 
     public class MonsterGame

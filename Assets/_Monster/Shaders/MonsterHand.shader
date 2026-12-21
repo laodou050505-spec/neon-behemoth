@@ -30,7 +30,7 @@ Shader "Monster/MonsterHand"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
         CBUFFER_START(UnityPerMaterial)
-            half _Rage, _Hp, _Hurt, _Flash, _Ash, _Heat; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink; float _OutlineW;
+            half _Rage, _Hp, _Hurt, _Flash, _Ash, _Heat; half4 _Armor, _ArmorD, _Claw, _Neon, _Neon2, _Rim, _Ink, _WristPos; float _OutlineW;
         CBUFFER_END
         float _Wet;   // 12-19 全局雨夜湿润度（VrWeather 驱动）
         ENDHLSL
@@ -116,7 +116,13 @@ Shader "Monster/MonsterHand"
                     half m = aa(lo, t) * (1 - aa(hi, t)) * aa(0.45, i.uv0.y);
                     armor = m; bevel = smoothstep(0.0, 0.08, min(t - lo, hi - t)) * smoothstep(0.45, 0.7, i.uv0.y);
                 }
-                else if (region < 0.5) { claw = -1; }   // 骨刺 / 骨鳍：保留自己的骨白色（深色骨甲上的亮点缀）
+                else if (region < 0.5)
+                {
+                    // 12-21 精准压暗手腕断面粗白环（距手腕骨 <5.2cm），保留远端掌指骨刺象牙高亮，消除低头看手时的白色圆环跳戏
+                    float wristMask = _WristPos.w > 0.5 ? (1 - smoothstep(0.038, 0.056, distance(i.w, _WristPos.xyz))) : 0;
+                    base = lerp(base, half3(0.09, 0.08, 0.14), wristMask * 0.92);
+                    claw = wristMask > 0.5 ? 0 : -1;
+                }   // 骨刺 / 骨鳍：保留自己的骨白色（深色骨甲上的亮点缀）
                 else if (region < 0.9) claw = 1;
                 else { neon = 1; order = i.uv1.x; }
 

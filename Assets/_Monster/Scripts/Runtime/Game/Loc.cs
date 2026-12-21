@@ -278,6 +278,13 @@ namespace Monster.Game
             ["捏一下开始"] = "PINCH TO START",
             // 12-15 VR 场景二～五的关名 / 提示 / 总部大屏
             ["新港大桥"] = "Xingang Bridge", ["五岔路口"] = "Five-Way Junction", ["北山路"] = "Beishan Road", ["霓湾东站"] = "Niwan East Station",
+            // 12-21 VR 自由移动（响指瞬移 / 摆臂蓄力跳）玩中学与双语提示
+            ["响指移"] = "SNAP",
+            ["摆臂跳"] = "LEAP",
+            ["空间不够可移动：看着空地，拇指中指打响指瞬移过去"] = "Need more room? Look at open street and snap thumb + middle finger to blink there",
+            ["双手分开举到眼前看落点，再同时往下摆跳过去"] = "Raise both hands apart in front of you to aim, then swing them down together to leap",
+            ["可走动 · 打响指瞬移 · 双手举眼前放下跳跃"] = "Walk freely · Snap fingers to blink · Raise & swing both hands to leap",
+            ["已达安全边界，请退回可玩区"] = "Play area edge reached — step back inside",
             ["红砖厂"] = "Red Brick Works", ["华辰广场"] = "Huachen Plaza", ["西门老街"] = "West Gate Old Street", ["霓湾中心"] = "Niwan Center",
             // 12-16：VR 选关排成两列，英文关名去掉每关都有的 “Neon” 前缀（否则长名压进第二列；进关卡片上仍是全名）
             ["2-2  新港大桥"] = "2-2  Xingang Bridge", ["3-1  五岔路口"] = "3-1  Five-Way Jct.", ["3-2  北山路"] = "3-2  Beishan Road", ["3-3  霓湾东站"] = "3-3  Niwan East Stn.",

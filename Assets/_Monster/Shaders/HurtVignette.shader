@@ -81,7 +81,7 @@ Shader "Monster/HurtVignette"
                 float reveal = smoothstep(lerp(1.28, 0.96, amt), lerp(1.6, 1.28, amt), r);
                 Over(col, a, ft * 1.15, fa * reveal * saturate(amt * 3.2));
                 Over(col, a, red, smoothstep(1.5, 1.95, r) * saturate(amt * 2.6) * 0.9);
-                // 威胁指示（离视线正前方约 15° 的一圈上）：一段实心弧 + 弧外一个指向威胁的实心箭头；边缘锐利（1 像素抗锯齿）、外包深色描边
+                // 12-21 威胁指示收细克制（离视线外移至约 17°、弧条变细、箭头利落）：清晰指明敌袭方位同时大幅减少 2D 贴片挡视野感
                 float px = max(fwidth(p.x), fwidth(p.y)) * 0.75;
                 for (int k = 0; k < 6; k++)
                 {
@@ -89,14 +89,14 @@ Shader "Monster/HurtVignette"
                     float2 td = float2(cos(_Threat[k].x), sin(_Threat[k].x));
                     float ty = dot(p, td), tx = dot(p, float2(-td.y, td.x));      // 以威胁方向为“上”的坐标：ty 沿方向往外，tx 横向
                     float da = abs(atan2(tx, ty));
-                    float w = 0.24 + 0.1 * s;
-                    float sdArc = max(abs(r - 0.46) - 0.028, (da - w) * r);
-                    float sdTip = max(0.512 - ty, (ty + abs(tx) * 1.214 - 0.6) / 1.573);
+                    float w = 0.17 + 0.07 * s;
+                    float sdArc = max(abs(r - 0.50) - 0.015, (da - w) * r);
+                    float sdTip = max(0.532 - ty, (ty + abs(tx) * 1.25 - 0.595) / 1.60);
                     float sd = min(sdArc, sdTip);
-                    float fill = smoothstep(px, -px, sd), rim = smoothstep(px, -px, sd - 0.011);
-                    float al = saturate(s * 1.6);
-                    half3 tc = _Threat[k].z > 0.5 ? half3(1.0, 0.16, 0.24) : half3(1.0, 0.82, 0.16);
-                    Over(col, a, half3(0.07, 0.02, 0.06), rim * al * 0.9);
+                    float fill = smoothstep(px, -px, sd), rim = smoothstep(px, -px, sd - 0.007);
+                    float al = saturate(s * 1.35) * 0.78;
+                    half3 tc = _Threat[k].z > 0.5 ? half3(1.0, 0.18, 0.26) : half3(1.0, 0.84, 0.20);
+                    Over(col, a, half3(0.06, 0.02, 0.06), rim * al * 0.82);
                     Over(col, a, tc, fill * al);
                 }
                 // 眼皮（上下两片，中间略鼓）

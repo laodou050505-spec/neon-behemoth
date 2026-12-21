@@ -457,7 +457,8 @@ namespace Monster.Game
                 pops.Add((boxIn, boxIn.localScale)); boxIn.localScale = Vector3.zero;
                 pops.Add((stTx.transform, stTx.transform.localScale)); stTx.transform.localScale = Vector3.zero;
             }
-            shouts.Add(new Shout(graf, card.title, new Vector2(0.15f, 0.262f), 0.07f, win ? Ink.Pink : Ink.Cyan, -9, 0.2f));   // 抬到页眉黑条上沿之外，不压页眉里的字
+            // 12-21 略收低结算大字 y 坐标（0.262 -> 0.228）与字高，确保失败闭眼缝隙与头显上视野内“没撑住”完整不被裁切
+            shouts.Add(new Shout(graf, card.title, new Vector2(0.145f, 0.228f), 0.060f, win ? Ink.Pink : Ink.Cyan, -9, 0.2f));
             graf.Text(card.text, Ink.Face.Note, new Vector2(ColX + 0.008f, -0.15f), 0.02f, win ? Ink.Pink : Ink.Cyan, 2, TextAlignmentOptions.Left, 0.168f);   // 折行宽度收到右版心线以内
             graf.Img("doodle_jelly", new Vector2(0.24f, -0.27f), 0.09f, 10);
             if (win && rating == 3) graf.Img("doodle_crown", new Vector2(mugX, 0.17f), 0.06f, -10);

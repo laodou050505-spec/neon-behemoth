@@ -6,7 +6,7 @@ namespace Monster.Game
 {
     public static class HandPoseLib
     {
-        public enum Pose { Open, Pinch, Fist, Slap, Relaxed }
+        public enum Pose { Open, Pinch, Fist, Slap, Relaxed, SnapReady, SnapFlick }
         // 掌指关节（近节指骨根）、指骨长度（近 / 中 / 远）
         static readonly Vector3[] McpPos = { new(-0.024f, 0, 0.085f), new(-0.006f, 0.002f, 0.09f), new(0.012f, 0.001f, 0.086f), new(0.028f, -0.002f, 0.075f) };
         static readonly Vector3[] CmcPos = { new(-0.016f, 0, 0.022f), new(-0.004f, 0.001f, 0.024f), new(0.008f, 0.001f, 0.022f), new(0.019f, 0, 0.018f) };
@@ -26,6 +26,8 @@ namespace Monster.Game
                 Pose.Pinch => new[] { 14f, 18, 12 },
                 Pose.Fist => new[] { 82f, 95, 60 },
                 Pose.Slap => new[] { 2f, 2, 2 },
+                Pose.SnapReady => new[] { 58f, 66, 42 },   // 无名指/小指自然微蜷，食指下面单独微抬，中指去贴拇指
+                Pose.SnapFlick => new[] { 62f, 70, 46 },   // 弹完后中指彻底扣进掌心
                 _ => new[] { 5f, 5, 5 },
             };
             float spreadK = pose == Pose.Open || pose == Pose.Slap ? 1.4f : pose == Pose.Fist ? 0.3f : 0.9f;
@@ -41,6 +43,16 @@ namespace Monster.Game
                 var axis = Vector3.Cross(Vector3.up, dir).normalized;   // 往掌心弯 = 绕 +X 侧轴转（手背 +Y 朝下压）
                 float[] c = curl;
                 if (pose == Pose.Pinch && f == 0) c = new[] { 38f, 42f, 28f };   // 食指去碰拇指
+                if (pose == Pose.SnapReady)
+                {
+                    if (f == 0) c = new[] { 12f, 14f, 10f };          // 食指微抬展开（区分于食指捏合）
+                    else if (f == 1) c = new[] { 44f, 48f, 34f };     // 中指弯向拇指尖贴紧蓄势
+                }
+                else if (pose == Pose.SnapFlick)
+                {
+                    if (f == 0) c = new[] { 10f, 12f, 8f };           // 食指保持舒展
+                    else if (f == 1) c = new[] { 86f, 96f, 68f };     // 中指迅猛弹入掌心大鱼际
+                }
                 float ang = 0;
                 for (int s = 0; s < 3; s++)
                 {
@@ -62,6 +74,22 @@ namespace Monster.Game
                 var p1 = t0 + tdir * ts[0];
                 var p2 = Vector3.Lerp(p1, target, 0.55f) + new Vector3(-0.01f, -0.006f, 0);
                 j[3] = W(p1); j[4] = W(p2); j[5] = W(target);
+            }
+            else if (pose == Pose.SnapReady)
+            {
+                // 拇指尖贴紧中指尖（j[15]）蓄势
+                var target = Local(j[15], wristPos, handRot, mx) + new Vector3(-0.004f, -0.005f, 0.002f);
+                var p1 = t0 + tdir * ts[0];
+                var p2 = Vector3.Lerp(p1, target, 0.52f) + new Vector3(-0.008f, -0.008f, 0);
+                j[3] = W(p1); j[4] = W(p2); j[5] = W(target);
+            }
+            else if (pose == Pose.SnapFlick)
+            {
+                // 弹指瞬间：拇指往外上方弹开伸展
+                var p1 = t0 + new Vector3(-0.028f, 0.006f, 0.032f);
+                var p2 = p1 + new Vector3(-0.020f, 0.008f, 0.022f);
+                var p3 = p2 + new Vector3(-0.016f, 0.008f, 0.018f);
+                j[3] = W(p1); j[4] = W(p2); j[5] = W(p3);
             }
             else if (pose == Pose.Fist)
             {

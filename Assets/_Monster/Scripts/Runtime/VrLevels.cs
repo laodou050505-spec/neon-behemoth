@@ -222,7 +222,7 @@ namespace Monster
                 PlayerPrefs.DeleteKey(Key("stars", i));
                 PlayerPrefs.DeleteKey(Key("seen", i));
             }
-            foreach (var k in new[] { "monster.vr.tip.pull", "monster.vr.tip.sweep", "monster.vr.tip.rip", "monster.vr.tip.mech" })
+            foreach (var k in new[] { "monster.vr.tip.pull", "monster.vr.tip.sweep", "monster.vr.tip.rip", "monster.vr.tip.mech", "monster.vr.tip.loco" })
                 PlayerPrefs.DeleteKey(k);
             PlayerPrefs.Save();
         }

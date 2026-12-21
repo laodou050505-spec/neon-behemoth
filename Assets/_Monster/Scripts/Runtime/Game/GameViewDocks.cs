@@ -165,6 +165,19 @@ namespace Monster.Game
             AddCrater(gp, 0.055f, true);
         }
 
+        /// <summary>12-21 巨兽摆臂跳跃落地冲击：震开脚边民用车并砸出柔和落地裂痕，不误伤码头岸桥与高楼</summary>
+        public void JumpLandShock(Vector3 gp)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                float a = k * Mathf.PI * 0.5f;
+                var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                var simH = new HandIn { palm = gp + dir * 0.08f + Vector3.up * 0.015f, pos = gp + dir * 0.08f + Vector3.up * 0.015f, vel = dir * 2.2f };
+                KnockCars(simH);
+            }
+            AddCrater(gp, 0.075f, true);
+        }
+
         // ───────── 手打到场景物件 ─────────
         int HitPropsHand(HandIn h, float speed)
         {

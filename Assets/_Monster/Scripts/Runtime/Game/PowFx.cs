@@ -67,7 +67,16 @@ namespace Monster.Game
             var t = NeonKit.Text(root, Vector3.zero, size, color, 3302);
             bool ascii = true; foreach (char ch in text) if (ch > 127) { ascii = false; break; }
             t.text = text; t.font = Resources.Load<TMP_FontAsset>(ascii ? "Fonts/ComicEN SDF" : "Fonts/GraffitiZH SDF"); t.fontMaterial.renderQueue = 3302;
-            t.outlineWidth = 0.3f; t.outlineColor = new Color32(20, 12, 30, 255);
+            t.outlineWidth = 0.34f; t.outlineColor = new Color32(16, 10, 26, 255);
+            // 12-21 长句重要提示（如大招就绪、安全边界、移动提示）垫一条克制深紫黑半透明底衬条，防止融进亮灯高楼看不清
+            if (text.Length >= 5 || force)
+            {
+                var pref = t.GetPreferredValues(text, 9999, 0);
+                float bw = Mathf.Clamp(pref.x * 0.01f + 0.024f, 0.06f, 0.38f);
+                float bh = Mathf.Clamp(pref.y * 0.01f + 0.012f, 0.024f, 0.08f);
+                var bgMat = NeonKit.Mat(new Color(0.05f, 0.03f, 0.09f, 0.72f), 3301);
+                NeonKit.Shape(root, "TextBg", NeonKit.RoundRect(bw, bh, 0.008f), new Vector3(0, 0, 0.0018f), bgMat);
+            }
             root.localScale = Vector3.zero;
             live.Add(new P { root = root, pos = at, tilt = scale > 1 ? 0 : Random.Range(-8f, 8f), text = true, extra = extra, mul = scale });
         }

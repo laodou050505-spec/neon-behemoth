@@ -59,16 +59,17 @@ namespace Monster.Game
             float cell = Inner / game.tut.moves.Count;
             // 11-11 用户：看不到血量 —— 标题行中间放体力条（标题在左、招式进度在右）
             hpBar = new HpBar(panel, new Vector3(-0.115f, top - 0.019f, -0.004f), 0.23f, 0.012f, 3152);
-            // 招式清单：一排 6 个标签（没学会 = 灰，学会 = 亮绿）
+            float chipGap = game.tut.moves.Count > 7 ? 0.0065f : ChipGap;
+            // 招式清单：一排标签（没学会 = 灰，学会 = 亮绿；VR 9 项时自动收窄缝隙保字号清晰）
             for (int k = 0; k < game.tut.moves.Count; k++)
             {
                 // 每张贴纸占一格，字在贴纸正中（原来靠左，左右留白不一样）
                 var ch = Text(panel, new Vector3(-W / 2 + PadX + (k + 0.5f) * cell, chipY, -0.004f), TextAlignmentOptions.Center, 3152);
-                ch.rectTransform.sizeDelta = new Vector2((cell - ChipGap) * 100, 3);
+                ch.rectTransform.sizeDelta = new Vector2((cell - chipGap) * 100, 3);
                 chips.Add(ch);
                 // 贴纸底：每张略歪
                 var stM = NeonKit.Mat(new Color(0.22f, 0.2f, 0.3f), 3152 - 1);
-                var st = NeonKit.Shape(panel, "Sticker" + k, NeonKit.RoundRect(cell - ChipGap, ChipH, 0.007f), ch.transform.localPosition + new Vector3(0, 0, 0.0012f), stM);
+                var st = NeonKit.Shape(panel, "Sticker" + k, NeonKit.RoundRect(cell - chipGap, ChipH, 0.006f), ch.transform.localPosition + new Vector3(0, 0, 0.0012f), stM);
                 st.localRotation = Quaternion.Euler(0, 0, (k % 2 == 0 ? 1 : -1) * (2 + k % 3));
                 stickers.Add(stM);
             }
@@ -153,8 +154,9 @@ namespace Monster.Game
                 var m = tut.moves[k];
                 chips[k].text = Loc.En ? Loc.T(m.name).ToUpperInvariant() : m.name;
                 chips[k].fontSize = Loc.En ? 15 : 19;
-                // 字比贴纸宽（英文长词）就缩小，两边各留 6mm
-                float cw = chips[k].GetPreferredValues(chips[k].text, 9999, 0).x, cmax = (Inner / chips.Count - ChipGap) * 100 - 1.2f;
+                // 字比贴纸宽（英文长词）就缩小，两边各留 4~6mm
+                float curGap = chips.Count > 7 ? 0.0065f : ChipGap;
+                float cw = chips[k].GetPreferredValues(chips[k].text, 9999, 0).x, cmax = (Inner / chips.Count - curGap) * 100 - 0.8f;
                 if (cw > cmax) chips[k].fontSize *= cmax / cw;
                 // 学会的招式：贴纸变亮黄、字变深色（像刚贴上去的新贴纸）；没学会：暗紫贴纸、灰字
                 chips[k].color = m.done ? new Color(0.1f, 0.06f, 0.14f) : new Color(1, 1, 1, 0.45f);

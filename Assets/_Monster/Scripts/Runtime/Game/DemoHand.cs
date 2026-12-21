@@ -27,7 +27,8 @@ namespace Monster.Game
         static readonly Quaternion SideL = Quaternion.LookRotation(Vector3.forward, Vector3.right);            // 手掌朝左（侧拍）
         static readonly Quaternion Glass = Quaternion.LookRotation(Vector3.right, Vector3.back);              // 像握杯子：手掌朝前、手指朝右、拇指朝上
         static readonly Quaternion Push = Quaternion.LookRotation(Vector3.up, Vector3.back);                  // 掌心朝前、手指朝上（推掌）
-        const HandPoseLib.Pose O = HandPoseLib.Pose.Open, S = HandPoseLib.Pose.Slap, P = HandPoseLib.Pose.Pinch, F = HandPoseLib.Pose.Fist, R = HandPoseLib.Pose.Relaxed;
+        const HandPoseLib.Pose O = HandPoseLib.Pose.Open, S = HandPoseLib.Pose.Slap, P = HandPoseLib.Pose.Pinch, F = HandPoseLib.Pose.Fist, R = HandPoseLib.Pose.Relaxed,
+            SR = HandPoseLib.Pose.SnapReady, SF = HandPoseLib.Pose.SnapFlick;
 
         static Clip Make(string k)
         {
@@ -50,6 +51,40 @@ namespace Monster.Game
                     c.len = 2.6f;
                     c.r = new[] { Key(0, O, 0.035f, -0.12f, -0.14f, Push), Key(0.6f, O, 0.03f, -0.11f, -0.12f, Push), Key(1.5f, O, 0.03f, -0.1f, 0.1f, Push), Key(2.2f, O, 0.03f, -0.1f, 0.1f, Push) };
                     c.l = new[] { Key(0, O, -0.035f, -0.12f, -0.14f, Push), Key(0.6f, O, -0.03f, -0.11f, -0.12f, Push), Key(1.5f, O, -0.03f, -0.1f, 0.1f, Push), Key(2.2f, O, -0.03f, -0.1f, 0.1f, Push) };
+                    break;
+                case "snap":    // 12-21 灭霸打响指：略侧转 30° 展示拇指中指贴紧蓄势 → 迅猛弹开（中指扣进掌心、拇指外弹）
+                    c.len = 2.2f;
+                    var snapRot = Quaternion.Euler(0, -28f, 0) * Push;
+                    c.r = new[]
+                    {
+                        Key(0f, R, 0.06f, -0.05f, 0.02f, snapRot),
+                        Key(0.45f, SR, 0.06f, -0.03f, 0.04f, snapRot),
+                        Key(1.05f, SR, 0.06f, -0.03f, 0.04f, snapRot),
+                        Key(1.18f, SF, 0.07f, -0.01f, 0.05f, snapRot),
+                        Key(1.85f, SF, 0.07f, -0.01f, 0.05f, snapRot),
+                        Key(2.15f, R, 0.06f, -0.05f, 0.02f, snapRot),
+                    };
+                    break;
+                case "jump":    // 12-21 巨兽摆臂跳：双手分开（间距 32cm，与大招并拢完全区分）在视野正中抬起蓄力 → 同步利落向下摆臂起跳
+                    c.len = 2.6f;
+                    c.r = new[]
+                    {
+                        Key(0f, R, 0.16f, -0.16f, 0.04f, Flat),
+                        Key(0.55f, O, 0.16f, -0.01f, 0.08f, Push),
+                        Key(1.30f, O, 0.16f, 0.00f, 0.08f, Push),
+                        Key(1.62f, R, 0.17f, -0.22f, 0.00f, Down30),
+                        Key(2.15f, R, 0.17f, -0.22f, 0.00f, Down30),
+                        Key(2.55f, R, 0.16f, -0.16f, 0.04f, Flat),
+                    };
+                    c.l = new[]
+                    {
+                        Key(0f, R, -0.16f, -0.16f, 0.04f, Flat),
+                        Key(0.55f, O, -0.16f, -0.01f, 0.08f, Push),
+                        Key(1.30f, O, -0.16f, 0.00f, 0.08f, Push),
+                        Key(1.62f, R, -0.17f, -0.22f, 0.00f, Down30),
+                        Key(2.15f, R, -0.17f, -0.22f, 0.00f, Down30),
+                        Key(2.55f, R, -0.16f, -0.16f, 0.04f, Flat),
+                    };
                     break;
                 default: return null;
             }

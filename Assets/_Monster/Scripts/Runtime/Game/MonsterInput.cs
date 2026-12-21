@@ -65,11 +65,13 @@ namespace Monster.Game
             var tips = new[] { P(HandJoint.JointIndexTip), P(HandJoint.JointMiddleTip), P(HandJoint.JointRingTip), P(HandJoint.JointLittleTip) };
             var prox = new[] { P(HandJoint.JointIndexProximal), P(HandJoint.JointMiddleProximal), P(HandJoint.JointRingProximal), P(HandJoint.JointLittleProximal) };
             int ext = 0, curled = 0;
+            float indexExt = 0, middleExt = 0; bool ringCurled = false, littleCurled = false;
             for (int i = 0; i < 4; i++)
             {
                 float r = Vector3.Distance(tips[i], wrist) / Mathf.Max(1e-3f, Vector3.Distance(prox[i], wrist));
+                if (i == 0) indexExt = r; else if (i == 1) middleExt = r;
                 if (r > 1.45f) ext++;
-                if (r < 1.22f) curled++;
+                if (r < 1.22f) { curled++; if (i == 2) ringCurled = true; if (i == 3) littleCurled = true; }
             }
             float d = Vector3.Distance(thumb, tips[0]);
             tipDist[side] = d; h.pinchD = d;
@@ -99,6 +101,12 @@ namespace Monster.Game
             var cr = Vector3.Cross(prox[0] - wrist, prox[3] - wrist).normalized;
             h.palm = palm; h.palmN = side == 0 ? cr : -cr;
             h.wrist = wrist; h.fwd = (P(HandJoint.JointMiddleProximal) - wrist).normalized;   // 手指方向（腕 → 中指根）：能量波掌心相对时按它定方向
+            // 12-21 响指/跳跃手势所需的指尖特征
+            h.hasFingerTips = true;
+            h.thumbTip = thumb; h.indexTip = tips[0]; h.middleTip = tips[1]; h.ringTip = tips[2]; h.littleTip = tips[3];
+            h.middleDist = Vector3.Distance(thumb, tips[1]);
+            h.middlePalmDist = Vector3.Distance(tips[1], palm);
+            h.indexExt = indexExt; h.middleExt = middleExt; h.ringCurled = ringCurled; h.littleCurled = littleCurled;
             if (h.pts == null || h.pts.Length < 12) h.pts = new Vector3[12];
             h.pts[0] = palm; h.pts[1] = thumb; h.pts[2] = tips[0]; h.pts[3] = tips[1]; h.pts[4] = tips[2]; h.pts[5] = tips[3]; h.pts[6] = P(HandJoint.JointIndexIntermediate);
             // 11-13 用户：握拳砸下去要和往下拍一样 —— 握拳时指尖都缩在手心里，真正先碰到东西的是拳面（四个指根关节）和拳底（小指一侧的掌缘）：
@@ -166,6 +174,7 @@ namespace Monster.Game
         {
             var step = h.vel * dt; h.vel *= Mathf.Exp(-dt / 0.12f); h.coasting = true;
             h.pos += step; h.palm += step; h.wrist += step;
+            if (h.hasFingerTips) { h.thumbTip += step; h.indexTip += step; h.middleTip += step; h.ringTip += step; h.littleTip += step; }
             if (h.pts != null) for (int i = 0; i < h.pts.Length; i++) h.pts[i] += step;
             if (joints != null) for (int i = 0; i < joints.Length; i++) joints[i] += step;
         }
@@ -183,7 +192,7 @@ namespace Monster.Game
                 if (closed) Coast(h, joints, Time.deltaTime);
                 return;
             }
-            h.present = false; h.pinch = false; h.grip = false; pinch[side] = false; grip[side] = false; hasLast[side] = false; h.vel = Vector3.zero; joints = null;
+            h.present = false; h.pinch = false; h.grip = false; h.hasFingerTips = false; h.middleDist = 9; h.middlePalmDist = 9; pinch[side] = false; grip[side] = false; hasLast[side] = false; h.vel = Vector3.zero; joints = null;
         }
 
         /// <summary>每帧调用一次，返回给 MonsterGame.Tick 的输入</summary>
