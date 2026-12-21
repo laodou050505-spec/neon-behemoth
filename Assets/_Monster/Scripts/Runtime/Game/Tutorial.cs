@@ -56,9 +56,8 @@ namespace Monster.Game
             this.g = g;
             if (VrLevels.On)
             {
-                // 12-21 VR 玩中学：开局讲明小空间可用的两种巨兽移动手势（真实走动优先，不够用时响指瞬移 / 摆臂蓄力跳）
-                moves.Insert(1, new Move { key = "snap", name = "响指移", how = "空间不够可移动：看着空地，拇指中指打响指瞬移过去" });
-                moves.Insert(2, new Move { key = "jump", name = "摆臂跳", how = "双手分开举到眼前看落点，再同时往下摆跳过去" });
+                // 12-21 VR 玩中学：开局讲明小空间可用的单手瞬移手势（真实走动优先，不够用时伸食指指路+捏合 0.6 秒瞬移）
+                moves.Insert(1, new Move { key = "blink", name = "指路移", how = "空间不够可移动：看着空地伸食指指路，捏合0.6秒瞬移" });
             }
         }
         public void Begin() { Version++; }
@@ -107,8 +106,7 @@ namespace Monster.Game
                 case "parry": if (ev.kind == "missile") { lastAct = t; Tick("parry"); } break;
                 case "grab": lastAct = t; if (ev.kind == "missile") Tick("parry"); break;
                 case "breath_start": lastAct = t; Tick("wave"); break;
-                case "move_snap": lastAct = t; Tick("snap"); break;
-                case "move_jump": lastAct = t; Tick("jump"); break;
+                case "move_blink": lastAct = t; Tick("blink"); break;
                 case "scan": lastAct = t; if (!scanned) { scanned = true; Version++; } break;
                 case "orb_take": orbTold = true; Version++; break;
                 case "armor_hit": case "station_on": lastAct = t; Version++; break;
@@ -154,18 +152,13 @@ namespace Monster.Game
             if (missile != null && !M("parry").done) { hint = "导弹来了：拍开，或捏住它扔回去"; }
             else if (rocket != null && Alive(rocket) && rocket.lockT > 0 && !M("parry").done) { hint = "导弹车要发射了：准备拍开导弹"; focus = rocket.pos + Vector3.up * 0.1f; }
             else if (g.orbs.Count > 0 && !orbTold) { hint = "绿色的生命球：捏住它（或用手碰一下）就能回血"; focus = g.orbs[0].pos + Vector3.up * 0.07f; }
-            // 12-09：开局先认识暂停钮（长按 0.8 秒才暂停，防误碰）—— 前 20 秒或学会之前，箭头指着它
+            // 12-09：开局先认识暂停钮（长按 0.8 秒才暂停，防误碰）—— 前 14 秒或学会之前，箭头指着它
             else if (!M("pause").done && t < 14 && PausePos.HasValue) { hint = "先认识暂停钮：按住它别松手，就能暂停"; focus = PausePos.Value + Vector3.up * 0.05f; demo = "pause"; demoAt = PausePos.Value; }
-            // 12-21 VR 开局玩中学：先自然教明「响指瞬移」与「摆臂跳跃」（空间够可直接走动，不够时用这两招走遍全城）
-            else if (VrLevels.On && moves.Any(x => x.key == "snap") && !M("snap").done && t < 36)
+            // 12-21 VR 开局玩中学：先自然教明「食指指路 + 捏合 0.6 秒瞬移」（空间够可直接走动，不够时用这招走遍全城）
+            else if (VrLevels.On && moves.Any(x => x.key == "blink") && !M("blink").done && t < 38)
             {
-                hint = "空间不够可移动：看着空地，拇指中指打响指瞬移过去";
-                demo = "snap"; demoAt = front;
-            }
-            else if (VrLevels.On && moves.Any(x => x.key == "jump") && !M("jump").done && t < 56)
-            {
-                hint = "双手分开举到眼前看落点，再同时往下摆跳过去";
-                demo = "jump"; demoAt = front;
+                hint = "空间不够可移动：看着空地伸食指指路，捏合0.6秒瞬移";
+                demo = "blink"; demoAt = front;
             }
             else if (nearCar != null && !M("throw").done) { hint = "捏住这辆车，朝楼甩出去"; demo = "throw"; demoAt = nearCar.pos; }
             else if (g.rage >= Cfg.RageMax && !M("wave").done) { hint = "怒气满了：双手张开、掌根并拢，往前推出能量波"; demo = "wave"; demoAt = front; }
@@ -202,7 +195,7 @@ namespace Monster.Game
                             var hb = NearestHouse(g, 3); focus = Above(hb);
                             if (hb != null) { demo = next.key; demoAt = next.key == "uproot" ? hb.Base + Vector3.up * Mathf.Min(0.035f, MonsterGame.HeightOf(hb) * 0.5f) : MonsterGame.TopOf(hb); }
                         }
-                        else if (next.key is "parry" or "wave" or "snap" or "jump") { demo = next.key; demoAt = front; }
+                        else if (next.key is "parry" or "wave" or "blink") { demo = next.key; demoAt = front; }
                     }
                 }
             }

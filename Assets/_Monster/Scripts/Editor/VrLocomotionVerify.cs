@@ -1,12 +1,10 @@
 #if UNITY_EDITOR
-// 12-21 VR 自由移动（灭霸响指瞬移 + 巨兽摆臂蓄力跳）边缘手势自动化测试 + 编辑器可视化验收拍图
-using System;
+// 12-21 VR 自由移动（食指指路 + 捏合满 0.6s 限距瞬移 + 建筑前方防穿楼拦截）边缘手势自动化测试与实机验收拍图
 using System.Collections;
 using System.IO;
 using System.Text;
 using Monster.Game;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace Monster.Editor
@@ -14,9 +12,8 @@ namespace Monster.Editor
     public static class VrLocomotionVerify
     {
         static HandIn MakeHand(string side, Vector3 palm, Vector3 vel, float scale = 1f,
-            float pinchD = 0.08f, float midD = 0.08f, float midPalmD = 0.085f,
-            bool pinch = false, bool grip = false, bool open = false,
-            float indexExt = 1.55f, float middleExt = 1.50f, bool ringCurled = true, bool littleCurled = true,
+            float pinchD = 0.08f, bool pinch = false, bool grip = false, bool open = false,
+            float indexExt = 1.62f, float middleExt = 1.15f, bool ringCurled = true, bool littleCurled = true,
             Vector3? palmN = null, bool coasting = false)
         {
             return new HandIn
@@ -27,9 +24,8 @@ namespace Monster.Editor
                 vel = vel, pinchD = pinchD, scale = scale, coasting = coasting,
                 hasFingerTips = true,
                 thumbTip = palm + Vector3.up * 0.04f,
-                indexTip = palm + Vector3.up * 0.08f,
-                middleTip = palm + Vector3.up * 0.07f,
-                middleDist = midD, middlePalmDist = midPalmD,
+                indexTip = palm + Vector3.up * 0.09f,
+                middleTip = palm + Vector3.up * 0.05f,
                 indexExt = indexExt, middleExt = middleExt,
                 ringCurled = ringCurled, littleCurled = littleCurled,
             };
@@ -49,196 +45,177 @@ namespace Monster.Editor
             var head = new Vector3(0, 1.6f, 0);
             var fwd = Vector3.forward;
 
-            // 1. 标准右手打响指（拇指中指贴紧 0.10s → 快速分离且中指弹进掌心）
+            // 1. 标准右手：食指指路 0.12s 出落点 → 捏合满 0.60s 触发瞬移
             {
                 var g = new LocomotionGestureState();
+                for (int i = 0; i < 6; i++)
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.22f, -0.14f, 0.36f), Vector3.zero), false, false, false);
+                bool aimed = g.AimSide == 1 && g.ChargeProgress == 0f;
                 LocoGestureEvent trig = LocoGestureEvent.None;
-                for (int i = 0; i < 8; i++)
+                float maxMidProg = 0f;
+                for (int i = 0; i < 31; i++) // 0.62s
                 {
-                    var r = MakeHand("right", head + new Vector3(0.22f, -0.12f, 0.35f), Vector3.zero, 1f, 0.068f, 0.024f, 0.078f, false, false, false, 1.55f, 1.36f);
-                    trig = g.Step(0.02f, head, fwd, null, r, false, false, false, false);
+                    var rPinch = MakeHand("right", head + new Vector3(0.22f, -0.14f, 0.36f), Vector3.zero, 1f, 0.024f, pinch: true, indexExt: 1.25f);
+                    var ev = g.Step(0.02f, head, fwd, null, rPinch, false, false, false);
+                    maxMidProg = Mathf.Max(maxMidProg, g.ChargeProgress);
+                    if (ev != LocoGestureEvent.None) { trig = ev; break; }
                 }
-                bool aimed = g.SnapAimSide == 1;
-                var rFlick = MakeHand("right", head + new Vector3(0.22f, -0.11f, 0.35f), new Vector3(0, 0.1f, 0), 1f, 0.072f, 0.064f, 0.056f, false, false, false, 1.55f, 1.12f);
-                trig = g.Step(0.02f, head, fwd, null, rFlick, false, false, false, false);
-                Check("1_标准右手响指瞬移", aimed && trig == LocoGestureEvent.SnapTrigger, $"aimed={aimed}, trig={trig}");
+                Check("1_标准右手食指指路+捏合0.6秒触发瞬移", aimed && maxMidProg > 0.8f && trig == LocoGestureEvent.BlinkTrigger, $"aimed={aimed}, prog={maxMidProg:F2}, trig={trig}");
             }
 
-            // 2. 小手左手响指（scale=0.82）
+            // 2. 左手小手（scale=0.82）同样精准识别
             {
                 var g = new LocomotionGestureState();
+                for (int i = 0; i < 6; i++)
+                    g.Step(0.02f, head, fwd, MakeHand("left", head + new Vector3(-0.22f, -0.14f, 0.36f), Vector3.zero, 0.82f), null, false, false, false);
                 LocoGestureEvent trig = LocoGestureEvent.None;
-                for (int i = 0; i < 6; i++)
+                for (int i = 0; i < 32; i++)
                 {
-                    var l = MakeHand("left", head + new Vector3(-0.22f, -0.10f, 0.36f), Vector3.zero, 0.82f, 0.055f, 0.022f, 0.068f);
-                    g.Step(0.02f, head, fwd, l, null, false, false, false, false);
+                    var lPinch = MakeHand("left", head + new Vector3(-0.22f, -0.14f, 0.36f), Vector3.zero, 0.82f, 0.022f, pinch: true, indexExt: 1.22f);
+                    var ev = g.Step(0.02f, head, fwd, lPinch, null, false, false, false);
+                    if (ev != LocoGestureEvent.None) { trig = ev; break; }
                 }
-                bool aimed = g.SnapAimSide == 0;
-                var lFlick = MakeHand("left", head + new Vector3(-0.22f, -0.10f, 0.36f), Vector3.zero, 0.82f, 0.060f, 0.052f, 0.048f, false, false, false, 1.50f, 1.15f);
-                trig = g.Step(0.02f, head, fwd, lFlick, null, false, false, false, false);
-                Check("2_小手左手响指缩放适配", aimed && trig == LocoGestureEvent.SnapTrigger, $"aimed={aimed}, trig={trig}");
+                Check("2_小手左手食指指路+捏合0.6秒适配", trig == LocoGestureEvent.BlinkTrigger, $"trig={trig}");
             }
 
-            // 3. 响指蓄势中途短时跟丢 3 帧（0.06s）后恢复弹指仍触发
+            // 3. 捏合仅 0.44s（未满 0.6s）即提前松手 → 平滑取消不误传
             {
                 var g = new LocomotionGestureState();
                 for (int i = 0; i < 6; i++)
-                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.1f, 0.35f), Vector3.zero, 1f, 0.065f, 0.025f, 0.076f), false, false, false, false);
-                for (int i = 0; i < 3; i++)
-                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.1f, 0.35f), Vector3.zero, 1f, 0.065f, 0.025f, 0.076f, coasting: true), false, false, false, false);
-                var trig = g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.1f, 0.35f), Vector3.zero, 1f, 0.070f, 0.062f, 0.054f, middleExt: 1.12f), false, false, false, false);
-                Check("3_响指短时跟丢容错恢复", trig == LocoGestureEvent.SnapTrigger, $"trig={trig}");
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero), false, false, false);
+                bool triggered = false;
+                for (int i = 0; i < 22; i++) // 0.44s < 0.60s
+                    if (g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f), false, false, false) != LocoGestureEvent.None) triggered = true;
+                // 松开五指张开
+                g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.09f, open: true, middleExt: 1.6f, ringCurled: false, littleCurled: false), false, false, false);
+                Check("3_捏合未满0.6秒提前松手平滑取消", !triggered && g.AimSide < 0, $"triggered={triggered}, aim={g.AimSide}");
             }
 
-            // 4. 对照组：食指捏合抓车（绝不触发响指）
-            {
-                var g = new LocomotionGestureState();
-                bool any = false;
-                for (int i = 0; i < 8; i++)
-                {
-                    var r = MakeHand("right", head + new Vector3(0.2f, -0.25f, 0.4f), Vector3.zero, 1f, 0.022f, 0.036f, 0.078f, pinch: true);
-                    if (g.Step(0.02f, head, fwd, null, r, false, false, false, false) != LocoGestureEvent.None || g.SnapAimSide >= 0) any = true;
-                }
-                var rRel = MakeHand("right", head + new Vector3(0.2f, -0.25f, 0.4f), Vector3.zero, 1f, 0.068f, 0.068f, 0.088f, pinch: false, open: true);
-                if (g.Step(0.02f, head, fwd, null, rRel, false, false, false, false) != LocoGestureEvent.None) any = true;
-                Check("4_对照_食指捏合抓车绝不误判响指", !any, "误判成了响指");
-            }
-
-            // 5. 对照组：五指同时张开松手（中指往外伸开而非弹入掌心，绝不触发响指）
+            // 4. 传送后一直捏着不松手 → 绝不连续乱跳
             {
                 var g = new LocomotionGestureState();
                 for (int i = 0; i < 6; i++)
-                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.1f, 0.35f), Vector3.zero, 1f, 0.065f, 0.026f, 0.072f), false, false, false, false);
-                var rOpen = MakeHand("right", head + new Vector3(0.2f, -0.1f, 0.35f), Vector3.zero, 1f, 0.09f, 0.085f, 0.095f, open: true, middleExt: 1.62f, ringCurled: false, littleCurled: false);
-                var trig = g.Step(0.02f, head, fwd, null, rOpen, false, false, false, false);
-                Check("5_对照_五指张开松手绝不误判响指", trig == LocoGestureEvent.None, $"trig={trig}");
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero), false, false, false);
+                int count = 0;
+                for (int i = 0; i < 100; i++) // 连续捏住 2.0s
+                {
+                    if (g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.02f, pinch: true, indexExt: 1.2f), false, false, false) == LocoGestureEvent.BlinkTrigger)
+                        count++;
+                }
+                Check("4_传送后持续捏住绝不连续乱跳", count == 1, $"count={count}");
             }
 
-            // 6. 对照组：掌心朝脸（PICO系统手势区）绝不触发响指
+            // 5. 蓄力中途短时跟丢 3 帧（0.06s）后恢复仍能顺利完成 0.6s 蓄力
             {
                 var g = new LocomotionGestureState();
-                bool any = false;
                 for (int i = 0; i < 6; i++)
-                {
-                    var r = MakeHand("right", head + new Vector3(0.15f, -0.05f, 0.32f), Vector3.zero, 1f, 0.065f, 0.024f, 0.075f, palmN: Vector3.back);
-                    if (g.Step(0.02f, head, fwd, null, r, false, false, false, false) != LocoGestureEvent.None || g.SnapAimSide >= 0) any = true;
-                }
-                Check("6_对照_掌心朝脸系统手势绝不抢占", !any, "误进入响指态");
-            }
-
-            // 7. 对照组：高速挥拳砸楼绝不触发响指
-            {
-                var g = new LocomotionGestureState();
-                bool any = false;
-                for (int i = 0; i < 6; i++)
-                {
-                    var r = MakeHand("right", head + new Vector3(0.2f, -0.2f, 0.35f), new Vector3(0, -1.8f, 0.3f), 1f, 0.06f, 0.025f, 0.07f);
-                    if (g.Step(0.02f, head, fwd, null, r, false, false, false, false) != LocoGestureEvent.None || g.SnapAimSide >= 0) any = true;
-                }
-                Check("7_对照_高速挥拳砸楼绝不误判响指", !any, "误进入响指态");
-            }
-
-            // 8. 标准双手举眼前蓄力 → 同步下摆触发巨兽跳跃
-            {
-                var g = new LocomotionGestureState();
-                for (int i = 0; i < 14; i++) // 0.28s > 0.20s
-                {
-                    var l = MakeHand("left", head + new Vector3(-0.18f, -0.04f, 0.32f), Vector3.zero, open: true);
-                    var r = MakeHand("right", head + new Vector3(0.18f, -0.04f, 0.32f), Vector3.zero, open: true);
-                    g.Step(0.02f, head, fwd, l, r, false, false, false, false);
-                }
-                bool aimed = g.JumpAiming;
-                var lDown = MakeHand("left", head + new Vector3(-0.19f, -0.24f, 0.28f), new Vector3(0, -0.75f, 0));
-                var rDown = MakeHand("right", head + new Vector3(0.19f, -0.24f, 0.28f), new Vector3(0, -0.72f, 0));
-                var trig = g.Step(0.02f, head, fwd, lDown, rDown, false, false, false, false);
-                Check("8_标准双手举眼前再下摆触发跳跃", aimed && trig == LocoGestureEvent.JumpLaunch, $"aimed={aimed}, trig={trig}");
-            }
-
-            // 9. 摆臂跳跃左右手轻微不同步宽容
-            {
-                var g = new LocomotionGestureState();
-                for (int i = 0; i < 14; i++)
-                    g.Step(0.02f, head, fwd,
-                        MakeHand("left", head + new Vector3(-0.18f, -0.05f, 0.32f), Vector3.zero),
-                        MakeHand("right", head + new Vector3(0.18f, -0.05f, 0.32f), Vector3.zero), false, false, false, false);
-                var trig = g.Step(0.02f, head, fwd,
-                    MakeHand("left", head + new Vector3(-0.18f, -0.23f, 0.30f), new Vector3(0, -0.72f, 0)),
-                    MakeHand("right", head + new Vector3(0.18f, -0.17f, 0.30f), new Vector3(0, -0.24f, 0)), false, false, false, false);
-                Check("9_摆臂跳跃左右手轻微时差容错", trig == LocoGestureEvent.JumpLaunch, $"trig={trig}");
-            }
-
-            // 10. 对照组：双掌并拢大招姿势（gap=0.12m）绝不触发跳跃
-            {
-                var g = new LocomotionGestureState();
-                bool any = false;
-                for (int i = 0; i < 16; i++)
-                {
-                    var l = MakeHand("left", head + new Vector3(-0.06f, -0.06f, 0.34f), Vector3.zero, open: true);
-                    var r = MakeHand("right", head + new Vector3(0.06f, -0.06f, 0.34f), Vector3.zero, open: true);
-                    if (g.Step(0.02f, head, fwd, l, r, false, false, false, false) != LocoGestureEvent.None || g.JumpAiming) any = true;
-                }
-                Check("10_对照_双掌并拢推大招绝不触发跳跃", !any, "与大招冲突");
-            }
-
-            // 11. 对照组：双拳瞬时砸楼（仅抬 0.06s 就下砸）绝不触发跳跃
-            {
-                var g = new LocomotionGestureState();
-                for (int i = 0; i < 3; i++)
-                    g.Step(0.02f, head, fwd,
-                        MakeHand("left", head + new Vector3(-0.18f, -0.05f, 0.32f), Vector3.zero, grip: true),
-                        MakeHand("right", head + new Vector3(0.18f, -0.05f, 0.32f), Vector3.zero, grip: true), false, false, false, false);
-                var trig = g.Step(0.02f, head, fwd,
-                    MakeHand("left", head + new Vector3(-0.18f, -0.25f, 0.32f), new Vector3(0, -1.6f, 0), grip: true),
-                    MakeHand("right", head + new Vector3(0.18f, -0.25f, 0.32f), new Vector3(0, -1.6f, 0), grip: true), false, false, false, false);
-                Check("11_对照_双拳瞬时砸楼绝不误触发跳跃", trig == LocoGestureEvent.None && !g.JumpAiming, $"trig={trig}");
-            }
-
-            // 12. 对照组：举手看到落点后不想跳，缓慢垂手取消
-            {
-                var g = new LocomotionGestureState();
-                for (int i = 0; i < 14; i++)
-                    g.Step(0.02f, head, fwd,
-                        MakeHand("left", head + new Vector3(-0.18f, -0.04f, 0.32f), Vector3.zero),
-                        MakeHand("right", head + new Vector3(0.18f, -0.04f, 0.32f), Vector3.zero), false, false, false, false);
-                bool launched = false;
-                for (int i = 0; i < 18; i++)
-                {
-                    float y = -0.04f - i * 0.018f;
-                    var ev = g.Step(0.02f, head, fwd,
-                        MakeHand("left", head + new Vector3(-0.18f, y, 0.32f), new Vector3(0, -0.10f, 0)),
-                        MakeHand("right", head + new Vector3(0.18f, y, 0.32f), new Vector3(0, -0.10f, 0)), false, false, false, false);
-                    if (ev != LocoGestureEvent.None) launched = true;
-                }
-                Check("12_对照_缓慢垂手平滑取消绝不误跳", !launched && !g.JumpAiming, $"launched={launched}, aiming={g.JumpAiming}");
-            }
-
-            // 13. 对照组：手里抓着楼/车时严禁响指与跳跃
-            {
-                var g = new LocomotionGestureState();
-                bool any = false;
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero), false, false, false);
                 for (int i = 0; i < 15; i++)
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f), false, false, false);
+                for (int i = 0; i < 3; i++)
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f, coasting: true), false, false, false);
+                LocoGestureEvent trig = LocoGestureEvent.None;
+                for (int i = 0; i < 20; i++)
                 {
-                    var l = MakeHand("left", head + new Vector3(-0.18f, -0.04f, 0.32f), Vector3.zero);
-                    var r = MakeHand("right", head + new Vector3(0.18f, -0.04f, 0.32f), Vector3.zero, 1f, 0.06f, 0.024f, 0.075f);
-                    if (g.Step(0.02f, head, fwd, l, r, false, true, false, false) != LocoGestureEvent.None || g.JumpAiming || g.SnapAimSide >= 0) any = true;
+                    var ev = g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f), false, false, false);
+                    if (ev != LocoGestureEvent.None) { trig = ev; break; }
                 }
-                Check("13_对照_抓取物体期间严禁移动手势", !any, "抓物期间误进入移动态");
+                Check("5_捏合蓄力中途短时跟丢容错恢复", trig == LocoGestureEvent.BlinkTrigger, $"trig={trig}");
             }
 
-            // 14. 距离限制与安全屏障钳制纯几何核验
+            // 6. 对照组：没有食指指路起手、直接捏合抓车（保持 1 秒）绝不误触发瞬移
+            {
+                var g = new LocomotionGestureState();
+                bool any = false;
+                for (int i = 0; i < 50; i++)
+                {
+                    var r = MakeHand("right", head + new Vector3(0.2f, -0.28f, 0.40f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f);
+                    if (g.Step(0.02f, head, fwd, null, r, false, false, false) != LocoGestureEvent.None || g.AimSide >= 0) any = true;
+                }
+                Check("6_对照_直接捏合抓车无指路起手绝不误触", !any, "误进入传送态");
+            }
+
+            // 7. 对照组：五指张开拍掌绝不进入指路态
+            {
+                var g = new LocomotionGestureState();
+                bool any = false;
+                for (int i = 0; i < 20; i++)
+                {
+                    var r = MakeHand("right", head + new Vector3(0.2f, -0.15f, 0.36f), Vector3.zero, 1f, 0.09f, open: true, indexExt: 1.65f, middleExt: 1.65f, ringCurled: false, littleCurled: false);
+                    if (g.Step(0.02f, head, fwd, null, r, false, false, false) != LocoGestureEvent.None || g.AimSide >= 0) any = true;
+                }
+                Check("7_对照_五指大张拍掌绝不误判指路", !any, "误进入指路态");
+            }
+
+            // 8. 对照组：握拳砸楼绝不误触
+            {
+                var g = new LocomotionGestureState();
+                bool any = false;
+                for (int i = 0; i < 20; i++)
+                {
+                    var r = MakeHand("right", head + new Vector3(0.2f, -0.15f, 0.36f), new Vector3(0, -1.6f, 0), 1f, 0.05f, grip: true, indexExt: 1.05f);
+                    if (g.Step(0.02f, head, fwd, null, r, false, false, false) != LocoGestureEvent.None || g.AimSide >= 0) any = true;
+                }
+                Check("8_对照_握拳高速砸楼绝不误触", !any, "误进入传送态");
+            }
+
+            // 9. 对照组：掌心朝向自己脸部（PICO系统手势区）绝不抢占
+            {
+                var g = new LocomotionGestureState();
+                bool any = false;
+                for (int i = 0; i < 12; i++)
+                {
+                    var r = MakeHand("right", head + new Vector3(0.14f, -0.05f, 0.32f), Vector3.zero, palmN: Vector3.back);
+                    if (g.Step(0.02f, head, fwd, null, r, false, false, false) != LocoGestureEvent.None || g.AimSide >= 0) any = true;
+                }
+                Check("9_对照_掌心朝脸系统手势绝不抢占", !any, "误进入指路态");
+            }
+
+            // 10. 对照组：双掌大招期间严禁触发
+            {
+                var g = new LocomotionGestureState();
+                bool any = false;
+                for (int i = 0; i < 10; i++)
+                    if (g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero), false, false, true) != LocoGestureEvent.None || g.AimSide >= 0) any = true;
+                Check("10_对照_大招蓄力或释放期间严禁传送", !any, "与大招冲突");
+            }
+
+            // 11. 对照组：蓄力途中手里抓起物体 → 立刻打断取消
+            {
+                var g = new LocomotionGestureState();
+                for (int i = 0; i < 6; i++)
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero), false, false, false);
+                for (int i = 0; i < 10; i++)
+                    g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f), false, false, false);
+                // 抓起东西（heldR = true）
+                g.Step(0.02f, head, fwd, null, MakeHand("right", head + new Vector3(0.2f, -0.14f, 0.36f), Vector3.zero, 1f, 0.022f, pinch: true, indexExt: 1.2f), false, true, false);
+                Check("11_对照_抓起物体瞬间立刻打断传送蓄力", g.AimSide < 0 && g.ChargeProgress == 0f, $"aim={g.AimSide}, prog={g.ChargeProgress:F2}");
+            }
+
+            // 12. 安全屏障越界钳制严格落于可玩区内
             {
                 var z = new Zone("vr", ZoneKind.Floor, new Vector3(-2.8f, 0.75f, -2.8f), Vector3.right, Vector3.forward, 5.6f, 5.6f, false);
                 var barrier = new VrBarrier(z, 7919);
-                var farPt = new Vector3(0, 0.75f, 4.8f); // 明显超出 5.6m 城边界
+                var farPt = new Vector3(0, 0.75f, 4.8f);
                 float fBefore = barrier.F(farPt);
-                var clamped = barrier.c + (farPt - barrier.c) * (0.85f / fBefore);
+                var clamped = barrier.c + (farPt - barrier.c) * (0.77f / fBefore);
                 float fAfter = barrier.F(clamped);
-                Check("14_安全屏障越界钳制严格落于可玩区内", fBefore > 1f && fAfter <= 0.88f, $"before={fBefore:F2}, after={fAfter:F2}");
+                Check("12_安全屏障越界钳制严格落于可玩区内", fBefore > 1f && fAfter <= 0.80f, $"before={fBefore:F2}, after={fAfter:F2}");
             }
 
-            // 15. 距离上限合理性检查（单次不可过远：响指 ≤ 0.90m，跳跃 ≤ 1.15m）
-            Check("15_单次移动距离上限克制合理", VrLocomotion.SnapMaxDist <= 0.92f && VrLocomotion.JumpMaxDist <= 1.18f && VrLocomotion.JumpMaxDist > VrLocomotion.SnapMaxDist,
-                $"snapMax={VrLocomotion.SnapMaxDist:F2}, jumpMax={VrLocomotion.JumpMaxDist:F2}");
+            // 13. 单次瞬移距离上限合理克制（≤ 0.90m）
+            Check("13_单次瞬移距离上限克制在0.90米以内", VrLocomotion.BlinkMaxDist <= 0.92f && VrLocomotion.BlinkMinDist >= 0.20f, $"min={VrLocomotion.BlinkMinDist:F2}, max={VrLocomotion.BlinkMaxDist:F2}");
+
+            // 14. 建筑前方防穿楼 OBB 线段截停验证（指向楼内/楼后时落点必须停在建筑正前方）
+            {
+                var z = new Zone("vr", ZoneKind.Floor, new Vector3(-2.8f, 0.75f, -2.8f), Vector3.right, Vector3.forward, 5.6f, 5.6f, false);
+                var bld = new Building { zone = z, a = 2.8f, b = 3.4f, fw = 0.36f, fd = 0.36f, h = 6 }; // 中心在 (0, 0.75, 0.60)，前沿在 z=0.42
+                var start = new Vector3(0, 0.75f, 0f);
+                var behind = new Vector3(0, 0.75f, 0.90f); // 指向楼后
+                bool hit = VrLocomotion.SegmentHitsBuildingBox(start, behind, bld, 0.18f, out float tEnter);
+                var stopped = Vector3.Lerp(start, behind, Mathf.Max(0f, tEnter - 0.04f / 0.90f));
+                Check("14_指向建筑或楼后时落点精准停在建筑正前方", hit && stopped.z < 0.26f && stopped.z > 0.12f, $"hit={hit}, stopZ={stopped.z:F2}");
+            }
 
             string report = $"[怪兽][手势测试] 完成：{pass} 通过 / {fail} 失败\n" + sb;
             Debug.Log(report);
@@ -252,9 +229,6 @@ namespace Monster.Editor
             RunEdgeGestureTests();
             if (!EditorApplication.isPlaying)
             {
-                VrLevels.On = true;
-                VrLevels.Current = 0; // 1-1 钟楼广场（教学关）
-                MonsterMR.PendingLevel = 0;
                 EditorPrefs.SetBool("monster.verify.loco", true);
                 EditorApplication.isPlaying = true;
                 return;
@@ -282,17 +256,11 @@ namespace Monster.Editor
                 if (st == PlayModeStateChange.EnteredPlayMode && EditorPrefs.GetBool("monster.verify.loco", false))
                 {
                     EditorPrefs.SetBool("monster.verify.loco", false);
-                    var go = new GameObject("VrLocoVerifyRunner");
-                    go.AddComponent<Runner>();
-                }
-            };
-            EditorApplication.delayCall += () =>
-            {
-                string flag = Path.Combine(Application.dataPath, "../Logs/run_vr_loco_verify.flag");
-                if (File.Exists(flag))
-                {
-                    File.Delete(flag);
-                    CaptureVerificationShots();
+                    if (!Object.FindAnyObjectByType<Runner>())
+                    {
+                        var go = new GameObject("VrLocoVerifyRunner");
+                        go.AddComponent<Runner>();
+                    }
                 }
             };
         }
@@ -301,10 +269,9 @@ namespace Monster.Editor
         {
             IEnumerator Start()
             {
-                string outDir = Path.Combine(Application.dataPath, "../Docs/进度截图/第十四轮VR自由移动与沉浸感验收_1221");
+                string outDir = Path.Combine(Application.dataPath, "../Docs/进度截图/第十五轮指路捏合瞬移与防穿楼验收_1221");
                 Directory.CreateDirectory(outDir);
 
-                // 等城市、进场演出和游戏启动完毕（最多 35s）
                 GameView view = null; VrLocomotion loco = null; Camera cam = null; HandView hv = null;
                 float wait = 0;
                 while (wait < 35f)
@@ -318,58 +285,46 @@ namespace Monster.Editor
                     yield return null;
                 }
                 yield return new WaitForSeconds(1.2f);
-                if (!view || !loco || !cam) { Debug.LogError($"[怪兽][验收] 场景未就绪 view={view != null} loco={loco != null} cam={cam != null} vrOn={VrLevels.On}"); EditorApplication.isPlaying = false; yield break; }
+                if (!view || !loco || !cam) { Debug.LogError($"[怪兽][验收] 场景未就绪 vrOn={VrLevels.On}"); EditorApplication.isPlaying = false; yield break; }
 
-                // 图 1：玩中学面板 + 3D 全息示范手「灭霸打响指」瞬间（Thumb+Middle 蓄势）
+                // 图 1：玩中学 8 招式面板 + 全息示范手演示「伸食指指路」
                 var head = cam.transform.position;
                 var fwd = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized;
-                DemoHand.DebugKey = "snap";
-                DemoHand.DebugAt = head + fwd * 0.42f + Vector3.down * 0.14f;
-                DemoHand.DebugT = 0.85f;
+                DemoHand.DebugKey = "blink";
+                DemoHand.DebugAt = head + fwd * 0.44f + Vector3.down * 0.10f;
+                DemoHand.DebugT = 0.75f; // 食指伸直指路姿态
                 yield return new WaitForEndOfFrame();
                 yield return new WaitForEndOfFrame();
-                Shot(cam, Path.Combine(outDir, "01_玩中学与全息响指示范手.png"));
-
-                // 图 2：3D 全息示范手「双手分开举眼前准备摆臂跳」
-                DemoHand.DebugKey = "jump";
-                DemoHand.DebugAt = head + fwd * 0.56f + Vector3.down * 0.14f;
-                DemoHand.DebugT = 0.95f;
-                yield return new WaitForEndOfFrame();
-                yield return new WaitForEndOfFrame();
-                Shot(cam, Path.Combine(outDir, "02_全息摆臂跳跃示范手.png"));
+                Shot(cam, Path.Combine(outDir, "01_玩中学8招式与全息食指指路示范手.png"));
                 DemoHand.DebugKey = null; DemoHand.DebugT = -1;
-                yield return new WaitForSeconds(0.45f); // 等示范手彻底淡出再拍图 3，避免遮挡落点环
+                yield return new WaitForSeconds(0.45f);
 
-                // 图 3：巨兽摆臂跳跃落点圈 + 抛物线虚线弧 + 巨兽双手手腕暗甲（验证消除白圈）
-                cam.transform.rotation = Quaternion.Euler(22f, cam.transform.eulerAngles.y, 0f);
+                // 图 2：对准右前空旷路口（避开暂停钮示范手），展示青金双细环 + 柔和细光标 + 0.6s 金色蓄力进度弧（75%），验证清晰可见且零穿楼
+                var desk = Object.FindAnyObjectByType<DeskSim>();
+                if (desk) desk.enabled = false;
+                var dh = Object.FindAnyObjectByType<DemoHand>();
+                if (dh) dh.enabled = false;
+                cam.transform.rotation = Quaternion.Euler(38f, cam.transform.eulerAngles.y + 22f, 0f);
                 var aimRay = new Ray(cam.transform.position, cam.transform.forward);
-                loco.DebugSetJumpAim(true, aimRay);
-                if (hv)
-                {
-                    hv.hidden = false;
-                    var rPose = HandPoseLib.Make(HandPoseLib.Pose.Open, false, cam.transform.position + cam.transform.forward * 0.34f + cam.transform.right * 0.16f - cam.transform.up * 0.14f, Quaternion.LookRotation(cam.transform.forward, Vector3.up));
-                    var lPose = HandPoseLib.Make(HandPoseLib.Pose.Open, true, cam.transform.position + cam.transform.forward * 0.34f - cam.transform.right * 0.16f - cam.transform.up * 0.14f, Quaternion.LookRotation(cam.transform.forward, Vector3.up));
-                    hv.debugR = rPose.j; hv.debugL = lPose.j;
-                }
+                loco.DebugShowAim(aimRay, 0.75f);
                 yield return new WaitForEndOfFrame();
                 yield return new WaitForEndOfFrame();
-                Shot(cam, Path.Combine(outDir, "03_摆臂跳跃抛物线落点与手腕暗甲.png"));
+                Shot(cam, Path.Combine(outDir, "02_落点环与0.6秒捏合蓄力进度弧.png"));
+                if (dh) dh.enabled = true;
 
-                // 图 4：执行响指限距瞬移 + 重要提示暗底清晰度核验
-                loco.DebugSetJumpAim(false, aimRay);
-                yield return new WaitForSeconds(0.55f); // 等跳跃落地完
-                Vector3 posBeforeSnap = cam.transform.position;
-                loco.DebugTriggerSnap(new Ray(cam.transform.position, Quaternion.Euler(14f, cam.transform.eulerAngles.y + 35f, 0) * Vector3.forward));
-                Vector3 posAfterSnap = cam.transform.position;
-                float snapMoved = Vector3.Distance(new Vector3(posBeforeSnap.x, 0, posBeforeSnap.z), new Vector3(posAfterSnap.x, 0, posAfterSnap.z));
-                Debug.Log($"[怪兽][验收] 实机响指瞬移位移 = {snapMoved:F2}m（上限 {VrLocomotion.SnapMaxDist:F2}m）");
-                view.PowText(Loc.T("大招就绪！双掌并拢往前推"), cam.transform.position + cam.transform.forward * 0.62f + Vector3.down * 0.06f, new Color(1f, 0.45f, 0.8f), 2.5f, 11, 2.2f);
-                if (hv) { hv.debugL = null; hv.debugR = null; }
-                yield return new WaitForSeconds(0.22f);
+                // 图 3：蓄满 0.6s 瞬移到达该建筑正前方新站位（验证位移 ≤ 0.90m、零穿楼且教学招式点亮 1/8）
+                Vector3 before = cam.transform.position;
+                loco.DebugClearAim();
+                loco.DebugHoldBlink(true, aimRay, 0.62f);
+                yield return new WaitForSeconds(0.25f);
+                Vector3 after = cam.transform.position;
+                float moved = Vector3.Distance(new Vector3(before.x, 0, before.z), new Vector3(after.x, 0, after.z));
+                Debug.Log($"[怪兽][验收] 实机指路捏合瞬移位移 = {moved:F2}m（上限 {VrLocomotion.BlinkMaxDist:F2}m）");
+                if (desk) desk.enabled = true;
                 yield return new WaitForEndOfFrame();
-                Shot(cam, Path.Combine(outDir, "04_响指瞬移新站位与暗底提示清晰度.png"));
+                Shot(cam, Path.Combine(outDir, "03_瞬移至建筑前方新站位零穿模.png"));
 
-                Debug.Log("[怪兽][验收] 第十四轮 4 张实机验收图已全部拍完：" + outDir);
+                Debug.Log("[怪兽][验收] 第十五轮 3 张实机验收图已全部拍完：" + outDir);
                 EditorApplication.isPlaying = false;
             }
 

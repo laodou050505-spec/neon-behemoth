@@ -55,16 +55,11 @@ namespace Monster.Game
             if (kb != null && kb.eKey.isPressed) game.HoldAt("both", HoldPoint());
             if (kb != null && kb.eKey.wasReleasedThisFrame) game.Release("both", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
             if (kb != null && kb.spaceKey.wasPressedThisFrame) game.StartBreath();
-            // 12-21 编辑器桌面验收快捷键：T = 响指限距瞬移，按住/松开 J = 双手举眼前再放下跳跃（仅桌面调试用，真机不走 DeskSim）
+            // 12-21 编辑器桌面验收快捷键：按住 T 键 0.6s 触发「食指指路+捏合」限距瞬移（仅桌面调试用）
             if (kb != null && VrLevels.On)
             {
                 var loco = GetComponent<VrLocomotion>();
-                if (loco)
-                {
-                    if (kb.tKey.wasPressedThisFrame) loco.DebugTriggerSnap(mouseRay);
-                    if (kb.jKey.isPressed) loco.DebugSetJumpAim(true, mouseRay);
-                    else if (kb.jKey.wasReleasedThisFrame) loco.DebugSetJumpAim(false, mouseRay);
-                }
+                if (loco) loco.DebugHoldBlink(kb.tKey.isPressed, mouseRay, dt);
             }
             return gi;
         }

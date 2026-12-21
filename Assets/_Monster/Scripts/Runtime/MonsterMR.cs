@@ -406,7 +406,7 @@ namespace Monster
             handView.game = game;   // 巨兽之手（按真手 26 个关节实时搭；启动时就建好了，这里只接上怒气 / 体力）
             if (VrLevels.On)
             {
-                // 12-21 VR 可玩区内自由移动：真实空间走动优先，空间不足时随时用「响指瞬移」或「摆臂蓄力跳」在可玩区安全屏障内移动
+                // 12-21 VR 可玩区内自由移动：真实空间走动优先，空间不足时用「食指指路 + 捏合 0.6s」在可玩区安全屏障内限距瞬移
                 var loco = gameObject.GetComponent<Monster.Game.VrLocomotion>() ?? gameObject.AddComponent<Monster.Game.VrLocomotion>();
                 loco.origin = transform; loco.cam = cam; loco.game = game; loco.view = view; loco.input = inp; loco.handView = handView;
             }
