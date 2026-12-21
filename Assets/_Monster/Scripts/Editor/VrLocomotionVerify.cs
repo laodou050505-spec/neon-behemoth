@@ -203,8 +203,8 @@ namespace Monster.Editor
                 Check("12_安全屏障越界钳制严格落于可玩区内", fBefore > 1f && fAfter <= 0.80f, $"before={fBefore:F2}, after={fAfter:F2}");
             }
 
-            // 13. 单次瞬移距离上限合理克制（≤ 0.90m）
-            Check("13_单次瞬移距离上限克制在0.90米以内", VrLocomotion.BlinkMaxDist <= 0.92f && VrLocomotion.BlinkMinDist >= 0.20f, $"min={VrLocomotion.BlinkMinDist:F2}, max={VrLocomotion.BlinkMaxDist:F2}");
+            // 13. 单次瞬移距离上限合理克制（≤ 0.75m）
+            Check("13_单次瞬移距离上限克制在0.75米以内", VrLocomotion.BlinkMaxDist <= 0.76f && VrLocomotion.BlinkMinDist >= 0.20f, $"min={VrLocomotion.BlinkMinDist:F2}, max={VrLocomotion.BlinkMaxDist:F2}");
 
             // 14. 建筑前方防穿楼 OBB 线段截停验证（指向楼内/楼后时落点必须停在建筑正前方）
             {
@@ -237,6 +237,20 @@ namespace Monster.Editor
             go.AddComponent<Runner>();
         }
 
+        // ── 一键直达 VR 关卡的编辑器试玩入口（给用户自己在 Unity 里体验穿越、距离上限、防穿楼与边界能量墙）──
+        static void PlayVrLevel(int vrIdx)
+        {
+            EditorPrefs.SetInt("monster.editor.playVrIdx", vrIdx);
+            if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
+            EditorApplication.delayCall += () => EditorApplication.isPlaying = true;
+        }
+        [MenuItem("Monster/编辑器试玩/一键进入VR钟楼广场（测试穿越）")]
+        public static void PlayVrClocktower() => PlayVrLevel(0);
+        [MenuItem("Monster/编辑器试玩/一键进入VR海湾大道（测试穿越）")]
+        public static void PlayVrBayBlvd() => PlayVrLevel(1);
+        [MenuItem("Monster/编辑器试玩/一键进入VR七号码头（测试海边穿越）")]
+        public static void PlayVrPier7() => PlayVrLevel(3);
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void BeforeSceneLoad()
         {
@@ -245,6 +259,15 @@ namespace Monster.Editor
                 VrLevels.On = true;
                 VrLevels.Current = 0; // 1-1 钟楼广场（教学关）
                 MonsterMR.PendingLevel = 0;
+                return;
+            }
+            int playIdx = EditorPrefs.GetInt("monster.editor.playVrIdx", -1);
+            if (playIdx >= 0)
+            {
+                EditorPrefs.SetInt("monster.editor.playVrIdx", -1);
+                VrLevels.On = true;
+                VrLevels.Current = Mathf.Clamp(playIdx, 0, VrLevels.All.Length - 1);
+                MonsterMR.PendingLevel = VrLevels.Cur.rules;
             }
         }
 

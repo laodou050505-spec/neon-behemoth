@@ -14,11 +14,17 @@ namespace Monster.Game
         Ray mouseRay;
         GameView View => view ? view : (view = FindAnyObjectByType<GameView>());
 
+        bool locoHintLogged;
         public GameInput Read()
         {
             if (!cam) cam = Camera.main;
             var kb = Keyboard.current; var ms = Mouse.current;
             float dt = Time.deltaTime;
+            if (VrLevels.On && !locoHintLogged)
+            {
+                locoHintLogged = true;
+                Debug.Log("[怪兽][编辑器模拟穿越] 按住 T（或点按 G 开关）模拟「食指指路」扫视落点；按住 F（或 T+左键）满 0.6 秒模拟「捏合瞬移」；WASD 走动，方向键转头");
+            }
             if (kb != null)
             {
                 var t = cam.transform;
@@ -37,7 +43,8 @@ namespace Monster.Game
             gi.hasGaze = true; gi.gaze = mouseRay;
             if (game == null || game.result != null) return gi;
             bool shift = kb != null && kb.leftShiftKey.isPressed;
-            if (ms != null && ms.leftButton.wasPressedThisFrame) Click(shift);
+            bool locoPointing = VrLevels.On && kb != null && kb.tKey.isPressed;
+            if (ms != null && ms.leftButton.wasPressedThisFrame && !locoPointing) Click(shift);
             if (ms != null && ms.rightButton.wasPressedThisFrame)
             {
                 var h = game.Raycast(mouseRay, 14f);
@@ -55,11 +62,17 @@ namespace Monster.Game
             if (kb != null && kb.eKey.isPressed) game.HoldAt("both", HoldPoint());
             if (kb != null && kb.eKey.wasReleasedThisFrame) game.Release("both", mouseRay.direction * 2.5f, game.AimPoint(mouseRay));
             if (kb != null && kb.spaceKey.wasPressedThisFrame) game.StartBreath();
-            // 12-21 编辑器桌面验收快捷键：按住 T 键 0.6s 触发「食指指路+捏合」限距瞬移（仅桌面调试用）
+            // 12-21 编辑器桌面模拟穿越（仅编辑器桌面生效，不带进头显）：
+            //   · T 键按住 / G 键切换：模拟「伸食指指路」实时扫视落点、0.75m 距离上限、楼前截停、可玩区边界网格
+            //   · F 键按住（或 T + 鼠标左键按住）满 0.6s：模拟「食指拇指捏合 0.6 秒」完成穿越
             if (kb != null && VrLevels.On)
             {
                 var loco = GetComponent<VrLocomotion>();
-                if (loco) loco.DebugHoldBlink(kb.tKey.isPressed, mouseRay, dt);
+                if (loco)
+                {
+                    bool holdPinch = kb.fKey.isPressed || (kb.tKey.isPressed && ms != null && ms.leftButton.isPressed);
+                    loco.DebugDesktopControl(kb.tKey.isPressed, kb.gKey.wasPressedThisFrame, holdPinch, mouseRay, dt);
+                }
             }
             return gi;
         }

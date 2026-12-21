@@ -232,14 +232,15 @@ namespace Monster.Game
         public MonsterInput input;
         public HandView handView;
 
-        // ── 单次瞬移距离限制（克制步幅：最多 0.90m ≈ 1.5 个街区）──
-        public const float BlinkMinDist = 0.25f, BlinkMaxDist = 0.90f;
+        // ── 单次瞬移距离限制（12-21 收紧步幅：单次最远 0.75m ≈ 1.25 个街区，绝不一次飞太远）──
+        public const float BlinkMinDist = 0.22f, BlinkMaxDist = 0.75f;
+        const float BlockedMinMove = 0.14f; // 已贴边/贴墙导致位移不足该值时禁止原地空瞬移
 
         public readonly LocomotionGestureState gesture = new();
 
-        bool hasSmoothSpot; Vector3 smoothSpot; bool lastClamped;
-        bool deskAiming; float deskCharge;
-        float boundaryPingCd, onceTipT = -1; bool onceTipShown;
+        bool hasSmoothSpot; Vector3 smoothSpot; bool lastClamped, lastBlocked;
+        bool deskAiming, deskPinching, deskToggleAim; float deskCharge;
+        float boundaryPingCd, blockTipCd, onceTipT = -1; bool onceTipShown;
         HurtOverlay hurt;
 
         // ── 地面双细光环 + 0°~360° 蓄力进度弧 + 柔和矮光标（零 GC）──
@@ -247,6 +248,9 @@ namespace Monster.Game
         MeshRenderer mrOuter, mrInner, mrCenter, mrProg, mrPin;
         Mesh progMesh;
         Material matBase, matProg, matPin;
+        static readonly Color ColNormal = new(0.24f, 0.96f, 1f, 0.88f);
+        static readonly Color ColEdge = new(1f, 0.68f, 0.18f, 0.92f);     // 顶到可玩区边界时的琥珀警示色
+        static readonly Color ColBlocked = new(1f, 0.24f, 0.42f, 0.92f);  // 已在边界边缘/贴墙无法再前进时的洋红禁行色
         const int ProgSegs = 40;
         Vector3[] progVerts; int[] progTris;
         static AudioClip blinkClip;
@@ -409,7 +413,7 @@ namespace Monster.Game
             if (!VrLevels.On || game == null || view == null || !cam || !origin) { SetVisActive(false); return; }
             if (view.paused || game.result != null || game.Winning)
             {
-                gesture.Reset(); deskAiming = false; deskCharge = 0f; SetVisActive(false);
+                gesture.Reset(); deskAiming = false; deskPinching = false; deskToggleAim = false; deskCharge = 0f; SetVisActive(false);
                 return;
             }
             if (!hurt) hurt = FindAnyObjectByType<HurtOverlay>();
@@ -452,8 +456,9 @@ namespace Monster.Game
 
             if (ev == LocoGestureEvent.BlinkTrigger)
             {
-                var spot = hasSmoothSpot ? smoothSpot : ComputeLandingPoint(gazeRay, out lastClamped);
-                ExecuteBlink(spot, gesture.LastSide == 0 ? L : R, lastClamped);
+                var spot = hasSmoothSpot ? smoothSpot : ComputeLandingPoint(gazeRay, out lastClamped, out lastBlocked);
+                if (lastBlocked) NotifyBoundaryBlocked(spot);
+                else ExecuteBlink(spot, gesture.LastSide == 0 ? L : R, lastClamped);
                 SetVisActive(false); hasSmoothSpot = false;
                 return;
             }
@@ -463,21 +468,21 @@ namespace Monster.Game
             {
                 float prog = ChargeProgress;
                 // 捏合蓄力中（prog > 0.15）放缓落点跟随速度，防止临近满 0.6s 时眼动微抖偏移落点
-                var raw = ComputeLandingPoint(gazeRay, out bool clamped);
+                var raw = ComputeLandingPoint(gazeRay, out bool clamped, out bool blocked);
                 float lerpRate = prog > 0.15f ? 4f : 16f;
                 smoothSpot = hasSmoothSpot ? Vector3.Lerp(smoothSpot, raw, 1f - Mathf.Exp(-dt * lerpRate)) : raw;
-                hasSmoothSpot = true; lastClamped = clamped;
+                hasSmoothSpot = true; lastClamped = clamped; lastBlocked = blocked;
 
-                UpdateAimVisuals(smoothSpot, prog);
+                UpdateAimVisuals(smoothSpot, prog, clamped, blocked);
 
                 if (handView && gesture.AimSide >= 0)
                     handView.Surge(gesture.AimSide == 0 ? "left" : "right", 0.25f + prog * 0.65f);
 
-                if (clamped && Time.time > boundaryPingCd && game.barrier != null)
+                if ((clamped || blocked) && Time.time > boundaryPingCd && game.barrier != null)
                 {
-                    boundaryPingCd = Time.time + 0.55f;
-                    var bp = game.barrier.Foot(smoothSpot); bp.y = cam.transform.position.y - 0.15f;
-                    view.BarrierTouch(bp, 0.45f, false);
+                    boundaryPingCd = Time.time + 0.42f;
+                    var bp = game.barrier.Foot(smoothSpot); bp.y = cam.transform.position.y - 0.18f;
+                    view.BarrierTouch(bp, blocked ? 0.72f : 0.48f, false);
                 }
             }
             else
@@ -487,8 +492,70 @@ namespace Monster.Game
             }
         }
 
+        void NotifyBoundaryBlocked(Vector3 spot)
+        {
+            if (game.barrier != null)
+            {
+                var bp = game.barrier.Foot(spot); bp.y = cam.transform.position.y - 0.15f;
+                view.BarrierTouch(bp, 0.85f, true);
+            }
+            if (Time.time > blockTipCd)
+            {
+                blockTipCd = Time.time + 1.6f;
+                view.PowText(Loc.T("已达安全边界，请退回可玩区"),
+                    cam.transform.position + cam.transform.forward * 0.62f + Vector3.down * 0.08f,
+                    new Color(1f, 0.62f, 0.26f), 1.4f, 12, 1.4f);
+            }
+        }
+
+        // ── 桌面调试快捷入口（仅编辑器 DeskSim 使用，打包真机不触发）：
+        //   · T 键按住 / G 键切换：模拟「伸食指指路」实时看落点环、0.75m 距离上限、建筑前方截停与可玩区边界网格
+        //   · F 键按住（或按住 T + 左键）满 0.6s：模拟「食指拇指捏合 0.6 秒」看金色进度弧绕满并瞬移
+        public void DebugDesktopControl(bool holdPointKey, bool togglePointPressed, bool holdPinchKey, Ray gaze, float dt)
+        {
+            if (!VrLevels.On || game == null || view == null || view.paused || game.result != null) return;
+            if (togglePointPressed) deskToggleAim = !deskToggleAim;
+            bool wantAim = holdPointKey || deskToggleAim || holdPinchKey;
+            if (!wantAim)
+            {
+                if (deskHolding || deskPinching || deskAiming)
+                {
+                    deskHolding = false; deskPinching = false; deskAiming = false; deskCharge = 0f;
+                    hasSmoothSpot = false; SetVisActive(false);
+                }
+                return;
+            }
+
+            deskHolding = true; deskAiming = true;
+            var raw = ComputeLandingPoint(gaze, out bool clamped, out bool blocked);
+            float lerpRate = holdPinchKey ? 5f : 18f;
+            smoothSpot = hasSmoothSpot ? Vector3.Lerp(smoothSpot, raw, 1f - Mathf.Exp(-dt * lerpRate)) : raw;
+            hasSmoothSpot = true; lastClamped = clamped; lastBlocked = blocked;
+
+            if (holdPinchKey && !blocked)
+            {
+                deskPinching = true;
+                deskCharge += dt;
+                float prog = Mathf.Clamp01(deskCharge / LocomotionGestureState.PinchChargeDur);
+                UpdateAimVisuals(smoothSpot, prog, clamped, false);
+                if (deskCharge >= LocomotionGestureState.PinchChargeDur)
+                {
+                    ExecuteBlink(smoothSpot, null, lastClamped);
+                    deskCharge = 0f; deskPinching = false;
+                    if (!deskToggleAim && !holdPointKey) { deskHolding = false; deskAiming = false; hasSmoothSpot = false; SetVisActive(false); }
+                }
+            }
+            else
+            {
+                if (holdPinchKey && blocked && !deskPinching) { deskPinching = true; NotifyBoundaryBlocked(smoothSpot); }
+                if (!holdPinchKey) deskPinching = false;
+                deskCharge = Mathf.Max(0f, deskCharge - dt * 3.5f);
+                UpdateAimVisuals(smoothSpot, Mathf.Clamp01(deskCharge / LocomotionGestureState.PinchChargeDur), clamped, blocked);
+            }
+        }
+
         bool deskHolding;
-        // ── 桌面调试快捷入口（仅编辑器 DeskSim 使用，真机不走 DeskSim）：按住 T 键瞄准并蓄力 0.6s 自动瞬移 ──
+        /// <summary>兼容自动化验收脚本：按住蓄力满 0.6s 触发一次瞬移</summary>
         public void DebugHoldBlink(bool holding, Ray gaze, float dt)
         {
             if (!VrLevels.On || game == null) return;
@@ -496,13 +563,13 @@ namespace Monster.Game
             {
                 deskHolding = true; deskAiming = true;
                 deskCharge += dt;
-                var raw = ComputeLandingPoint(gaze, out bool clamped);
+                var raw = ComputeLandingPoint(gaze, out bool clamped, out bool blocked);
                 smoothSpot = hasSmoothSpot ? Vector3.Lerp(smoothSpot, raw, 0.4f) : raw;
-                hasSmoothSpot = true; lastClamped = clamped;
-                UpdateAimVisuals(smoothSpot, Mathf.Clamp01(deskCharge / LocomotionGestureState.PinchChargeDur));
+                hasSmoothSpot = true; lastClamped = clamped; lastBlocked = blocked;
+                UpdateAimVisuals(smoothSpot, Mathf.Clamp01(deskCharge / LocomotionGestureState.PinchChargeDur), clamped, blocked);
                 if (deskCharge >= LocomotionGestureState.PinchChargeDur)
                 {
-                    ExecuteBlink(smoothSpot, null, lastClamped);
+                    if (!blocked) ExecuteBlink(smoothSpot, null, lastClamped);
                     deskHolding = false; deskAiming = false; deskCharge = 0f; hasSmoothSpot = false; SetVisActive(false);
                 }
             }
@@ -518,24 +585,29 @@ namespace Monster.Game
             if (!VrLevels.On || game == null) return;
             deskAiming = true;
             deskCharge = Mathf.Clamp01(chargeFrac) * LocomotionGestureState.PinchChargeDur;
-            smoothSpot = ComputeLandingPoint(gaze, out lastClamped);
+            smoothSpot = ComputeLandingPoint(gaze, out lastClamped, out lastBlocked);
             hasSmoothSpot = true;
-            UpdateAimVisuals(smoothSpot, Mathf.Clamp01(chargeFrac));
+            UpdateAimVisuals(smoothSpot, Mathf.Clamp01(chargeFrac), lastClamped, lastBlocked);
         }
 
         public void DebugClearAim()
         {
-            deskAiming = false; deskCharge = 0f; hasSmoothSpot = false; SetVisActive(false);
+            deskHolding = false; deskPinching = false; deskToggleAim = false; deskAiming = false; deskCharge = 0f; hasSmoothSpot = false; SetVisActive(false);
         }
 
-        void UpdateAimVisuals(Vector3 spot, float prog)
+        void UpdateAimVisuals(Vector3 spot, float prog, bool clamped = false, bool blocked = false)
         {
             SetVisActive(true);
             float t = Time.time;
             float gy = game.city.zones.Count > 0 ? game.city.zones[0].origin.y : 0.75f;
             var p = new Vector3(spot.x, gy + 0.014f, spot.z);
 
-            float pulse = 1f + 0.05f * Mathf.Sin(t * (prog > 0.01f ? 12f : 6f));
+            // 正常空地 = 清亮霓虹青；顶到可玩区边界 = 琥珀警示色；已贴边/贴墙无法再前进 = 洋红禁行色
+            var ringCol = blocked ? ColBlocked : (clamped ? ColEdge : ColNormal);
+            if (matBase) matBase.color = ringCol;
+            if (matPin) matPin.color = new Color(ringCol.r, ringCol.g, ringCol.b, blocked ? 0.65f : 0.50f);
+
+            float pulse = 1f + 0.05f * Mathf.Sin(t * (blocked ? 15f : prog > 0.01f ? 12f : 6f));
             const float baseR = 0.20f;
             ringOuter.position = p; ringOuter.rotation = Quaternion.Euler(0, t * 42f, 0);
             ringOuter.localScale = new Vector3(baseR * pulse, 1f, baseR * pulse);
@@ -555,8 +627,8 @@ namespace Monster.Game
                 beaconPin.localScale = new Vector3(0.014f + 0.008f * prog, hPin, 0.014f + 0.008f * prog);
             }
 
-            // 捏合蓄力进度弧（0° → 360° 绕满 0.6s）
-            bool showProg = prog > 0.01f;
+            // 捏合蓄力进度弧（0° → 360° 绕满 0.6s；禁行态不画金色进度弧）
+            bool showProg = !blocked && prog > 0.01f;
             if (ringProg.gameObject.activeSelf != showProg) ringProg.gameObject.SetActive(showProg);
             if (showProg)
             {
@@ -614,8 +686,11 @@ namespace Monster.Game
         ///   4) 钳制在 VrBarrier 可玩区内（留 22% 呼吸余量）并避开深海，最后做终态防穿楼复检。
         /// </summary>
         public Vector3 ComputeLandingPoint(Ray gaze, out bool clampedByBarrier)
+            => ComputeLandingPoint(gaze, out clampedByBarrier, out _);
+
+        public Vector3 ComputeLandingPoint(Ray gaze, out bool clampedByBarrier, out bool blockedAtEdge)
         {
-            clampedByBarrier = false;
+            clampedByBarrier = false; blockedAtEdge = false;
             var z = game.city.zones.Count > 0 ? game.city.zones[0] : null;
             float gy = z != null ? z.origin.y : 0.75f;
             var head = cam.transform.position;
@@ -716,6 +791,8 @@ namespace Monster.Game
             }
 
             cand.y = gy;
+            // 若已被边界或前方墙体压缩到几乎无法前移（< 0.14m），标记为禁行态避免原地空瞬移
+            if ((cand - headXZ).magnitude < BlockedMinMove) blockedAtEdge = true;
             return cand;
         }
 
