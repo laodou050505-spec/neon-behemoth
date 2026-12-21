@@ -170,7 +170,8 @@ namespace Monster.Game
             Add(vrItems, new NoticeItem(paper, "返回", P(-0.085f), H * 0.75f, 0.1f, ShowMain, 1.6f));
             // 设置页（同一张纸上替换选项）：点一下切到下一档
             float sy = 0.11f; const float SH = 0.03f, SS = 0.047f;
-            void Opt(Func<string> label, Action act) { var it = new NoticeItem(paper, label(), P(sy), SH, 0.24f, () => { act(); Relabel(); }, 1.6f); dyn.Add((it, label)); setItems.Add(it); menu.items.Add(it); sy -= SS; }
+            float setMaxW = (Sheet.RuleR - Sheet.TextL - 0.032f) * PW;   // 12-21 同类全量限宽：防止二次确认清除进度或英文选项顶到右版心线
+            void Opt(Func<string> label, Action act) { var it = new NoticeItem(paper, label(), P(sy), SH, Mathf.Min(0.28f, setMaxW), () => { act(); Relabel(); }, 1.6f); paper.Fit(it.text, setMaxW); dyn.Add((it, label)); setItems.Add(it); menu.items.Add(it); sy -= SS; }
             Opt(() => GameSettings.MusicLabel, () => GameSettings.Music = (GameSettings.Music + 1) % 4);
             Opt(() => GameSettings.SfxLabel, () => { GameSettings.Sfx = (GameSettings.Sfx + 1) % 3; MonsterAudio.Play("ui_press"); });
             Opt(() => Loc.En ? "Language 语言: English" : "语言 Language：中文", () => Loc.Toggle());   // 12-12 用户：语言这一项要带英文 —— 两种语言下都中英并列，看不懂中文的人也找得到
@@ -429,7 +430,13 @@ namespace Monster.Game
                 row.Add(("再来一次", () => onLevel?.Invoke(level)));
             }
             row.Add(("返回首页", () => onTitle?.Invoke()));
-            for (int i = 0; i < row.Count; i++) menu.items.Add(new NoticeItem(paper, row[i].Item1, new Vector2(XL(-0.13f - i * 0.05f) + 0.004f, -0.13f - i * 0.05f), 0.032f, 0.15f, row[i].Item2, -1.5f));
+            float resBtnMaxW = (Sheet.RuleR - Sheet.TextL - 0.03f) * PW * 0.55f;   // 结算纸左列按钮（右侧有手写评语，限宽防撞右侧文字）
+            for (int i = 0; i < row.Count; i++)
+            {
+                var it = new NoticeItem(paper, row[i].Item1, new Vector2(XL(-0.13f - i * 0.05f) + 0.004f, -0.13f - i * 0.05f), 0.032f, 0.15f, row[i].Item2, -1.5f);
+                paper.Fit(it.text, resBtnMaxW);
+                menu.items.Add(it);
+            }
             // 涂鸦层：爪印拍在照片上、大字喊一句、手写一句剧情
             var graf = NewSheet("Graffiti", 3300);
             if (win) { var cp = graf.Img("claw_print", new Vector2(mugX - 0.005f, -0.025f), 0.09f, -32, new Color(1, 1, 1, 0.92f)); pops.Add((cp, cp.localScale)); cp.localScale = Vector3.zero; }

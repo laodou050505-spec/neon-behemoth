@@ -203,8 +203,8 @@ namespace Monster.Editor
                 Check("12_安全屏障越界钳制严格落于可玩区内", fBefore > 1f && fAfter <= 0.80f, $"before={fBefore:F2}, after={fAfter:F2}");
             }
 
-            // 13. 单次瞬移距离上限合理克制（≤ 0.75m）
-            Check("13_单次瞬移距离上限克制在0.75米以内", VrLocomotion.BlinkMaxDist <= 0.76f && VrLocomotion.BlinkMinDist >= 0.20f, $"min={VrLocomotion.BlinkMinDist:F2}, max={VrLocomotion.BlinkMaxDist:F2}");
+            // 13. 单次瞬移距离上限合理克制（1.25m，约 2 个街区）
+            Check("13_单次瞬移距离上限在1.25米左右", VrLocomotion.BlinkMaxDist <= 1.28f && VrLocomotion.BlinkMaxDist >= 1.10f && VrLocomotion.BlinkMinDist >= 0.20f, $"min={VrLocomotion.BlinkMinDist:F2}, max={VrLocomotion.BlinkMaxDist:F2}");
 
             // 14. 建筑前方防穿楼 OBB 线段截停验证（指向楼内/楼后时落点必须停在建筑正前方）
             {
@@ -347,7 +347,19 @@ namespace Monster.Editor
                 yield return new WaitForEndOfFrame();
                 Shot(cam, Path.Combine(outDir, "03_瞬移至建筑前方新站位零穿模.png"));
 
-                Debug.Log("[怪兽][验收] 第十五轮 3 张实机验收图已全部拍完：" + outDir);
+                // 图 4：相机抬平正对暂停纸，打开并触发“再点确认回首页”，正对核验纸面左右版心留白
+                var pm = Object.FindAnyObjectByType<PalmMenu>();
+                if (pm)
+                {
+                    cam.transform.rotation = Quaternion.Euler(8f, cam.transform.eulerAngles.y, 0f);
+                    yield return null;
+                    pm.DebugShowConfirmTitle();
+                    yield return new WaitForSeconds(0.45f); // 等纸面展开动画完成
+                    yield return new WaitForEndOfFrame();
+                    Shot(cam, Path.Combine(outDir, "04_暂停纸二次确认回首页版心留白核验.png"));
+                }
+
+                Debug.Log("[怪兽][验收] 第十五轮 4 张实机验收图已全部拍完：" + outDir);
                 EditorApplication.isPlaying = false;
             }
 

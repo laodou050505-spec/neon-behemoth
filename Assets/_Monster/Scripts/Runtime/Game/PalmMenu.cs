@@ -28,7 +28,7 @@ namespace Monster.Game
             Loc.Changed += Relabel;
         }
         void OnDestroy() { Loc.Changed -= Relabel; if (ring) Destroy(ring.gameObject); if (page) Destroy(page.gameObject); }
-        Sheet paperS, grafS;
+        Sheet paperS, grafS; float maxItemW;
         void Relabel() { ringSheet?.Relabel(); paperS?.Relabel(); grafS?.Relabel(); }
 
         // 按了系统键 / 摘下头显：自动暂停并打开菜单
@@ -45,6 +45,9 @@ namespace Monster.Game
             if (ring.gameObject.activeSelf) ring.gameObject.SetActive(false);
         }
         public void OpenFromButton() { if (CanOpen()) Open(); }
+#if UNITY_EDITOR
+        public void DebugShowConfirmTitle() { if (!open) Open(); ConfirmOrRun(1, () => { }); }
+#endif
 
         void Open() => Open(cam.transform.position + Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized * 0.45f + Vector3.down * 0.22f);
         void Open(Vector3 near)
@@ -62,17 +65,28 @@ namespace Monster.Game
             page.rotation = Quaternion.LookRotation(p - head, Vector3.up);
             page.localScale = Vector3.one * 0.001f;
             var paper = new Sheet(page, "Paper", 3430);
-            paper.Img("paper_notice", new Vector2(0, -0.02f), 0.42f, -2);
-            paper.Text("暂停", Ink.Face.Corp, new Vector2(-0.11f, 0.152f), 0.024f, Ink.Paper, -2);
+            // 12-21 按 paper_notice 原图比例（1175:1600 绝不拉伸）适度加宽纸面，严格按左右版心线量化排版，确保“再点确认回首页”及英文版右侧留足余量
+            var pc = new Vector2(0, -0.02f); const float PH = 0.56f, PW = PH * 1175f / 1600f, PR = -2f;
+            paper.Img("paper_notice", pc, PH, PR, null, PW);
+            float XL(float y) => Sheet.PaperX(pc, PW, PR, Sheet.TextL + 0.008f, y);
+            maxItemW = (Sheet.RuleR - Sheet.TextL - 0.036f) * PW;   // 扣掉右版心线外缘与至少 1.5cm 右侧留白
+            float barY = Sheet.PaperY(pc, PH, PR, Sheet.BarMid, XL(0.20f));
+            paper.Text("暂停", Ink.Face.Corp, new Vector2(XL(barY), barY), 0.032f, Ink.Paper, PR);
             confirmIdx = -1; confirmT = 0;
             menu = new NoticeMenu { page = page };
-            menu.items.Add(new NoticeItem(paper, "继续", new Vector2(-0.1f, 0.05f), 0.034f, 0.12f, Close, -2));
-            retryIt = new NoticeItem(paper, "重来", new Vector2(-0.1f, -0.025f), 0.034f, 0.22f, () => ConfirmOrRun(0, () => MonsterMR.Restart(level)), -2);
-            titleIt = new NoticeItem(paper, "返回首页", new Vector2(-0.1f, -0.1f), 0.034f, 0.24f, () => ConfirmOrRun(1, () => MonsterMR.Restart(-1)), -2);
-            menu.items.Add(retryIt);
-            menu.items.Add(titleIt);
+            const float BtnH = 0.032f;
+            NoticeItem AddBtn(string label, float y, System.Action act)
+            {
+                var it = new NoticeItem(paper, label, new Vector2(XL(y), y), BtnH, maxItemW, act, PR);
+                paper.Fit(it.text, maxItemW);
+                menu.items.Add(it);
+                return it;
+            }
+            AddBtn("继续", 0.072f, Close);
+            retryIt = AddBtn("重来", -0.020f, () => ConfirmOrRun(0, () => MonsterMR.Restart(level)));
+            titleIt = AddBtn("返回首页", -0.112f, () => ConfirmOrRun(1, () => MonsterMR.Restart(-1)));
             var graf = new Sheet(page, "Graffiti", 3440);
-            graf.Img("doodle_jelly2", new Vector2(0.11f, -0.15f), 0.07f, 10);
+            graf.Img("doodle_jelly2", new Vector2(pc.x + PW * 0.34f, -0.22f), 0.078f, 10);
             paperS = paper; grafS = graf; paper.Relabel(); graf.Relabel();
             MonsterAudio.Ambience(false);
         }
@@ -81,14 +95,15 @@ namespace Monster.Game
         {
             if (it == null || paperS == null) return;
             it.zh = zh;
-            foreach (var l in paperS.labels) if (l.t == it.text) { l.zh = zh; l.Apply(); break; }
+            it.baseColor = col;
+            foreach (var l in paperS.labels) if (l.t == it.text) { l.zh = zh; l.fitW = maxItemW; l.Apply(); break; }
             if (col.HasValue && it.text) it.text.color = col.Value;
         }
         void ResetConfirm()
         {
             confirmIdx = -1; confirmT = 0;
-            SetItemLabel(retryIt, "重来", Ink.Black);
-            SetItemLabel(titleIt, "返回首页", Ink.Black);
+            SetItemLabel(retryIt, "重来", null);
+            SetItemLabel(titleIt, "返回首页", null);
         }
         void ConfirmOrRun(int idx, System.Action act)
         {
@@ -107,7 +122,7 @@ namespace Monster.Game
             if (confirmIdx >= 0) { confirmT -= dt; if (confirmT <= 0) ResetConfirm(); }
             float x = Mathf.Clamp01(openT / 0.3f); const float c = 1.7f;
             float e = Mathf.Max(0.001f, 1 + (c + 1) * Mathf.Pow(x - 1, 3) + c * Mathf.Pow(x - 1, 2));
-            page.localScale = Vector3.one * 0.55f * e;
+            page.localScale = Vector3.one * 0.48f * e;
             ptr.Update();
             if (openT > 0.35f) menu.Tick(dt, ptr);
         }

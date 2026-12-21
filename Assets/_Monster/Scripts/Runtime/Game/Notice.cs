@@ -129,6 +129,7 @@ namespace Monster.Game
     public class NoticeItem
     {
         public string zh; public Action onPress; public bool enabled = true;
+        public Color? baseColor;   // 12-21 可选自定义常态字色（如二次确认态粉色警示，不被悬停插值洗成黑色）
         public Transform spray, arrow, claw, redact; public TextMeshPro text; Vector2 pos; float w, h, hover, press, rot;
         public NoticeItem(Sheet s, string zh, Vector2 pos, float h, float w, Action onPress, float rot = 0)
         {
@@ -166,7 +167,7 @@ namespace Monster.Game
             var sp = spray.localPosition; float sw = Mathf.Max(0.0001f, sprayW * e);
             spray.localScale = new Vector3(sw, spray.localScale.y, 1);
             spray.localPosition = new Vector3(pos.x - 0.022f + sw * 0.5f, sp.y, sp.z);
-            text.color = enabled ? Color.Lerp(Ink.Black, Color.white, e) : new Color(0.55f, 0.55f, 0.58f);
+            text.color = enabled ? Color.Lerp(baseColor ?? Ink.Black, Color.white, e) : new Color(0.55f, 0.55f, 0.58f);
             text.transform.localPosition = new Vector3(pos.x + 0.012f * e, pos.y, text.transform.localPosition.z);
             arrow.localScale = arrowS * e;
             float c = press > 0 ? Mathf.Min(1, (1 - press) * 4) : 0;

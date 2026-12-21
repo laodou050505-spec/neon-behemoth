@@ -232,8 +232,8 @@ namespace Monster.Game
         public MonsterInput input;
         public HandView handView;
 
-        // ── 单次瞬移距离限制（12-21 收紧步幅：单次最远 0.75m ≈ 1.25 个街区，绝不一次飞太远）──
-        public const float BlinkMinDist = 0.22f, BlinkMaxDist = 0.75f;
+        // ── 单次瞬移距离限制（12-21 舒适步幅：单次最远 1.25m ≈ 2 个街区，落在自然视线中前区、既不觉得在脚底下也不一步跨半城）──
+        public const float BlinkMinDist = 0.28f, BlinkMaxDist = 1.25f;
         const float BlockedMinMove = 0.14f; // 已贴边/贴墙导致位移不足该值时禁止原地空瞬移
 
         public readonly LocomotionGestureState gesture = new();
@@ -338,8 +338,9 @@ namespace Monster.Game
             matPin = new Material(sh) { name = "LocoPinMat", color = new Color(0.32f, 0.98f, 1f, 0.50f), renderQueue = 3039 };
 
             visRoot = new GameObject("VrLocomotionVis").transform;
-            var outerMesh = FlatRingMesh(40, 0.88f);
-            var innerMesh = FlatRingMesh(32, 0.80f);
+            // 12-21 大幅收细落点双圈描边（外环约 1cm、内环约 0.8cm），质感精致克制
+            var outerMesh = FlatRingMesh(48, 0.945f);
+            var innerMesh = FlatRingMesh(36, 0.925f);
             var dotMesh = WithWhiteColors(FxBatch.Drop());
             var pinMesh = WithWhiteColors(FxBatch.Tube(12));
 
@@ -389,7 +390,8 @@ namespace Monster.Game
         void UpdateProgressMesh(float frac)
         {
             frac = Mathf.Clamp01(frac);
-            const float rIn = 0.72f, rOut = 1.06f;
+            // 12-21 蓄力进度线大幅收细（从 6.8cm 宽带收细至约 2.0cm 精致亮金细弧线，紧贴外环边缘）
+            const float rIn = 0.915f, rOut = 1.02f;
             float maxAng = frac * Mathf.PI * 2f;
             for (int i = 0; i <= ProgSegs; i++)
             {
@@ -518,7 +520,7 @@ namespace Monster.Game
             bool wantAim = holdPointKey || deskToggleAim || holdPinchKey;
             if (!wantAim)
             {
-                if (deskHolding || deskPinching || deskAiming)
+                if (deskHolding || deskPinching)
                 {
                     deskHolding = false; deskPinching = false; deskAiming = false; deskCharge = 0f;
                     hasSmoothSpot = false; SetVisActive(false);
@@ -613,18 +615,18 @@ namespace Monster.Game
             ringOuter.localScale = new Vector3(baseR * pulse, 1f, baseR * pulse);
 
             ringInner.position = p + Vector3.up * 0.002f; ringInner.rotation = Quaternion.Euler(0, -t * 36f, 0);
-            ringInner.localScale = new Vector3(baseR * 0.56f, 1f, baseR * 0.56f);
+            ringInner.localScale = new Vector3(baseR * 0.62f, 1f, baseR * 0.62f);
 
-            ringCenter.position = p + Vector3.up * 0.012f;
-            ringCenter.localScale = Vector3.one * (0.018f + 0.010f * prog);
+            ringCenter.position = p + Vector3.up * 0.010f;
+            ringCenter.localScale = Vector3.one * (0.010f + 0.006f * prog);
 
-            // 14cm 柔和细光标：落点截停在近处楼前时，玩家不用刻意大幅低头也能一眼看见落点位置
+            // 13cm 纤细微光针：落点截停在近处楼前时一眼可见、绝不显粗重
             if (beaconPin)
             {
-                float hPin = 0.14f + 0.06f * prog;
+                float hPin = 0.13f + 0.05f * prog;
                 beaconPin.position = p + Vector3.up * (hPin * 0.5f);
                 beaconPin.rotation = Quaternion.identity;
-                beaconPin.localScale = new Vector3(0.014f + 0.008f * prog, hPin, 0.014f + 0.008f * prog);
+                beaconPin.localScale = new Vector3(0.0055f + 0.003f * prog, hPin, 0.0055f + 0.003f * prog);
             }
 
             // 捏合蓄力进度弧（0° → 360° 绕满 0.6s；禁行态不画金色进度弧）
